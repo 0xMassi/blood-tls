@@ -235,8 +235,18 @@ fn Tls.keep_ticket(mut t: Tls, message: [u8]) fails { blood_tls.Failed } {
     t.tickets.push(blood_tls.hello.Ticket { hash: t.hash, secret, label, mask, life: std.num.min(life, MAX_LIFE), age: 0 })
 }
 
+pub fn Tls.has_more(t: Tls) -> bool { t.input.len() > 0 }
+
+pub fn Tls.is_quiet(t: Tls, patience: u64) -> bool needs { Wire } fails { blood_tls.Failed } {
+    !t.has_record() && !Wire.is_ready(t.received, patience)?
+}
+
+priv fn Tls.has_record(t: Tls) -> bool {
+    t.input.len() >= 5 && t.input.len() - 5 >= blood_tls.number(t.input.view_range(3, 5))
+}
+
 pub fn Tls.is_waiting(mut t: Tls, patience: u64) -> bool needs { Wire } fails { blood_tls.Failed } {
-    while t.input.len() < 5 || t.input.len() - 5 < blood_tls.number(t.input.view_range(3, 5)) {
+    while !t.has_record() {
         if !Wire.is_ready(t.received, patience)? { return false }
         t.fill()?
     }

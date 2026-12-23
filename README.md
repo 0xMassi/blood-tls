@@ -4,7 +4,7 @@
 
 A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMassi/rattle-tls). It ports the rattle-tls client to Blood module by module, so the two programs run the same algorithms and a benchmark compares the languages.
 
-**Answer (2026-12-23):** on real sites you cannot tell them apart. On one machine, with the network out of the way, Blood finishes a handshake in 1.06 ms against 1.38 ms for Rust, and downloads at 142 MB/s against 191 MB/s with AES.
+**Answer (2026-12-23):** on real sites you cannot tell them apart. On one machine, with the network out of the way, Blood finishes a handshake in 1.11 ms against 1.39 ms for Rust, and downloads at 141 MB/s against 193 MB/s with AES.
 
 ## Use
 
@@ -17,7 +17,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 85 tests, which use published vectors for the cryptography and scripted servers for the protocol.
+runs the 86 tests, which use published vectors for the cryptography and scripted servers for the protocol.
 
     PATH_TO_RATTLE_TLS/client/test_certificates.sh ./blood-tls
 
@@ -32,21 +32,26 @@ runs 57 more cases against real OpenSSL servers: bad chains, revoked certificate
 - Cookies, carried from one redirect to the next and forgotten at exit
 - As Chrome, a shorter handshake when a redirect returns to a site it has just left, with the session ticket that site gave
 - As Chrome, one connection for all redirects on the same site: from my connection a hop on httpbin.org takes 107 ms, against 360 ms on a new connection
-- The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser, or of Safari 18.4, tested against recordings of another client that replays it
+- The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser (see below), or of Safari 18.4, tested against recordings of another client that replays it
 
 Sockets, DNS, gzip, deflate and zstd come from Blood's standard library. The rest is in this repo, with no third-party dependency.
 
 ## What it leaves out
 
-rattle-tls matches the moments at which Chrome reports what it has read on large downloads, and blood-tls does not.
+The same things as rattle-tls:
 
-Neither client follows a redirect to plain `http://`. I have not checked the cryptography for timing leaks.
+- Certificate Transparency. Browsers refuse a certificate that no public log has seen, and this client does not look.
+- The list of shared domains. A site under `co.uk` can set a cookie for all of `co.uk`, for the length of one run.
+- Redirects to plain `http://`, which end in an error.
+- Authorities limited to certain names, which it refuses rather than checks.
+
+I have not checked the cryptography for timing leaks.
 
 ## Benchmark against Rust (2026-12-23, Apple M4 Pro, Blood 0.0.20, rustc 1.94.0)
 
     bench/compare.py PATH_TO_RATTLE_TLS
 
-builds both clients, runs everything below in about a minute, and writes each measurement to `bench/results.csv`. Values are medians. I ran it twice and the local numbers moved by 5% or less.
+builds both clients, runs everything below in about a minute, and writes each measurement to `bench/results.csv`. Values are medians. I ran it five times while the client grew, and the handshake and download numbers moved by 5% or less.
 
 Blood checks integer overflow in release builds. Rust with `-O` does not, so the second Rust column adds `-C overflow-checks=on`, the setting Blood's own guide recommends for comparisons.
 
@@ -54,15 +59,13 @@ Blood checks integer overflow in release builds. Rust with `-O` does not, so the
 
 | | Rust | Rust, overflow checks | Blood |
 |---|---|---|---|
-| handshake, ms (60 runs, P-256 certificates) | 1.38 | 1.47 | 1.06 |
-| 32 MB download, AES-128-GCM, MB/s (5 runs) | 191 | 192 | 142 |
-| 32 MB download, ChaCha20-Poly1305, MB/s (5 runs) | 301 | 280 | 244 |
-| build time, s (3 runs) | 1.24 | 0.91 | 0.77 |
-| binary, KB | 1018 | 972 | 1040 |
+| handshake, ms (60 runs, P-256 certificates) | 1.39 | 1.48 | 1.11 |
+| 32 MB download, AES-128-GCM, MB/s (5 runs) | 193 | 194 | 141 |
+| 32 MB download, ChaCha20-Poly1305, MB/s (5 runs) | 304 | 282 | 248 |
+| build time, s (3 runs) | 1.21 | 0.90 | 0.83 |
+| binary, KB | 1018 | 972 | 1170 |
 
-I took these numbers before adding redirects and the Safari profile. A rerun afterwards gave the same handshake and download speeds, and a binary of 1057 KB.
-
-Do not read much into the last two rows: the Rust client has more features, and it carries its own gzip and zstd.
+Do not read much into the last two rows: the Rust client carries its own gzip and zstd, and Blood takes them from its standard library.
 
 Each client checks two ECDSA signatures in that handshake. With timers around each step, the certificate step took 0.93 ms in Rust and 0.57 ms in Blood, and the other steps came out level or a little faster in Rust.
 
@@ -70,18 +73,18 @@ Each client checks two ECDSA signatures in that handshake. With timers around ea
 
 | | Rust | Rust, overflow checks | Blood | Blood / checked Rust |
 |---|---|---|---|---|
-| SHA-256 16 KB | 67.9 | 68.6 | 42.5 | 0.62 |
-| SHA-384 16 KB | 54.6 | 56.0 | 30.0 | 0.54 |
-| AES-128-GCM seal 16 KB | 77.2 | 76.8 | 101.2 | 1.32 |
-| ChaCha20-Poly1305 seal 16 KB | 47.9 | 52.6 | 53.9 | 1.03 |
-| X25519 shared secret | 19.5 | 41.6 | 48.6 | 1.17 |
-| P-256 shared secret | 98.5 | 108.4 | 117.4 | 1.08 |
-| ML-KEM-768 make key | 32.0 | 37.1 | 36.2 | 0.98 |
-| ML-KEM-768 open | 34.6 | 44.6 | 40.2 | 0.90 |
-| RSA-2048 verify | 83.9 | 83.1 | 72.6 | 0.87 |
-| RSA-2048 PSS verify | 88.2 | 85.2 | 74.7 | 0.88 |
-| ECDSA P-256 verify | 374.7 | 385.1 | 279.6 | 0.73 |
-| ECDSA P-384 verify | 724.6 | 725.3 | 652.9 | 0.90 |
+| SHA-256 16 KB | 68.4 | 68.0 | 42.4 | 0.62 |
+| SHA-384 16 KB | 55.4 | 56.3 | 29.8 | 0.53 |
+| AES-128-GCM seal 16 KB | 77.4 | 77.8 | 101.2 | 1.30 |
+| ChaCha20-Poly1305 seal 16 KB | 48.9 | 52.7 | 53.7 | 1.02 |
+| X25519 shared secret | 18.8 | 40.7 | 49.0 | 1.20 |
+| P-256 shared secret | 98.8 | 105.7 | 116.7 | 1.10 |
+| ML-KEM-768 make key | 31.4 | 37.0 | 36.3 | 0.98 |
+| ML-KEM-768 open | 34.7 | 42.1 | 39.8 | 0.95 |
+| RSA-2048 verify | 86.1 | 83.7 | 72.0 | 0.86 |
+| RSA-2048 PSS verify | 86.7 | 86.5 | 73.9 | 0.85 |
+| ECDSA P-256 verify | 366.5 | 371.8 | 280.7 | 0.76 |
+| ECDSA P-384 verify | 696.1 | 715.2 | 638.5 | 0.89 |
 
 Both sides are plain portable code. Neither uses the CPU's AES or SHA instructions, which production TLS libraries do.
 
@@ -91,16 +94,24 @@ One known difference in the source: Rust multiplies big numbers through `u128`, 
 
 | site | connect | TLS | first byte |
 |---|---|---|---|
-| example.com | 14.4 / 14.0 | 22.6 / 19.3 | 20.3 / 19.9 |
-| www.cloudflare.com | 15.1 / 15.1 | 20.6 / 19.6 | 33.4 / 34.6 |
-| github.com | 32.5 / 34.3 | 37.4 / 40.4 | 50.7 / 66.1 |
-| en.wikipedia.org | 21.3 / 21.3 | 27.0 / 25.8 | 26.8 / 27.3 |
-| www.google.com | 15.6 / 15.4 | 37.5 / 38.3 | 350.3 / 349.7 |
-| news.ycombinator.com | 273.6 / 262.5 | 290.7 / 284.5 | 273.1 / 268.3 |
-| rust-lang.org | 14.7 / 15.0 | 21.6 / 21.0 | 16.1 / 16.6 |
-| httpbin.org | 114.3 / 114.8 | 125.6 / 124.4 | 114.2 / 114.4 |
+| example.com | 13.5 / 14.5 | 21.6 / 21.5 | 21.7 / 20.9 |
+| www.cloudflare.com | 13.8 / 14.0 | 17.8 / 18.4 | 39.6 / 30.9 |
+| github.com | 32.3 / 31.9 | 38.3 / 35.4 | 48.6 / 62.5 |
+| en.wikipedia.org | 20.8 / 21.7 | 26.5 / 27.6 | 26.9 / 27.9 |
+| www.google.com | 14.9 / 15.4 | 36.8 / 35.3 | 349.4 / 349.7 |
+| news.ycombinator.com | 235.2 / 230.2 | 262.4 / 268.8 | 236.8 / 227.8 |
+| rust-lang.org | 14.5 / 14.4 | 22.1 / 21.0 | 16.7 / 16.9 |
+| httpbin.org | 112.4 / 112.8 | 124.5 / 124.6 | 112.4 / 112.6 |
 
-The gaps change sign from site to site and between runs, so treat them as network noise. I measured before Blood checked revocation; that step falls outside these three columns in both clients. The first visit to a site pays 75 to 310 ms for it on my connection, and later visits 2 to 8 ms.
+Treat the gaps as network noise. The widest, GitHub's first byte, went away when I asked GitHub alone, 24 times with each client: 61.4 against 62.7 ms. The revocation step falls outside these three columns. The first visit to a site pays 75 to 310 ms for it on my connection, and later visits 2 to 8 ms.
+
+## Against a real Chrome (2026-12-23)
+
+    cd PATH_TO_RATTLE_TLS/bench/chrome
+    ./capture.sh seen PATH_TO_BLOOD_TLS/blood-tls
+    python3 compare.py chrome-158 seen
+
+plays the visits rattle-tls recorded from Chrome 158: a plain page, a key retry, redirects to the same site and to another, resumed sessions, changed header tables and a 20 MB download. All 33 checks come out the same. They cover the hello with its extensions sorted (Chrome shuffles them), the number, size and order of the records, the requests after decryption, and the nine reports of what the client has read. How the bytes arrive decides those reports, so on another machine or network they can differ by a few thousand bytes.
 
 ## Sites that judge the client (2026-12-23, home connection)
 

@@ -19,6 +19,11 @@ priv const PRIORITY: u8 = 32
 priv const MAX_FRAME: u64 = 16384
 priv const MAX_BLOCK: u64 = 262144
 priv const START_WINDOW: u64 = 65535
+priv const READ: u64 = 8192
+priv const YIELD: u64 = 32768
+priv const BLOCK: u64 = 65536
+priv const PIPE: u64 = 2097152
+priv const WAIT: u64 = 5000000000
 
 priv fn windows(browser: blood_tls.hello.Browser) -> (u64, u64) {
     match browser {
@@ -55,8 +60,21 @@ pub struct Exchange {
     encoding: str,
     location: Option<str>,
     cookies: Vec<str>,
+    is_dropped: bool,
+    head: Vec<u8>,
+    ahead: u64,
+    is_body: bool,
+    is_lost: bool,
+    fill: u64,
+    since: u64,
+    run: u64,
+    lost: u64,
+    queue: Vec<u64>,
+    queued: u64,
+    written: u64,
     unreported: [u64; 2],
     limits: [u64; 2],
+    last: [u64; 2],
 }
 
 pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
@@ -84,12 +102,25 @@ pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
         encoding: "",
         location: .None,
         cookies: [],
+        is_dropped: false,
+        head: [],
+        ahead: 0,
+        is_body: false,
+        is_lost: false,
+        fill: 0,
+        since: 0,
+        run: 0,
+        lost: 0,
+        queue: [],
+        queued: 0,
+        written: 0,
         unreported: [0, 0],
         limits,
+        last: [0, 0],
     }
 }
 
-pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str, is_redirected: bool) -> Vec<Vec<u8>> fails { blood_tls.Failed } {
+pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str, is_redirected: bool, now: u64) -> Vec<Vec<u8>> fails { blood_tls.Failed } {
     let is_chrome = e.browser == .Chrome
     let start: Vec<u8> = Vec.new()
     if e.stream == 0 {
@@ -102,6 +133,7 @@ pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str
         let count: Vec<u8> = Vec.new()
         count.push_u32_be(growth.to_u32())
         write_frame(WINDOW_UPDATE, 0, 0, count, mut start)
+        e.last[0] = now
         e.stream = 1
     } else {
         e.stream += 2
@@ -112,6 +144,8 @@ pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str
     e.length = .None
     e.encoding = ""
     e.unreported[1] = 0
+    e.last[1] = now
+    e.is_dropped = false
 
     let block: Vec<u8> = [if is_chrome { 128 } else { 0 }, 0, 0, 0, 255]
     e.encoder.start(mut block)
@@ -145,7 +179,129 @@ pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str
     out
 }
 
-pub fn Exchange.take(mut e: Exchange, part: [u8], mut reply: Vec<u8>) -> Option<blood_tls.http.Response> fails { blood_tls.Failed } {
+pub fn Exchange.take(mut e: Exchange, part: [u8], has_more: bool, now: u64, mut reply: Vec<u8>) -> Option<blood_tls.http.Response> fails { blood_tls.Failed } {
+    let response = e.read(part, mut reply)?
+    e.count(part, has_more, now, mut reply)
+    if response is .Some(_) { e.idle(now, mut reply) }
+    response
+}
+
+pub fn Exchange.is_holding(e: Exchange) -> bool { e.queued > 0 || e.fill > 0 }
+
+pub fn Exchange.settle(mut e: Exchange, now: u64, mut reply: Vec<u8>) {
+    e.close(now, mut reply)
+    e.fill = 0
+    e.since = 0
+    if e.queued >= e.room() { e.drain(now, mut reply) }
+}
+
+pub fn Exchange.idle(mut e: Exchange, now: u64, mut reply: Vec<u8>) {
+    e.close(now, mut reply)
+    e.fill = 0
+    e.since = 0
+    e.drain(now, mut reply)
+}
+
+priv fn Exchange.room(e: Exchange) -> u64 { std.num.min(BLOCK, PIPE - e.written % PIPE) }
+
+priv fn Exchange.count(mut e: Exchange, part: [u8], has_more: bool, now: u64, mut reply: Vec<u8>) {
+    let is_chrome = e.browser == .Chrome
+    let at: u64 = 0
+    while at < part.len() {
+        let end = if is_chrome { std.num.min(part.len(), at + READ - e.fill) } else { part.len() }
+        e.walk(part[at..end], now, mut reply)
+        e.fill += end - at
+        at = end
+        if is_chrome && e.fill == READ { e.end_read(now, mut reply) }
+    }
+    if !has_more || !is_chrome { e.end_read(now, mut reply) }
+}
+
+priv fn Exchange.walk(mut e: Exchange, piece: [u8], now: u64, mut reply: Vec<u8>) {
+    let at: u64 = 0
+    while at < piece.len() {
+        if e.ahead == 0 {
+            let end = std.num.min(piece.len(), at + 9 - e.head.len())
+            e.head.push_bytes(piece[at..end])
+            at = end
+            if e.head.len() == 9 {
+                e.ahead = blood_tls.number(e.head[0..3])
+                e.is_body = e.head[3] == DATA
+                e.is_lost = blood_tls.number(e.head[5..9]) & 0x7fffffff != e.stream || e.is_dropped
+                e.head.clear()
+            }
+            continue
+        }
+        let taken = std.num.min(e.ahead, piece.len() - at)
+        if e.is_body && e.is_lost {
+            e.lost += taken
+        } else if e.is_body {
+            e.run += taken
+        }
+        e.ahead -= taken
+        at += taken
+        if e.ahead == 0 { e.close(now, mut reply) }
+    }
+}
+
+priv fn Exchange.close(mut e: Exchange, now: u64, mut reply: Vec<u8>) {
+    if e.run > 0 {
+        e.queue.push(e.run)
+        e.queued += e.run
+        e.run = 0
+    }
+    if e.lost > 0 {
+        e.consumed(e.lost, false, now, mut reply)
+        e.lost = 0
+    }
+}
+
+priv fn Exchange.end_read(mut e: Exchange, now: u64, mut reply: Vec<u8>) {
+    e.close(now, mut reply)
+    e.since += e.fill
+    e.fill = 0
+    if e.browser != .Chrome {
+        e.drain(now, mut reply)
+    } else if e.since > YIELD {
+        e.settle(now, mut reply)
+    }
+}
+
+priv fn Exchange.drain(mut e: Exchange, now: u64, mut reply: Vec<u8>) {
+    while e.queued > 0 {
+        let left = if e.browser == .Chrome { std.num.min(e.queued, e.room()) } else { e.queued }
+        e.queued -= left
+        e.written += left
+        let whole: u64 = 0
+        while whole < e.queue.len() && e.queue[whole] <= left {
+            left -= e.queue[whole]
+            whole += 1
+        }
+        if left > 0 {
+            e.queue[whole] -= left
+            e.consumed(left, true, now, mut reply)
+        }
+        for i in 0..whole { e.consumed(e.queue[whole - 1 - i], true, now, mut reply) }
+        for _ in 0..whole { let _ = e.queue.try_remove(0) }
+    }
+}
+
+priv fn Exchange.consumed(mut e: Exchange, size: u64, is_live: bool, now: u64, mut reply: Vec<u8>) {
+    for level in 0..2 {
+        if level == 1 && (!is_live || e.is_done) { continue }
+        e.unreported[level] += size
+        let is_late = e.browser == .Chrome && now - e.last[level] >= WAIT
+        if e.unreported[level] > e.limits[level] || is_late {
+            let count: Vec<u8> = Vec.new()
+            count.push_u32_be(e.unreported[level].to_u32())
+            write_frame(WINDOW_UPDATE, 0, level * e.stream, count, mut reply)
+            e.unreported[level] = 0
+            e.last[level] = now
+        }
+    }
+}
+
+priv fn Exchange.read(mut e: Exchange, part: [u8], mut reply: Vec<u8>) -> Option<blood_tls.http.Response> fails { blood_tls.Failed } {
     e.received += part.len()
     if e.received > 2 * blood_tls.http.MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
     e.buffer.push_bytes(part)
@@ -186,7 +342,7 @@ priv fn Exchange.frame(mut e: Exchange, kind: u8, flags: u8, stream: u64, body: 
         true
     }
     if !is_ours { fail blood_tls.Failed { why: "frame on the wrong stream" } }
-    if kind == DATA { return e.data(flags, body, is_stale, mut reply)? }
+    if kind == DATA { return !is_stale && e.data(flags, body)? }
     if kind == HEADERS {
         let block = without_padding(flags, body)?
         let skipped: u64 = if flags & PRIORITY != 0 { 5 } else { 0 }
@@ -230,24 +386,11 @@ priv fn Exchange.frame(mut e: Exchange, kind: u8, flags: u8, stream: u64, body: 
     false
 }
 
-priv fn Exchange.data(mut e: Exchange, flags: u8, body: [u8], is_stale: bool, mut reply: Vec<u8>) -> bool fails { blood_tls.Failed } {
-    let is_last = flags & END_STREAM != 0
-    if !is_stale {
-        if e.status == 0 { fail blood_tls.Failed { why: "body before headers" } }
-        e.body.push_bytes(without_padding(flags, body)?)
-        if e.body.len() > blood_tls.http.MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
-    }
-    for level in 0..2 {
-        if level == 1 && (is_last || is_stale) { continue }
-        e.unreported[level] += body.len()
-        if e.unreported[level] > e.limits[level] {
-            let count: Vec<u8> = Vec.new()
-            count.push_u32_be(e.unreported[level].to_u32())
-            write_frame(WINDOW_UPDATE, 0, level * e.stream, count, mut reply)
-            e.unreported[level] = 0
-        }
-    }
-    is_last && !is_stale
+priv fn Exchange.data(mut e: Exchange, flags: u8, body: [u8]) -> bool fails { blood_tls.Failed } {
+    if e.status == 0 { fail blood_tls.Failed { why: "body before headers" } }
+    e.body.push_bytes(without_padding(flags, body)?)
+    if e.body.len() > blood_tls.http.MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
+    flags & END_STREAM != 0
 }
 
 priv fn Exchange.headers(mut e: Exchange, block: Vec<u8>, flags: u8, is_last: bool, is_stale: bool) -> bool fails { blood_tls.Failed } {
@@ -292,6 +435,7 @@ priv fn Exchange.headers(mut e: Exchange, block: Vec<u8>, flags: u8, is_last: bo
     e.cookies = cookies
     if is_moving && !is_last {
         write_frame(RESET, 0, e.stream, [0, 0, 0, 8], mut e.parting)
+        e.is_dropped = true
         return true
     }
     e.length = length

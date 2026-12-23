@@ -3,6 +3,7 @@ namespace blood_tls
 priv const MAX_HOPS: u64 = 20
 priv const PATIENCE: u64 = 20000000000
 priv const LINGER: u64 = 2000000
+priv const PAUSE: u64 = 1000000
 
 struct Kept { host: str, port: u16, born: u64, ticket: blood_tls.hello.Ticket }
 
@@ -146,19 +147,23 @@ priv fn ask(trip: Trip, mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http
             if blood_tls.http.parse(received, part is .None)? is .Some(response) { return response }
         }
     }
-    tls.write(exchange.request(target.authority(), target.path, cookies, is_redirected)?)?
+    tls.write(exchange.request(target.authority(), target.path, cookies, is_redirected, std.sys.Clock.now())?)?
     loop {
         let .Some(part) = tls.read()? else { fail Failed { why: "response cut short" } }
         let now = std.sys.Clock.now()
         let reply: Vec<u8> = Vec.new()
-        let response = exchange.take(part, mut reply)?
+        let response = exchange.take(part, tls.has_more(), now, mut reply)?
+        if response is .None && tls.is_quiet(0)? {
+            exchange.settle(now, mut reply)
+            if exchange.is_holding() && tls.is_quiet(PAUSE)? { exchange.idle(std.sys.Clock.now(), mut reply) }
+        }
         if exchange.status != 0 && steps.len() == 5 { steps.push(now) }
         if reply.len() > 0 { tls.write([reply])? }
         if response is .Some(done) { return done }
     }
 }
 
-priv fn is_alive(mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http2.Exchange) -> bool needs { blood_tls.tls.Wire } {
+priv fn is_alive(mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http2.Exchange) -> bool needs { blood_tls.tls.Wire, std.sys.Clock } {
     try {
         while tls.is_waiting(LINGER)? {
             let part: Vec<u8> = match tls.read_record()? {
@@ -168,7 +173,7 @@ priv fn is_alive(mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http2.Excha
             }
             if !tls.speaks_http2 { return false }
             let reply: Vec<u8> = Vec.new()
-            let _ = exchange.take(part, mut reply)?
+            let _ = exchange.take(part, tls.has_more(), std.sys.Clock.now(), mut reply)?
             if exchange.is_closing { return false }
             if reply.len() > 0 { tls.write([reply])? }
         }
