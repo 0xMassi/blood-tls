@@ -1,0 +1,175 @@
+namespace blood_tls.hello
+
+priv const FIRST: str = "010007d403035bffe4b8018294834314cebaf3fd87c4d88256a93d6f96450b81501271cd73fc20f82fa378625f6aed1dac5dec40323f11220fcc6a5d1096f401f2185968f1254100209a9a130113021303c02bc02fc02cc030cca9cca8c013c014009c009d002f00350100076b4a4a00000010000e000c02683208687474702f312e3100120000000d001a0018aaaa09040905090604030804040105030805050108060601003304ef04edfafa00010011ec04c0fc2cb507a6bb091043e4e103f0028a770b7e702b1b2f79a1d6c68ecc8cbcfc9a749c09ace8551f645092fc513d3d140e65b54e9816a94bec07303a93ba62a5f36bb76499630713715c824ef8a8a39d685f10029282eb3cc9d783e13a52e9e6c9a9f006d6814e5d5201de95852d5757476099791a5bc2464de8f114196633fd78351d479ba6245cb2b8872c938867350daaca4a441ca8c68bcbe018b982e6406401c7599c2bf0614ae57b4dd6b614a70a6ae8bc54548577aa8a0a79d249b529a88f4ba655895374f8c641fc533de9cfcd853c7497694d538f0e8cb4e0c8b4a812196d78b498a3b9d487050e295d7d6cc89aea708da6705f118300056cc8b9b4af108dad375d01b48d7bd17a156538a9b9b0160298deca261d6671fa667503e8c004c9be8aa27dae52a03d1b6df2529fc725976df3314108b6ac33901f900743168644d8ba075557e3d98aeac8c4583c7a443179a044b319e960d7587889885f902b1495e6217f2441f321a3a3a7a645534afe654bbf48a410058d73d54484f9975cd83f6cd01f1a02cc47a566c817900bc86df7024d6225c48d3630ea045078e1a204f23807031785048f5aaa6922d531579899fe899689fca223b1122e2cc11edb9834d242dab83b5be22d40c6043a3794beb56023b5c52fd74f1c1720e8d998f97b3e4bd1bc3b806eb2025c008600d57317623cbdc4ec2fc638393a83837fd21d4453b5ac0a89f7d8738e95104e380948f2c4c17c93d130bbf2c151f9030fec492c4074942c2ab271b462d4e3cff2565b19fb84c881a988b6068e7c93851a91a5a813f7f44d0545ab13d35096a8a4db2c104a290ad921257b5231e5985d8db8b7d5311286d98669a41aafc4a9252a77e18913df4180416956aca7680495898eb32a13a4c7ffd01e3739623c94850b30784c3783ec0bb74d12c4bfd12d6e2b577aa4705a0167bf795703cb41408b67fcf23b895cbbc3143a465297bf4203c8b08929b3851563709fb9b8e23316d1c008d5900e2e6574c6d98a74d708db30b4f8f44bb14463e32c232b5bc47fe543932207666193bd573126f0980b0a8d5ecac478a9811872043bc9af3cd0c0f7a37a08b60b38e92729797f75a6733a1077ae10cc661584d10bb4def6c65f310349214b4df2bd6620294c91a3b6e57820f86360871e31053783fa48f567082dfa095f7615d6c538e4c35165b3ac8f35706984236ab668746a1646515790570b32f12a579cad7af5cd56c23e88fc37dba14b19d66e238b3743c00bfbea67909856ec95150b8442f96bc6d8c25215a0732f0183bb2b04fd818a26957d26c089959b2291aa5993e14bb92a9640769eba687296257457795a307c3164c07613d33744a02838a4a6cdf76aa3548b7b59b1f2ec2e159115a9105c001614006a2770b42e95d6697b38674f48b4c59511c74290be34cf8be7b5bab32dc2120c257a6604ec06ef688dfd69c60b9c70d43c3426faa5620cac80b17bde795261ea42f9835f47b73734959c06d24f4c66012e3372e90a579575530d4b9945f32ba9c483901c836cb68ffe506f762b97e553724bb29eb82aa3fb2cbdf7c50ba80b757194a6f4e67190f193dfd95f1821412c1b637d946a5220cd93b3473df1d0377f79ebfcb6f3569fa5782b4540435fc27c630e04527b047c4cc1e2c57f9161f77379771df95b3a80ac2106e0b32547f3272f69b0d0d2282838001d002001c5b50b4d6f7a16e76553ec9ab924b15aee13fd58e00f5700e4dca7395f1e01000b00020100fe0d011a0000010001500020639bcca5cf29f78f4c7d5bb2355a395e85ff119d1e21039818a84e0c0129186100f069092b83fb5c713eddf001142d03734ab9ffc1ceec2f08d598f48219a0677caba6a24c6c67452a6080be7e56c6d315df1b649a95bb06a372ca353321ed62f0553ff1903c479ec8c2ace3680c9329119cd467616008e77028cc5e3972e9d7251d71173aabbd2dec86a3ca74d0ef6cdec6462f38ea8eb9e897e920b2045060da7b7b04301070c1721587f486591ed0b5876aa36199b3f7bd79cd5f489da7f1e6726ea64bf80d96742903803b350ca33d4d5497f7eafd2007fcc82dab3cf73f36471698bf7ff0d2f175c63e28c05f91e20422b0c932a58763e6bea5a82125376d4ea9e2583309059c26a58612829b98ee8900170000000a000c000afafa11ec001d001700180023000044cd00050003026832001b0003020002002b0007062a2a03040303ff010001000000000e000c0000096c6f63616c686f7374000500050100000000ca3400ba00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f002d000201015a5a000100"
+priv const SECOND: str = "0100032c03035bffe4b8018294834314cebaf3fd87c4d88256a93d6f96450b81501271cd73fc20f82fa378625f6aed1dac5dec40323f11220fcc6a5d1096f401f2185968f1254100209a9a130113021303c02bc02fc02cc030cca9cca8c013c014009c009d002f0035010002c34a4a00000010000e000c02683208687474702f312e3100120000000d001a0018aaaa090409050906040308040401050308050501080606010033004700450017004104deda273e5e00f6566f1bf199c9c7d394ea80366ce144a51f6a682e1a14f2a3967679844c2bc364f05f7d827aa29bec550b668ad201d872bdc2b13f539c72bf74000b00020100fe0d011a0000010001500020639bcca5cf29f78f4c7d5bb2355a395e85ff119d1e21039818a84e0c0129186100f069092b83fb5c713eddf001142d03734ab9ffc1ceec2f08d598f48219a0677caba6a24c6c67452a6080be7e56c6d315df1b649a95bb06a372ca353321ed62f0553ff1903c479ec8c2ace3680c9329119cd467616008e77028cc5e3972e9d7251d71173aabbd2dec86a3ca74d0ef6cdec6462f38ea8eb9e897e920b2045060da7b7b04301070c1721587f486591ed0b5876aa36199b3f7bd79cd5f489da7f1e6726ea64bf80d96742903803b350ca33d4d5497f7eafd2007fcc82dab3cf73f36471698bf7ff0d2f175c63e28c05f91e20422b0c932a58763e6bea5a82125376d4ea9e2583309059c26a58612829b98ee8900170000000a000c000afafa11ec001d001700180023000044cd00050003026832001b0003020002002b0007062a2a03040303ff010001000000000e000c0000096c6f63616c686f7374000500050100000000ca3400ba00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f002d000201015a5a000100"
+priv const SEALED: str = "742c823aa15fb35bf9c41d36c4505b59550c68cd44b7e9c29c3d33b96e44441b94196b55702845faa6fe7fecd65f298b45db953f6275064487646afe675dbd2defc431fd48257da56f778742fe6eda21476c9c0daf8d7e836d71ed8969e0fb99131fbfbf40368a2fd450d82d307f0a45b2c59ae2fa70bbfb9d9204802d472fad948764acb85d531a614922ee158e97b1fe10857e91f6eba6f5facb23986268766bb8201bb7ea1f4dc33eeb591b41b2038a2ca955750608a65f41911c7646bfffde24bcde23e65e9032a429644cb88922b83c6b9bdcab436f73ef97fc175b148ff83253b22be8caa3afaccb91320d9abaa2ff3e2a5bd520288d71438bc73de3a101b0d0f6efcc2362df3f7d2cf6ae1cf2f39f72b0d608cf34ba8f118f985cd2c37adf0c83c5cdb886556e49ad1e42fc8db8df3a04cc2b116cc70541399ed5a0482b6adb86977a511db360009ebec4dcbaa453dbc6571492739025f4f001d717b2de18a46657bef6a8a2671520e2b83a6f2dd85e2e05e4246d4c0c7e40a42458edbb646975e5f1b2465efd158dd12b92f091acbaf412385602bcffaba5f03166087d40a1315c3b4056e0f8ca2115eb9aa92c79e73d30a6f636b32664d46d724f459be802077df3b0b0c38a9bc418495b8f2fd1cf3327b35344c24bcc59899d6160614ab2ed71abd9ea0917dc3c4a909e2b06d24f19370a8e410cf0724c519a57874fb19b7bb1ceab5d0999f0e3a56a5c7dabd3efdd543f7eec62a20d8cc671801476bd00776315ce4e000aeb6ef9e56c57b37901b46fd56280a0ed56d68cfcb58afdb9dc891ff71734a9c6c758686ad734d167a9fca4187f49358204c376f620304bdea4a408251355c23a588ae0f17558b8008c4d2bc70500372def8f03685f901cc15daed4ffe93a49951b871da86b4641c79672af79da35ed0d998293efb5bef7a4cf4c38bd0eb04a04b8039fdc6b1bd69aece509055f0e105b192207e474781a28cf38ae687652d0770f1d38bbef53b8a6a56f5789349edd6ab96e6b47e8942e1b9c387697b53ae5ee33bd27524549d049b4bc34c67fdd048cf6987d94b8261a5733ff77b49efec3d2ca7b4ff4f497829be9626b1f126693b9caa17df146f09e1031ba3355b08a740be4695a887f02c2a7baf79e3eda05c4ebb101259e808561812a8571e0b03992d9372b3384701dc6bbf1b5d3595964c9d8c0275dd95590bc48da711c2339385f897c753f197db80b4fa4576e7f73090de4e40d86f254f34d93511041510cae75808cacb84dd39bc7167046455db97d94f816a9e4bfc1306c37686d9525dcb98bbb9892c69ad7e47a49bde5681e1c75c48cbaa9fd0b1f8aa8a6aa0ec30fd350ab3078d622771a1b71eb76567012fc4f4fae3dbab80a153d203aabe2a2dfdef5a822055342774b2b7b28e84efc5e706d29201a0d4e414f9e3182f1c9d2e8f9300393f86d0b49992ef8f2c0d23e64175c532fb7cd60c7be24d64fc3cc546e1c93558ee35425af6f81267335e518e852e1908e26bb56929243"
+priv const SHARED: str = "32742719a1cf5f02e6255260ea7356f3ada736d05d8d3657443f07ccaab3f4ef"
+
+pub fn fixed() -> Entropy {
+    let grease = blood_tls.testing.repeated(0, 32)
+    for (i, byte) in [(0u64, 0x9au8), (1u64, 0x8au8), (2u64, 0xdau8), (3u64, 0x1au8), (4u64, 0x9au8)] { grease[i] = byte }
+    Entropy {
+        random: blood_tls.testing.repeated(1, 32),
+        session: blood_tls.testing.repeated(2, 32),
+        secret: blood_tls.testing.repeated(3, 32),
+        p256_secret: blood_tls.testing.repeated(6, 32),
+        grease,
+        kem: blood_tls.testing.counting(1, 32),
+        kem_reject: blood_tls.testing.counting(101, 32),
+        kem_point: blood_tls.testing.repeated(5, 32),
+    }
+}
+
+pub fn answer(suite: u8, group: u64, share: [u8]) -> Vec<u8> {
+    let entry: Vec<u8> = Vec.new()
+    entry.push_u16_be(group.to_u16())
+    entry.push_bytes(blood_tls.prefixed(2, share))
+    let extensions: Vec<u8> = [0, 43, 0, 2, 3, 4, 0, 51]
+    extensions.push_bytes(blood_tls.prefixed(2, entry))
+    server_message(blood_tls.testing.repeated(9, 32), suite, extensions)
+}
+
+pub fn retry(group: u8, cookie: [u8]) -> Vec<u8> {
+    let extensions: Vec<u8> = [0, 43, 0, 2, 3, 4, 0, 51, 0, 2, 0, group, 0, 44]
+    extensions.push_bytes(blood_tls.prefixed(2, blood_tls.prefixed(2, cookie)))
+    server_message(RETRY_RANDOM, 3, extensions)
+}
+
+fn server_message(random: [u8], suite: u8, extensions: [u8]) -> Vec<u8> {
+    let body: Vec<u8> = [3, 3]
+    body.push_bytes(random)
+    body.push_bytes(blood_tls.prefixed(1, blood_tls.testing.repeated(2, 32)))
+    body.push_bytes([0x13, suite, 0])
+    body.push_bytes(blood_tls.prefixed(2, extensions))
+    let message: Vec<u8> = [2]
+    message.push_bytes(blood_tls.prefixed(3, body))
+    message
+}
+
+priv fn agree(message: [u8], entropy: Entropy) -> Option<(blood_tls.keys.Suite, Vec<u8>)> {
+    try {
+        let hello = server_hello(message, entropy)?
+        .Some((hello.suite, hello.agree(entropy)?))
+    } catch { blood_tls.Failed { .. } => .None }
+}
+
+priv fn is_grease(kind: u64) -> bool { kind & 0x0f0f == 0x0a0a && kind >> 8 == kind & 0xff }
+
+struct Shape { ciphers: Vec<u8>, order: Vec<u64>, list: Vec<str> }
+
+priv fn shape(hello: [u8]) -> Shape fails { blood_tls.Failed } {
+    let reader = blood_tls.reader.Reader.new(hello, 71)
+    let ciphers = reader.list(2)?
+    assert reader.take(2)? == [1, 0]
+    let rest = reader.list(2)?
+    assert reader.left() == 0
+    let extensions = blood_tls.reader.Reader.new(rest, 0)
+    let order: Vec<u64> = Vec.new()
+    let list: Vec<str> = Vec.new()
+    while extensions.left() > 0 {
+        let kind = extensions.number(2)?
+        let body = extensions.list(2)?
+        let text = blood_tls.testing.hex(body)
+        if kind == 10 || kind == 13 {
+            text = "${blood_tls.testing.hex(body[0..2])} ${blood_tls.testing.hex(body[4..body.len()])}"
+        } else if kind == 43 {
+            text = "${blood_tls.testing.hex(body[0..1])} ${blood_tls.testing.hex(body[3..body.len()])}"
+        } else if kind == 51 {
+            text = ""
+            let shares = blood_tls.reader.Reader.new(body, 2)
+            while shares.left() > 0 {
+                let group = shares.number(2)?
+                let length = shares.list(2)?.len()
+                text.push("${if is_grease(group) { 0 } else { group }}:${length} ")
+            }
+        } else if kind == 0xfe0d {
+            let filler = body.len() - 42
+            assert body[6..8] == [0, 32]
+            assert blood_tls.number(body[40..42]) == filler
+            assert filler == 144 || filler == 176 || filler == 208 || filler == 240
+            text = blood_tls.testing.hex(body[0..5])
+        }
+        order.push(kind)
+        list.push("${if is_grease(kind) { 0x0a0a } else { kind }} ${text}")
+    }
+    assert list[0] == "2570 "
+    assert list[list.len() - 1] == "2570 00"
+    assert order[0] != order[order.len() - 1]
+    list.sort()
+    Shape { ciphers: ciphers[2..ciphers.len()].to_vec(), order, list }
+}
+
+priv fn holds(data: [u8], part: [u8]) -> bool {
+    for i in 0..data.len() - part.len() {
+        if data[i..i + part.len()] == part { return true }
+    }
+    false
+}
+
+test "hello is chromes" {
+    let ours = client_hello("localhost", fixed(), .None)
+    let again = client_hello("localhost", fixed(), .Some([]))
+    assert ours[4..71] == again[4..71]
+    let recorded = shape(blood_tls.testing.unhex(FIRST))?
+    let first = shape(ours)?
+    assert first.ciphers == recorded.ciphers
+    assert first.list == recorded.list
+    recorded = shape(blood_tls.testing.unhex(SECOND))?
+    let second = shape(again)?
+    assert second.ciphers == recorded.ciphers
+    assert second.list == recorded.list
+    assert first.order == second.order
+
+    let other = fixed()
+    other.grease = blood_tls.testing.repeated(7, 32)
+    let shuffled = shape(client_hello("localhost", other, .None))?
+    assert shuffled.order != first.order
+    assert shuffled.list == first.list
+    let with_cookie = client_hello("localhost", fixed(), .Some(std.bytes.of_str("crumbs")))
+    assert holds(with_cookie, b"\x00\x2c\x00\x08\x00\x06crumbs")
+    assert with_cookie.len() == again.len() + 12
+}
+
+test "hello server answers are read or refused" {
+    let good = answer(3, X25519, blood_tls.x25519.public_key(blood_tls.testing.repeated(4, 32)))
+    let entropy = fixed()
+    let wanted: Vec<u8> = Vec.new()
+    if blood_tls.x25519.shared_secret(blood_tls.testing.repeated(4, 32), blood_tls.x25519.public_key(entropy.secret)) is .Some(key) {
+        wanted.push_bytes(key)
+    }
+    assert wanted.len() == 32
+    assert agree(good, entropy) == .Some((.ChaCha20Poly1305, wanted.clone()))
+
+    let share = blood_tls.testing.unhex(SEALED)
+    share.push_bytes(blood_tls.x25519.public_key(blood_tls.testing.repeated(4, 32)))
+    let both = blood_tls.testing.unhex(SHARED)
+    if blood_tls.x25519.shared_secret(entropy.kem_point, blood_tls.x25519.public_key(blood_tls.testing.repeated(4, 32))) is .Some(key) {
+        both.push_bytes(key)
+    }
+    assert both.len() == 64
+    assert agree(answer(1, HYBRID, share), entropy) == .Some((.Aes128Gcm, both.clone()))
+    assert agree(answer(1, HYBRID, share[1..share.len()]), entropy) == .None
+
+    let theirs = blood_tls.p256.public_key(blood_tls.testing.repeated(7, 32))
+    assert agree(answer(1, P256, theirs), entropy) is .Some(_)
+    assert agree(answer(4, P256, theirs), entropy) == .None
+    assert agree(answer(1, 24, theirs), entropy) == .None
+    assert agree(answer(1, X25519, theirs), entropy) == .None
+    assert agree(answer(1, P256, theirs[0..64]), entropy) == .None
+    assert agree(answer(1, P256, blood_tls.testing.repeated(4, 65)), entropy) == .None
+    assert agree(answer(1, X25519, blood_tls.testing.repeated(0, 32)), entropy) == .None
+
+    let old = good.clone()
+    assert old[good.len() - 46..good.len() - 40] == [0, 43, 0, 2, 3, 4]
+    old[good.len() - 41] = 3
+    assert agree(old, entropy) == .None
+    let other = fixed()
+    other.session = blood_tls.testing.repeated(5, 32)
+    assert agree(good, other) == .None
+    for length in 0..good.len() { assert agree(good[0..length], entropy) == .None }
+    for i in 4..good.len() {
+        let changed = good.clone()
+        changed[i] ^= 0xff
+        let _ = agree(changed, entropy)
+    }
+}

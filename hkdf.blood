@@ -1,0 +1,22 @@
+namespace blood_tls.hkdf
+
+pub fn extract(hash: blood_tls.hash.Hash, salt: [u8], secret: [u8]) -> Vec<u8> {
+    blood_tls.hmac.hmac(hash, salt, secret)
+}
+
+pub fn expand(hash: blood_tls.hash.Hash, key: [u8], info: [u8], length: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(length + hash.size())
+    let count: u8 = 0
+    let block: Vec<u8> = Vec.new()
+    while out.len() < length {
+        count += 1
+        let input = std.bytes.Bytes.new()
+        input.push_bytes(block)
+        input.push_bytes(info)
+        input.push_byte(count)
+        block = blood_tls.hmac.hmac(hash, key, input.view_of())
+        out.push_bytes(block)
+    }
+    out.truncate(length)
+    out.into_vec()
+}

@@ -1,0 +1,367 @@
+namespace blood_tls.x509
+
+priv const RSA_KEY: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 1]
+priv const EC_KEY: [u8; 7] = [0x2a, 0x86, 0x48, 0xce, 0x3d, 2, 1]
+priv const EC_SIGNATURE: [u8; 7] = [0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3]
+priv const P256: [u8; 8] = [0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7]
+priv const P384: [u8; 5] = [0x2b, 0x81, 4, 0, 0x22]
+priv const SERVER_AUTH: [u8; 8] = [0x2b, 6, 1, 5, 5, 7, 3, 1]
+priv const AUTHORITY_ACCESS: [u8; 8] = [0x2b, 6, 1, 5, 5, 7, 1, 1]
+priv const DNS_NAME: u8 = 0x82
+priv const MAX_INTERMEDIATES: u64 = 6
+priv const MAX_SIGNATURES: u64 = 50
+
+pub struct Trust { pub roots: Vec<Vec<u8>>, pub now: i64 }
+
+pub enum PublicKey {
+    Rsa { key: blood_tls.rsa.RsaKey },
+    Ec { key: blood_tls.ecdsa.EcKey },
+}
+
+struct Certificate {
+    bytes: Vec<u8>,
+    signed: blood_tls.der.Span,
+    algorithm: blood_tls.der.Span,
+    signature: blood_tls.der.Span,
+    issuer: blood_tls.der.Span,
+    subject: blood_tls.der.Span,
+    not_before: i64,
+    not_after: i64,
+    key: blood_tls.der.Span,
+    extensions: Extensions,
+}
+
+@derive(Copy)
+struct Extensions {
+    is_ca: bool = false,
+    path_length: Option<u64> = .None,
+    can_sign: bool = true,
+    can_sign_certificates: bool = true,
+    can_serve: bool = true,
+    names: Option<blood_tls.der.Span> = .None,
+    has_unsupported: bool = false,
+}
+
+pub fn verify_chain(chain: Vec<Vec<u8>>, trust: Trust, host: str) -> PublicKey fails { blood_tls.Failed } {
+    if chain.len() == 0 { fail blood_tls.Failed { why: "no certificate" } }
+    let leaf = try { parse(chain[0])? } catch {
+        blood_tls.der.Malformed {} => fail blood_tls.Failed { why: "malformed certificate" }
+    }
+    if trust.now < leaf.not_before { fail blood_tls.Failed { why: "certificate is not valid yet" } }
+    if trust.now > leaf.not_after { fail blood_tls.Failed { why: "certificate has expired" } }
+    if leaf.extensions.has_unsupported {
+        fail blood_tls.Failed { why: "certificate has an unsupported critical extension" }
+    }
+    if leaf.extensions.is_ca {
+        fail blood_tls.Failed { why: "certificate belongs to an authority, not a site" }
+    }
+    if !leaf.extensions.can_serve || !leaf.extensions.can_sign {
+        fail blood_tls.Failed { why: "certificate is not for servers" }
+    }
+    if !covers(leaf, host) { fail blood_tls.Failed { why: "certificate is for another site" } }
+    let .Some(key) = read_key(leaf.key.of(leaf.bytes)) else {
+        fail blood_tls.Failed { why: "certificate has an unsupported key" }
+    }
+
+    let roots: Vec<Certificate> = Vec.new()
+    for root in trust.roots {
+        let parsed = try { parse(root)? } catch { blood_tls.der.Malformed {} => continue }
+        roots.push(parsed)
+    }
+    let intermediates: Vec<Certificate> = Vec.new()
+    for i in 1..chain.len() {
+        let parsed = try { parse(chain[i])? } catch { blood_tls.der.Malformed {} => continue }
+        intermediates.push(parsed)
+    }
+    let signatures: u64 = 0
+    if !reach_root(roots, intermediates, trust.now, leaf, 0, mut signatures) {
+        fail blood_tls.Failed { why: "certificate is not from a trusted authority" }
+    }
+    key
+}
+
+priv fn reach_root(roots: Vec<Certificate>, intermediates: Vec<Certificate>, now: i64, child: Certificate, below: u64, mut signatures: u64) -> bool {
+    for root in roots {
+        if root.has_signed(child, now, below, mut signatures) { return true }
+    }
+    if below == MAX_INTERMEDIATES { return false }
+    for issuer in intermediates {
+        if issuer.has_signed(child, now, below, mut signatures)
+            && reach_root(roots, intermediates, now, issuer, below + 1, mut signatures) { return true }
+    }
+    false
+}
+
+priv fn Certificate.has_signed(c: Certificate, child: Certificate, now: i64, below: u64, mut signatures: u64) -> bool {
+    if c.subject.of(c.bytes) != child.issuer.of(child.bytes) || !c.can_issue(now, below) { return false }
+    if signatures == MAX_SIGNATURES { return false }
+    signatures += 1
+    let .Some(key) = read_key(c.key.of(c.bytes)) else { return false }
+    let algorithm = child.algorithm.of(child.bytes)
+    let message = child.signed.of(child.bytes)
+    let signature = child.signature.of(child.bytes)
+    match key {
+        .Rsa { key: rsa } => {
+            let .Some(hash) = pkcs1_hash(algorithm) else { return false }
+            rsa.verify_pkcs1(hash, message, signature)
+        }
+        .Ec { key: ec } => {
+            let .Some(hash) = ecdsa_hash(algorithm) else { return false }
+            ec.verify(hash, message, signature)
+        }
+    }
+}
+
+priv fn Certificate.can_issue(c: Certificate, now: i64, below: u64) -> bool {
+    let is_deep_enough = match c.extensions.path_length {
+        .Some(limit) => below <= limit
+        .None => true
+    }
+    c.extensions.is_ca && c.extensions.can_sign_certificates && c.extensions.can_serve
+        && !c.extensions.has_unsupported && is_deep_enough && now >= c.not_before && now <= c.not_after
+}
+
+fn parse(src: [u8]) -> Certificate fails { blood_tls.der.Malformed } {
+    let outer = blood_tls.der.Der.new(blood_tls.der.Span.all(src))
+    let certificate = outer.inside(src, blood_tls.der.SEQUENCE)?
+    outer.finish()?
+    let signed = certificate.next(src)?
+    if signed.tag != blood_tls.der.SEQUENCE { fail blood_tls.der.Malformed {} }
+    let algorithm = certificate.expect(src, blood_tls.der.SEQUENCE)?
+    let signature = certificate.whole_bits(src)?
+    certificate.finish()?
+
+    let body = blood_tls.der.Der.new(signed.content)
+    let version = body.inside(src, 0xa0)?
+    let number = version.expect(src, blood_tls.der.INTEGER)?
+    version.finish()?
+    if number.of(src) != [2] { fail blood_tls.der.Malformed {} }
+    let _ = body.expect(src, blood_tls.der.INTEGER)?
+    let again = body.expect(src, blood_tls.der.SEQUENCE)?
+    if again.of(src) != algorithm.of(src) { fail blood_tls.der.Malformed {} }
+    let issuer = body.whole(src, blood_tls.der.SEQUENCE)?
+    let dates = body.inside(src, blood_tls.der.SEQUENCE)?
+    let not_before = read_time(mut dates, src)?
+    let not_after = read_time(mut dates, src)?
+    dates.finish()?
+    let subject = body.whole(src, blood_tls.der.SEQUENCE)?
+    let key = body.expect(src, blood_tls.der.SEQUENCE)?
+    for tag in [0x81u8, 0x82, 0xa1, 0xa2] {
+        if body.has(src, tag) { let _ = body.next(src)? }
+    }
+    let extensions = read_extensions(mut body, src)?
+    body.finish()?
+    Certificate {
+        bytes: src.to_vec(),
+        signed: signed.whole,
+        algorithm,
+        signature,
+        issuer,
+        subject,
+        not_before,
+        not_after,
+        key,
+        extensions,
+    }
+}
+
+priv fn pkcs1_hash(src: [u8]) -> Option<blood_tls.hash.Hash> {
+    if src.len() != 13 || src[0] != 6 || src[1] != 9 || src[2..10] != RSA_KEY[0..8] || src[11] != 5 || src[12] != 0 {
+        return .None
+    }
+    match src[10] {
+        11 => .Some(.Sha256)
+        12 => .Some(.Sha384)
+        13 => .Some(.Sha512)
+        _ => .None
+    }
+}
+
+priv fn ecdsa_hash(src: [u8]) -> Option<blood_tls.hash.Hash> {
+    if src.len() != 10 || src[0] != 6 || src[1] != 8 || src[2..9] != EC_SIGNATURE { return .None }
+    match src[9] {
+        2 => .Some(.Sha256)
+        3 => .Some(.Sha384)
+        4 => .Some(.Sha512)
+        _ => .None
+    }
+}
+
+priv fn read_key(src: [u8]) -> Option<PublicKey> {
+    try { parse_key(src)? } catch { blood_tls.der.Malformed {} => .None }
+}
+
+priv fn parse_key(src: [u8]) -> Option<PublicKey> fails { blood_tls.der.Malformed } {
+    let der = blood_tls.der.Der.new(blood_tls.der.Span.all(src))
+    let algorithm = der.inside(src, blood_tls.der.SEQUENCE)?
+    let bits = der.whole_bits(src)?
+    der.finish()?
+    let object = algorithm.expect(src, blood_tls.der.OBJECT)?
+    if object.of(src) == RSA_KEY {
+        let outer = blood_tls.der.Der.new(bits)
+        let pair = outer.inside(src, blood_tls.der.SEQUENCE)?
+        outer.finish()?
+        let modulus = pair.natural(src)?
+        let exponent = pair.natural(src)?
+        pair.finish()?
+        let .Some(key) = blood_tls.rsa.RsaKey.new(modulus.of(src), exponent.of(src)) else { return .None }
+        return .Some(.Rsa { key })
+    }
+    if object.of(src) != EC_KEY { return .None }
+    let named = algorithm.expect(src, blood_tls.der.OBJECT)?
+    algorithm.finish()?
+    let curve: blood_tls.ecdsa.Curve = .P256
+    if named.of(src) == P384 {
+        curve = .P384
+    } else if named.of(src) != P256 {
+        return .None
+    }
+    let .Some(key) = blood_tls.ecdsa.EcKey.new(curve, bits.of(src)) else { return .None }
+    .Some(.Ec { key })
+}
+
+priv fn read_extensions(mut body: blood_tls.der.Der, src: [u8]) -> Extensions fails { blood_tls.der.Malformed } {
+    let out = Extensions {}
+    if body.is_empty() { return out }
+    let wrapper = body.inside(src, 0xa3)?
+    let list = wrapper.inside(src, blood_tls.der.SEQUENCE)?
+    wrapper.finish()?
+    let seen: Vec<blood_tls.der.Span> = Vec.new()
+    while !list.is_empty() {
+        let extension = list.inside(src, blood_tls.der.SEQUENCE)?
+        let object = extension.expect(src, blood_tls.der.OBJECT)?
+        let is_critical = extension.has(src, 1)
+        if is_critical {
+            let flag = extension.expect(src, 1)?
+            if flag.of(src) != [0xff] { fail blood_tls.der.Malformed {} }
+        }
+        let value = extension.expect(src, blood_tls.der.OCTET_STRING)?
+        extension.finish()?
+        for other in seen {
+            if other.of(src) == object.of(src) { fail blood_tls.der.Malformed {} }
+        }
+        seen.push(object)
+        read_extension(mut out, src, object, is_critical, value)?
+    }
+    out
+}
+
+priv fn read_extension(mut out: Extensions, src: [u8], object: blood_tls.der.Span, is_critical: bool, value: blood_tls.der.Span) fails { blood_tls.der.Malformed } {
+    let der = blood_tls.der.Der.new(value)
+    let name = object.of(src)
+    let is_standard = name.len() == 3 && name[0] == 0x55 && name[1] == 0x1d
+    let kind: u8 = if is_standard { name[2] } else { 0 }
+    match kind {
+        19 => {
+            let limits = der.inside(src, blood_tls.der.SEQUENCE)?
+            if limits.has(src, 1) {
+                let flag = limits.expect(src, 1)?
+                out.is_ca = flag.of(src) == [0xff]
+            }
+            if limits.has(src, blood_tls.der.INTEGER) {
+                let length = limits.natural(src)?
+                if length.len() != 1 || !out.is_ca { fail blood_tls.der.Malformed {} }
+                out.path_length = .Some(src[length.from].to_u64())
+            }
+            limits.finish()?
+        }
+        15 => {
+            let bits = der.expect(src, blood_tls.der.BIT_STRING)?
+            if bits.len() < 2 || src[bits.from] > 7 { fail blood_tls.der.Malformed {} }
+            out.can_sign = src[bits.from + 1] & 0x80 != 0
+            out.can_sign_certificates = src[bits.from + 1] & 4 != 0
+        }
+        37 => {
+            let purposes = der.inside(src, blood_tls.der.SEQUENCE)?
+            out.can_serve = false
+            while !purposes.is_empty() {
+                let purpose = purposes.expect(src, blood_tls.der.OBJECT)?
+                if purpose.of(src) == SERVER_AUTH { out.can_serve = true }
+            }
+        }
+        17 => { out.names = .Some(der.expect(src, blood_tls.der.SEQUENCE)?) }
+        31 | 32 => return
+        _ => {
+            if name != AUTHORITY_ACCESS && (is_critical || kind == 30) { out.has_unsupported = true }
+            return
+        }
+    }
+    der.finish()?
+}
+
+priv fn covers(leaf: Certificate, host: str) -> bool {
+    let .Some(names) = leaf.extensions.names else { return false }
+    let is_address = true
+    for i in 0..host.len() {
+        let byte = host.byte(i)
+        if (byte < 48 || byte > 57) && byte != 46 { is_address = false }
+    }
+    if is_address { return false }
+    let der = blood_tls.der.Der.new(names)
+    let is_covered = false
+    while !der.is_empty() {
+        let name = try { der.next(leaf.bytes)? } catch { blood_tls.der.Malformed {} => return false }
+        if name.tag == DNS_NAME && matches(name.content.of(leaf.bytes), host) { is_covered = true }
+    }
+    is_covered
+}
+
+fn matches(pattern: [u8], host: [u8]) -> bool {
+    if host.len() == 0 || pattern.len() == 0 || count(pattern, 0) > 0 { return false }
+    if pattern[0] != 42 { return count(pattern, 42) == 0 && is_same(pattern, host) }
+    let suffix = pattern[1..pattern.len()]
+    let dot: u64 = 0
+    while dot < host.len() && host[dot] != 46 { dot += 1 }
+    dot > 0 && dot < host.len() && suffix.len() > 1 && suffix[0] == 46 && count(suffix, 46) > 1
+        && count(suffix, 42) == 0 && is_same(suffix, host[dot..host.len()])
+}
+
+priv fn count(bytes: [u8], wanted: u8) -> u64 {
+    let out: u64 = 0
+    for byte in bytes {
+        if byte == wanted { out += 1 }
+    }
+    out
+}
+
+priv fn is_same(left: [u8], right: [u8]) -> bool {
+    if left.len() != right.len() { return false }
+    for i in 0..left.len() {
+        if std.text.ascii_lower(left[i]) != std.text.ascii_lower(right[i]) { return false }
+    }
+    true
+}
+
+fn read_time(mut der: blood_tls.der.Der, src: [u8]) -> i64 fails { blood_tls.der.Malformed } {
+    let element = der.next(src)?
+    let digits = element.content.of(src)
+    let is_short = element.tag == 0x17 && digits.len() == 13
+    if !is_short && (element.tag != 0x18 || digits.len() != 15) { fail blood_tls.der.Malformed {} }
+    if digits[digits.len() - 1] != 90 { fail blood_tls.der.Malformed {} }
+    let pairs: [i64; 7] = [0; 7]
+    let shift: u64 = if is_short { 2 } else { 0 }
+    for i in 0..digits.len() - 1 {
+        if digits[i] < 48 || digits[i] > 57 { fail blood_tls.der.Malformed {} }
+        let slot = (i + shift) / 2
+        pairs[slot] = pairs[slot] * 10 + (digits[i] - 48).to_i64()
+    }
+    if is_short { pairs[0] = if pairs[1] < 50 { 20 } else { 19 } }
+    let .Some(out) = seconds(pairs[0] * 100 + pairs[1], pairs[2], pairs[3], pairs[4], pairs[5], pairs[6]) else {
+        fail blood_tls.der.Malformed {}
+    }
+    out
+}
+
+priv fn seconds(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> Option<i64> {
+    if month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59 { return .None }
+    let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let february: i64 = if is_leap { 29 } else { 28 }
+    let lengths: [i64; 12] = [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    let at = (month - 1).to_u64()
+    if day < 1 || day > lengths[at] { return .None }
+    let days = day - 1
+    for i in 0..at { days += lengths[i] }
+    let before = year + 399
+    days += (year - 1970) * 365 + (before / 4 - before / 100 + before / 400) - 574
+    .Some(((days * 24 + hour) * 60 + minute) * 60 + second)
+}

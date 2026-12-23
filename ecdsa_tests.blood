@@ -1,0 +1,28 @@
+namespace blood_tls.ecdsa
+
+priv fn check(curve: Curve, hash: blood_tls.hash.Hash, key_text: str, signature_text: str) fails { NotFound } {
+    let encoded = blood_tls.testing.unhex(key_text)
+    let signature = blood_tls.testing.unhex(signature_text)
+    let key = EcKey.new(curve, encoded).get()?
+    assert key.verify(hash, "webclaw", signature)
+    assert !key.verify(hash, "other", signature)
+    for i in 0..signature.len() {
+        signature[i] ^= 1
+        assert !key.verify(hash, "webclaw", signature)
+        signature[i] ^= 1
+    }
+    signature.push(0)
+    assert !key.verify(hash, "webclaw", signature)
+    for i in 0..encoded.len() {
+        encoded[i] ^= 1
+        assert EcKey.new(curve, encoded).is_none()
+        encoded[i] ^= 1
+    }
+}
+
+test "ecdsa openssl signatures" {
+    check(.P256, .Sha256, "0408212fbd2cf0b405f6fb0fab0a70246a6b0dc05461149aeb8f3432ed57ba866a5516ffc97bbb733e3ea1dd3a6fa939c8691beb701bf3bda216aeb7cc295b9632", "3044022040ca2d4371b0d1b96238643d83328c8ebc29246c5905f2e9b7c75d415033cb6602201916c4b87cb4fd257213b7855f58026d244d798fbf00f439d0152550a5552cd1")?
+    check(.P256, .Sha512, "0408212fbd2cf0b405f6fb0fab0a70246a6b0dc05461149aeb8f3432ed57ba866a5516ffc97bbb733e3ea1dd3a6fa939c8691beb701bf3bda216aeb7cc295b9632", "304402207b24821adf95233f2f0198cabcf6be672572a9e399dc197dad60cdda8cbeafff02200ad79dc0d62f829c9a2fd9ec24f37d0571663c9590247a3a9340c9dd04777c2e")?
+    check(.P384, .Sha384, "04b787a5433f8e7cf45cb0dd4499deddfe6d6e73286ca765ab16bed563e4eeb2b6c46a8a8c71be4657b77025838d474567aa1680faed29fa18d33baf2630822230181931cf6d6c96063f7e105d99162b74da9dd128274c600e053dbf70ae012519", "3064023033ea0964c67f59e69b546187607e08e006751568fbb4861a6dd809a1e5b1c90d2b8511e3d158f2af9916e359e0485d42023057ed559645ae8db3509bd48388a11ac84280a503819346bd591759ed085ade9f7880deb16e70d3cb602f8a08e373ded5")?
+    check(.P384, .Sha256, "04b787a5433f8e7cf45cb0dd4499deddfe6d6e73286ca765ab16bed563e4eeb2b6c46a8a8c71be4657b77025838d474567aa1680faed29fa18d33baf2630822230181931cf6d6c96063f7e105d99162b74da9dd128274c600e053dbf70ae012519", "3066023100ce06a2b9eecd784b2145713f7ce25357c51eb457e68dfa1ec3f01a22dbb3136171e5a95afdd62a1aea554f9579e22c16023100dd4bfbbea4185e3a25933fab791745a4eae9660efcffcf2e47018d1298fdd318b5efcaec36e8a6e803b309b388b2a005")?
+}

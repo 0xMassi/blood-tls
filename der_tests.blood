@@ -1,0 +1,24 @@
+namespace blood_tls.der
+
+priv fn reads(bytes: [u8]) -> bool {
+    let der = Der.new(Span.all(bytes))
+    try { let _ = der.next(bytes)?
+        true
+    } catch { Malformed {} => false }
+}
+
+test "der wrapped content comes back" {
+    for length in [0u64, 1, 127, 128, 255, 256, 65535, 65536] {
+        let bytes = wrap(SEQUENCE, blood_tls.testing.repeated(7, length))
+        let der = Der.new(Span.all(bytes))
+        let content = der.expect(bytes, SEQUENCE)?
+        assert content.len() == length
+        assert der.is_empty()
+    }
+}
+
+test "der malformed elements are refused" {
+    for text in ["", "02", "0201", "02800000", "02810107", "028200c8", "0284ffffffff", "1f0101"] {
+        assert !reads(blood_tls.testing.unhex(text))
+    }
+}

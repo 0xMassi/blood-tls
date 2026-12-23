@@ -1,0 +1,8 @@
+namespace blood_tls.roots
+
+test "roots pem blocks become bytes" {
+    let text = "noise\n-----BEGIN CERTIFICATE-----\nAAEC\r\n/+8=\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\n!\n-----END CERTIFICATE-----\n"
+    let found = read_pem(text)
+    assert found.len() == 1
+    assert found[0] == [0, 1, 2, 0xff, 0xef]
+}

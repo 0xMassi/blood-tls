@@ -1,0 +1,18 @@
+namespace blood_tls.sha3
+
+test "sha3 matches hashlib" {
+    assert blood_tls.testing.hex(sha3_256("")) == "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
+    let long = blood_tls.testing.counting(7, 1000)
+    assert blood_tls.testing.hex(sha3_256(long)) == "fe2adcaaec3ad6826adea38c0dc00e22a787986ceecae8015a9470bd3d9c347f"
+    assert blood_tls.testing.hex(sha3_256(long[0..136])) == "026bee5661c9fa695fcd985b3ea62f80bf059004318b3c4d2ed64d266a2a22c9"
+    assert blood_tls.testing.hex(sha3_256(long[0..135])) == "81ab384087ecb3c469df03d6674ecd65afef99dd9fce4bd733d4e88c3c0f700d"
+    assert blood_tls.testing.hex(sha3_512(long)) == "edb31bac8c3a899c3f424aef68983a9d2726f81b3a649e54a44f4cff7c09e61d76aac27049050b057cff4b0486c56b7b629d18651908475227a8cd1abf9defde"
+    let out: [u8; 400] = [0; 400]
+    let first = shake128(long)
+    first.squeeze(mut out)
+    assert blood_tls.testing.hex(sha3_256(out)) == "85c6fcf18acf6ea6105f400bb8b6962b6ddd8a017a9cda9f9dc070432c40714b"
+    let second = shake256(long)
+    second.squeeze(mut out[0..7])
+    second.squeeze(mut out[7..400])
+    assert blood_tls.testing.hex(sha3_256(out)) == "44d6c1d3d29173ed580989757b081fb2a271f89a1cc9c3b2ba2ad8bf76d025e4"
+}

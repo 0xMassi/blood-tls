@@ -1,0 +1,64 @@
+namespace blood_tls.hpack
+
+priv fn is_refused(block: [u8]) -> bool {
+    let decoder = Decoder.new()
+    try {
+        let _ = decoder.decode(block)?
+        false
+    } catch { blood_tls.Failed { .. } => true }
+}
+
+test "hpack rfc 7541 responses" {
+    let decoder = Decoder.new()
+    decoder.limit = 256
+    for (block, status, date, size) in [
+        ("488264025885aec3771a4b6196d07abe941054d444a8200595040b8166e082a62d1bff6e919d29ad171863c78f0b97c8e9ae82ae43d3", "302", "Mon, 21 Oct 2013 20:13:21 GMT", 222u64),
+        ("4883640effc1c0bf", "307", "Mon, 21 Oct 2013 20:13:21 GMT", 222u64),
+        ("88c16196d07abe941054d444a8200595040b8166e084a62d1bffc05a839bd9ab77ad94e7821dd7f2e6c7b335dfdfcd5b3960d5af27087f3672c1ab270fb5291f9587316065c003ed4ee5b1063d5007", "200", "Mon, 21 Oct 2013 20:13:22 GMT", 215u64),
+    ] {
+        let headers = decoder.decode(blood_tls.testing.unhex(block))?
+        assert headers[0] == Header { name: std.bytes.of_str(":status"), value: std.bytes.of_str(status) }
+        assert headers[2] == Header { name: std.bytes.of_str("date"), value: std.bytes.of_str(date) }
+        assert decoder.size == size
+    }
+}
+
+test "hpack encoded headers come back" {
+    let pairs: Vec<Header> = Vec.new()
+    for length in [0u64, 1, 126, 127, 128, 254, 255, 300, 20000] {
+        pairs.push(Header { name: std.bytes.of_str("name"), value: Vec.filled(length, 120) })
+    }
+    for (name, value) in [(":path", "/x?y"), (":path", "/"), ("cookie", "a=b"), ("x-odd", "\t~{}|\u{e9}\u{ff}")] {
+        pairs.push(Header { name: std.bytes.of_str(name), value: std.bytes.of_str(value) })
+    }
+    for pair in pairs {
+        let block: Vec<u8> = Vec.new()
+        encode(std.bytes.to_str(pair.name)?, std.bytes.to_str(pair.value)?, mut block)
+        let decoder = Decoder.new()
+        let headers = decoder.decode(block)?
+        assert headers.len() == 1
+        assert headers[0] == pair
+    }
+}
+
+test "hpack malformed blocks are refused" {
+    for block in [
+        "80", "be", "ff", "ffffffffff0f", "3fe2ff03", "8220", "0001", "000161", "00016102",
+        "0001618100", "00016182ffff", "0001618184", "00016184ffffffff",
+    ] {
+        assert is_refused(blood_tls.testing.unhex(block))
+    }
+    let bomb: Vec<u8> = Vec.new()
+    encode("a", std.bytes.to_str(blood_tls.testing.repeated(120, 4000))?, mut bomb)
+    for _ in 0..1000 { bomb.push(0xbe) }
+    assert is_refused(bomb)
+}
+
+test "hpack numbers follow the rfc" {
+    let bytes: [u8; 5] = [10, 31, 154, 10, 42]
+    let at: u64 = 0
+    assert read_number(bytes, mut at, 5)? == 10
+    assert read_number(bytes, mut at, 5)? == 1337
+    assert read_number(bytes, mut at, 8)? == 42
+    assert at == 5
+}

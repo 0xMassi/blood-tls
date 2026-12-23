@@ -1,0 +1,46 @@
+namespace blood_tls.x509
+
+priv fn time(text: str) -> Option<i64> {
+    let tag: u8 = if text.len() == 13 { 0x17 } else { 0x18 }
+    let bytes = blood_tls.der.wrap(tag, text)
+    let der = blood_tls.der.Der.new(blood_tls.der.Span.all(bytes))
+    try { .Some(read_time(mut der, bytes)?) } catch { blood_tls.der.Malformed {} => .None }
+}
+
+test "x509 times become unix seconds" {
+    assert time("700101000000Z") == .Some(0)
+    assert time("500101000000Z") == .Some(-631152000)
+    assert time("491231235959Z") == .Some(2524607999)
+    assert time("240229120000Z") == .Some(1709208000)
+    assert time("000301000000Z") == .Some(951868800)
+    assert time("261218213000Z") == .Some(1797629400)
+    assert time("20500101000000Z") == .Some(2524608000)
+    assert time("21000301000000Z") == .Some(4107542400)
+    assert time("20000229235959Z") == .Some(951868799)
+    assert time("99991231235959Z") == .Some(253402300799)
+    for bad in [
+        "250229000000Z", "251301000000Z", "250100000000Z", "250101240000Z",
+        "2501010000000", "25010100000xZ", "21000229000000Z", "202501010000Z",
+    ] {
+        assert time(bad) == .None
+    }
+}
+
+test "x509 names match whole labels" {
+    assert matches("example.com", "example.com")
+    assert matches("EXAMPLE.com", "example.COM")
+    assert matches("*.example.com", "www.example.com")
+    assert !matches("example.com", "www.example.com")
+    assert !matches("example.com", "example.com.evil.net")
+    assert !matches(b"example.com\x00.evil.net", "example.com")
+    assert !matches("*.example.com", "example.com")
+    assert !matches("*.example.com", "a.b.example.com")
+    assert !matches("*.example.com", ".example.com")
+    assert !matches("*.com", "example.com")
+    assert !matches("*", "example")
+    assert !matches("*", "example.com")
+    assert !matches("w*.example.com", "www.example.com")
+    assert !matches("www.*.com", "www.example.com")
+    assert !matches("*.*.com", "www.example.com")
+    assert !matches("", "")
+}

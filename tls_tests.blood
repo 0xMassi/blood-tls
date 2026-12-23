@@ -1,0 +1,148 @@
+namespace blood_tls.tls
+
+priv const ROOT: str = "3082016c30820113a0030201020214549ac69c9e1aed9e6a18573c036350b96dde26f9300a06082a8648ce3d040302300c310a300806035504030c0172301e170d3236303130313030303030305a170d3336303130313030303030305a300c310a300806035504030c01723059301306072a8648ce3d020106082a8648ce3d03010703420004b5c554b1283d0095416d1a0254321d92cc7b6d515ffad4ce3f7877d9eeb6ffd9e878181b5e91291c833626f4a00bedc92f4ea191cc97bab617dc942979096d84a3533051301d0603551d0e04160414bdfef67a4a9973fda98412190963a2cd148d8920301f0603551d23041830168014bdfef67a4a9973fda98412190963a2cd148d8920300f0603551d130101ff040530030101ff300a06082a8648ce3d04030203470030440220546a3da878d090a2a01b394e74d9a99701d401b058ae276e09908c98dedb321602200283a74d2b7dc324b17f3747fcdb82e4b90d477fea2d26a17e1b4b3632613a7c"
+priv const LEAF: str = "308201753082011aa00302010202146927385de4cc5aed186fa7227c7f4f60317bb81e300a06082a8648ce3d040302300c310a300806035504030c0172301e170d3236303130313030303030305a170d3336303130313030303030305a300c310a300806035504030c016c3059301306072a8648ce3d020106082a8648ce3d0301070342000472ab08032f5a48a19cebb9fc6645b8b7d38675e3cb9efec5abfc8aefe6a43fe562e7b113161d5d98675ca1db3fb52843388c0d5c40867800739f59da321e0e43a35a305830160603551d11040f300d820b6578616d706c652e636f6d301d0603551d0e0416041428da509b2e2fbf3dd3bf1b06422f069ba76fdf7a301f0603551d23041830168014bdfef67a4a9973fda98412190963a2cd148d8920300a06082a8648ce3d0403020349003046022100d1e85775d51756f43acd20d53390145b5daece5fda9e052b91be3fe0d51ee60c022100bf1a0cc41d50c19e96c5de64a5aa6eaa46a170c730dd298be66c62de5841dee5"
+priv const SIGNATURE: str = "30440220617f0410e1c91f7cdd431953a90bb2f203b9dd3bf5dc3fe6643faace89482906022029e79b9d6ffda7d71bc495f86c9755f7cd092f27717c4aa119c41192294b1d33"
+
+layer Scripted(move input: Vec<u8>): Wire {
+    fn send(_bytes: [u8]) fails { blood_tls.Failed } {}
+
+    fn receive(from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
+        into.push_bytes(input[from..input.len()])
+        input.len() - from
+    }
+}
+
+priv fn failure(move input: Vec<u8>) -> str {
+    provide { Scripted(move input) } {
+        let trust = blood_tls.x509.Trust { roots: [], now: 0 }
+        try {
+            let _ = Tls.connect("example.com", blood_tls.hello.fixed(), trust)?
+            "connected"
+        } catch { blood_tls.Failed { why } => why }
+    }
+}
+
+priv fn records(list: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    for message in list {
+        out.push_bytes([HANDSHAKE, 3, 3])
+        out.push_bytes(blood_tls.prefixed(2, message))
+    }
+    out
+}
+
+priv fn is_accepted(certificates: [u8], proof: [u8], seen: u8, host: str, trust: blood_tls.x509.Trust) -> bool {
+    try {
+        authenticate(certificates, proof, blood_tls.testing.repeated(seen, 32), host, trust)?
+        true
+    } catch { blood_tls.Failed { .. } => false }
+}
+
+priv fn signed(first: u8, second: u8, signature: [u8]) -> Vec<u8> {
+    let body: Vec<u8> = [first, second]
+    body.push_bytes(blood_tls.prefixed(2, signature))
+    let message: Vec<u8> = [15]
+    message.push_bytes(blood_tls.prefixed(3, body))
+    message
+}
+
+priv fn read(list: [u8]) -> Option<(bool, bool)> {
+    let message: Vec<u8> = [8, 0, 0, 0]
+    message.push_bytes(list)
+    try { .Some(read_protocol(message)?) } catch { blood_tls.Failed { .. } => .None }
+}
+
+test "tls protocol is one we offered" {
+    assert read(b"\x00\x00") == .Some((false, false))
+    assert read(b"\x00\x09\x00\x10\x00\x05\x00\x03\x02h2") == .Some((true, false))
+    assert read(b"\x00\x0f\x00\x10\x00\x0b\x00\x09\x08http/1.1") == .Some((false, false))
+    assert read(b"\x00\x0e\x44\xcd\x00\x01\x00\x00\x10\x00\x05\x00\x03\x02h2") == .Some((true, true))
+    assert read(b"") == .None
+    assert read(b"\x00\x01") == .None
+    assert read(b"\x00\x09\x00\x10\x00\x05\x00\x03\x02h3") == .None
+    assert read(b"\x00\x05\x00\x10\x00\x05\x00") == .None
+}
+
+test "tls retries happen once and as agreed" {
+    let theirs = blood_tls.p256.public_key(blood_tls.testing.repeated(7, 32))
+    let plain = blood_tls.hello.answer(3, 29, blood_tls.x25519.public_key(blood_tls.testing.repeated(4, 32)))
+    let p256 = blood_tls.hello.answer(3, 23, theirs)
+    let other = blood_tls.hello.answer(1, 23, theirs)
+    let retry = blood_tls.hello.retry(23, "x")
+    let went_on = "receive: UnexpectedEof"
+    assert failure(records([plain.clone()])) == went_on
+    assert failure(records([p256.clone()])) == "server took a key we did not send"
+    assert failure(records([retry.clone(), p256.clone()])) == went_on
+    assert failure(records([retry.clone(), retry.clone()])) == "server changed its mind"
+    assert failure(records([retry.clone(), plain.clone()])) == "server changed its mind"
+    assert failure(records([retry.clone(), other.clone()])) == "server changed its mind"
+    for group in [24u8, 25, 29, 0] {
+        assert failure(records([blood_tls.hello.retry(group, "x"), p256.clone()])) == "server wants a key we cannot make"
+    }
+}
+
+test "tls hostile servers get an error" {
+    let hello = records([blood_tls.hello.answer(3, 29, blood_tls.x25519.public_key(blood_tls.testing.repeated(4, 32)))])
+    let plain = hello.clone()
+    plain.push_bytes([HANDSHAKE, 3, 3, 0, 4, 8, 0, 0, 0])
+    let forged = hello.clone()
+    forged.push_bytes([DATA, 3, 3, 0, 20])
+    forged.push_bytes(blood_tls.testing.repeated(0, 20))
+    assert failure([]) == "receive: UnexpectedEof"
+    assert failure(std.bytes.of_str("HTTP/1.1 400 Bad Request\r\n\r\n")) == "record too long"
+    assert failure([ALERT, 3, 3, 0, 2, 2, 40]) == "server sent alert 40"
+    assert failure([ALERT, 3, 3, 0, 0]) == "malformed alert"
+    assert failure([HANDSHAKE, 3, 3, 255, 255]) == "record too long"
+    assert failure([HANDSHAKE, 3, 3, 0, 4, 2, 255, 255, 255]) == "handshake message too long"
+    assert failure(plain) == "unencrypted record"
+    assert failure(forged) == "record fails authentication"
+}
+
+priv fn unpacked(kind: u8, length: u8, extra: [u8]) -> Option<Vec<u8>> {
+    let message: Vec<u8> = [25, 0, 0, 0, 0, kind, 0, 0, length]
+    message.push_bytes(blood_tls.prefixed(3, blood_tls.testing.unhex("1f0a00f825000298702501")))
+    message.push_bytes(extra)
+    try { .Some(unpack_certificates(message)?) } catch { blood_tls.Failed { .. } => .None }
+}
+
+test "tls packed certificates come back" {
+    assert unpacked(2, 11, []) == .Some(b"\x0b\x00\x00\x0bcertificate".to_vec())
+    assert unpacked(1, 11, []) == .None
+    assert unpacked(2, 10, []) == .None
+    assert unpacked(2, 12, []) == .None
+    assert unpacked(2, 11, [0]) == .None
+}
+
+test "tls server proves it owns its certificate" {
+    let entry = blood_tls.prefixed(3, blood_tls.testing.unhex(LEAF))
+    entry.push_bytes([0, 0])
+    let body: Vec<u8> = [0]
+    body.push_bytes(blood_tls.prefixed(3, entry))
+    let certificates: Vec<u8> = [11]
+    certificates.push_bytes(blood_tls.prefixed(3, body))
+    let signature = blood_tls.testing.unhex(SIGNATURE)
+    let good = signed(4, 3, signature)
+    let trust = blood_tls.x509.Trust { roots: [blood_tls.testing.unhex(ROOT)], now: 1797627600 }
+    assert is_accepted(certificates, good, 7, "example.com", trust)
+    assert !is_accepted(certificates, good, 8, "example.com", trust)
+    assert !is_accepted(certificates, good, 7, "example.org", trust)
+    for (first, second) in [(5u8, 3u8), (8u8, 4u8), (4u8, 1u8), (0u8, 0u8)] {
+        assert !is_accepted(certificates, signed(first, second, signature), 7, "example.com", trust)
+    }
+    for i in 4..good.len() {
+        let changed = good.clone()
+        changed[i] ^= 1
+        assert !is_accepted(certificates, changed, 7, "example.com", trust)
+    }
+    for i in 4..certificates.len() - 2 {
+        let changed = certificates.clone()
+        changed[i] ^= 1
+        assert !is_accepted(changed, good, 7, "example.com", trust)
+    }
+    for length in 4..certificates.len() {
+        assert !is_accepted(certificates[0..length], good, 7, "example.com", trust)
+    }
+    assert !is_accepted(certificates, good, 7, "example.com", blood_tls.x509.Trust { roots: [], now: trust.now })
+    assert !is_accepted(certificates, good, 7, "example.com", blood_tls.x509.Trust { roots: trust.roots.clone(), now: 0 })
+}

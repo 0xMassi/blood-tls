@@ -1,0 +1,17 @@
+namespace blood_tls
+
+@derive(Eq, Show)
+pub struct Failed { pub why: str }
+
+pub fn prefixed(width: u64, body: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(width + body.len())
+    for i in 0..width { out.push_byte((body.len() >> (8 * (width - 1 - i))).to_u8()) }
+    out.push_bytes(body)
+    out.into_vec()
+}
+
+pub fn number(bytes: [u8]) -> u64 {
+    let out: u64 = 0
+    for byte in bytes { out = (out << 8) | byte.to_u64() }
+    out
+}

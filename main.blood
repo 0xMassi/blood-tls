@@ -1,0 +1,98 @@
+namespace blood_tls
+
+struct Visit { response: blood_tls.http.Response, steps: Vec<u64> }
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() < 1 || args.len() > 2 {
+        std.sys.Stdio.eprintln("usage: blood_tls https://host[:port]/path [file for the body]")
+        return 2
+    }
+    let url = args[0]
+    let visit = try { fetch(url)? } catch {
+        blood_tls.Failed { why } => {
+            std.sys.Stdio.write_out("${url},,,,,,000\n")?
+            std.sys.Stdio.eprintln("${url}: ${why}")
+            return 1
+        }
+    }
+    let line = url.clone()
+    for (from, to) in [(0u64, 1u64), (1u64, 2u64), (2u64, 3u64), (3u64, 4u64), (0u64, 5u64)] {
+        line.push(",")
+        line.push_f64_trimmed((visit.steps[to] - visit.steps[from]).to_f64() / 1000000.0, 3)
+    }
+    std.sys.Stdio.write_out("${line},${visit.response.status}\n")?
+    if args.len() == 2 { std.sys.Fs.write(args[1], visit.response.body)? }
+    0
+}
+
+priv fn fetch(url: str) -> Visit needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Failed } {
+    let target = blood_tls.http.split_url(url)?
+    let trust = blood_tls.roots.load()?
+    let entropy = blood_tls.hello.Entropy {
+        random: random()?,
+        session: random()?,
+        secret: random()?,
+        p256_secret: random()?,
+        grease: random()?,
+        kem: random()?,
+        kem_reject: random()?,
+        kem_point: random()?,
+    }
+    let steps: Vec<u64> = [std.sys.Clock.now()]
+    let addresses = try { std.sys.SocketAddr.from_dns(std.sys.Dns.resolve(target.host)?, target.port)? } catch {
+        _ => fail Failed { why: "DNS: no address" }
+    }
+    steps.push(std.sys.Clock.now())
+    let fd = dial(addresses)?
+    defer std.sys.Net.close_quiet(move fd)
+    steps.push(std.sys.Clock.now())
+    provide { blood_tls.tls.Socket(fd) } {
+        let tls = blood_tls.tls.Tls.connect(target.host, entropy, trust)?
+        steps.push(std.sys.Clock.now())
+        let response = ask(mut tls, target, mut steps)?
+        steps.push(std.sys.Clock.now())
+        Visit { response, steps }
+    }
+}
+
+priv fn ask(mut tls: blood_tls.tls.Tls, target: blood_tls.http.Url, mut steps: Vec<u64>) -> blood_tls.http.Response needs { blood_tls.tls.Wire, std.sys.Clock } fails { Failed } {
+    if !tls.speaks_http2 {
+        tls.write([std.bytes.of_str(blood_tls.http.request(target.authority(), target.path))])?
+        let received: Vec<u8> = Vec.new()
+        loop {
+            let part = tls.read()?
+            if steps.len() == 4 { steps.push(std.sys.Clock.now()) }
+            if part is .Some(bytes) { received.push_bytes(bytes) }
+            if blood_tls.http.parse(received, part is .None)? is .Some(response) { return response }
+        }
+    }
+    tls.write(blood_tls.http2.request(target.authority(), target.path)?)?
+    let exchange = blood_tls.http2.Exchange.new()
+    loop {
+        let .Some(part) = tls.read()? else { fail Failed { why: "response cut short" } }
+        let now = std.sys.Clock.now()
+        let reply: Vec<u8> = Vec.new()
+        let response = exchange.take(part, mut reply)?
+        if exchange.status != 0 && steps.len() == 4 { steps.push(now) }
+        if response is .Some(done) { return done }
+        if reply.len() > 0 { tls.write([reply])? }
+    }
+}
+
+priv fn dial(addresses: Vec<std.sys.SocketAddr>) -> std.os.Fd needs { std.sys.Net } fails { Failed } {
+    let why = "no address"
+    for address in addresses {
+        return try { std.sys.Net.connect(address, .Some(std.os.Timespec { sec: 5, nsec: 0 }))? } catch {
+            std.sys.IoError { kind, .. } => {
+                why = "${kind}"
+                continue
+            }
+        }
+    }
+    fail Failed { why: "connect: ${why}" }
+}
+
+priv fn random() -> Vec<u8> needs { std.sys.Random } fails { Failed } {
+    try { std.sys.Random.bytes(32)? } catch { _ => fail Failed { why: "random: unavailable" } }
+}

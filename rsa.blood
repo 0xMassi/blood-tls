@@ -1,0 +1,83 @@
+namespace blood_tls.rsa
+
+pub struct RsaKey { modulus: blood_tls.bignum.Modulus, exponent: u64, length: u64 }
+
+pub fn RsaKey.new(modulus_bytes: [u8], exponent_bytes: [u8]) -> Option<RsaKey> {
+    if exponent_bytes.len() == 0 || exponent_bytes.len() > 4 { return .None }
+    let exponent = blood_tls.bignum.limbs(exponent_bytes, 1)[0]
+    let .Some(modulus) = blood_tls.bignum.Modulus.new(modulus_bytes) else { return .None }
+    let bits = modulus.bits()
+    if bits < 2048 || bits > 8192 || exponent < 3 || exponent & 1 == 0 { return .None }
+    .Some(RsaKey { modulus, exponent, length: (bits + 7) / 8 })
+}
+
+pub fn RsaKey.verify_pkcs1(k: RsaKey, hash: blood_tls.hash.Hash, message: [u8], signature: [u8]) -> bool {
+    let .Some(found) = k.recover(signature) else { return false }
+    let identifier: u8 = match hash {
+        .Sha256 => 1
+        .Sha384 => 2
+        .Sha512 => 3
+    }
+    let size = hash.size().to_u8()
+    let tail: [u8; 20] = [
+        0, 0x30, 17 + size, 0x30, 13, 6, 9, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, identifier, 5, 0, 4, size,
+    ]
+    let expected = std.bytes.Bytes.with_capacity(k.length)
+    expected.push_byte(0)
+    expected.push_byte(1)
+    while expected.len() + tail.len() + hash.size() < k.length { expected.push_byte(0xff) }
+    expected.push_bytes(tail)
+    expected.push_bytes(hash.digest(message))
+    blood_tls.poly1305.equal(found, expected.view_of())
+}
+
+pub fn RsaKey.verify_pss(k: RsaKey, hash: blood_tls.hash.Hash, message: [u8], signature: [u8]) -> bool {
+    let .Some(found) = k.recover(signature) else { return false }
+    let bits = k.modulus.bits()
+    let spare = ((8 - (bits - 1) % 8) % 8).to_u8()
+    let start: u64 = 0
+    if bits % 8 == 1 {
+        if found[0] != 0 { return false }
+        start = 1
+    }
+    let encoded = found[start..found.len()]
+    let size = hash.size()
+    let masked_length = encoded.len() - size - 1
+    let inner = encoded[masked_length..masked_length + size]
+    let allowed = 0xffu8 >> spare
+    if encoded[encoded.len() - 1] != 0xbc || encoded[0] & ~allowed != 0 { return false }
+
+    let block = mask(hash, inner, masked_length)
+    for i in 0..masked_length { block[i] ^= encoded[i] }
+    block[0] &= allowed
+    let padding = masked_length - size
+    for i in 0..padding - 1 {
+        if block[i] != 0 { return false }
+    }
+    if block[padding - 1] != 1 { return false }
+    let salted = std.bytes.Bytes.zeroed(8)
+    salted.push_bytes(hash.digest(message))
+    salted.push_bytes(block[padding..masked_length])
+    blood_tls.poly1305.equal(hash.digest(salted.view_of()), inner)
+}
+
+priv fn RsaKey.recover(k: RsaKey, signature: [u8]) -> Option<Vec<u8>> {
+    if signature.len() != k.length { return .None }
+    let .Some(plain) = k.modulus.read(signature) else { return .None }
+    let power = k.modulus.power(k.modulus.enter(plain), [k.exponent])
+    .Some(blood_tls.bignum.to_bytes(k.modulus.leave(power), k.length))
+}
+
+priv fn mask(hash: blood_tls.hash.Hash, seed: [u8], length: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(length + 64)
+    let counter: u32 = 0
+    while out.len() < length {
+        let input = std.bytes.Bytes.new()
+        input.push_bytes(seed)
+        input.push_u32_be(counter)
+        out.push_bytes(hash.digest(input.view_of()))
+        counter += 1
+    }
+    out.truncate(length)
+    out.into_vec()
+}

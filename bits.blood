@@ -1,0 +1,84 @@
+namespace blood_tls.bits
+
+priv const NO_SYMBOL: u16 = 0xffff
+
+pub struct Bits { data: [u8], at: u64, held: u64, count: u64 }
+
+pub struct Code { table: Vec<u16>, width: u64 }
+
+pub fn Bits.new(data: [u8]) -> Bits { Bits { data, at: 0, held: 0, count: 0 } }
+
+pub fn Bits.align(mut b: Bits) fails { blood_tls.Failed } {
+    if b.take(b.count % 8)? != 0 { fail blood_tls.Failed { why: "damaged filler bits" } }
+}
+
+pub fn Bits.skip(mut b: Bits, count: u64) -> u64 fails { blood_tls.Failed } {
+    let from = b.at - b.count / 8
+    if b.data.len() - from < count { fail blood_tls.Failed { why: "compressed data cut short" } }
+    b.at = from + count
+    b.held = 0
+    b.count = 0
+    from
+}
+
+priv fn Bits.fill(mut b: Bits) {
+    while b.count <= 56 && b.at < b.data.len() {
+        b.held |= b.data[b.at].to_u64() << b.count
+        b.at += 1
+        b.count += 8
+    }
+}
+
+priv fn Bits.discard(mut b: Bits, count: u64) fails { blood_tls.Failed } {
+    if count > b.count { fail blood_tls.Failed { why: "compressed data cut short" } }
+    b.held >>= count
+    b.count -= count
+}
+
+pub fn Bits.take(mut b: Bits, count: u64) -> u64 fails { blood_tls.Failed } {
+    if b.count < count { b.fill() }
+    let one: u64 = 1
+    let out = b.held & ((one << count) - 1)
+    b.discard(count)?
+    out
+}
+
+pub fn Bits.symbol(mut b: Bits, code: Code) -> u64 fails { blood_tls.Failed } {
+    if b.count < 15 { b.fill() }
+    let one: u64 = 1
+    let entry = code.table[b.held & ((one << code.width) - 1)]
+    if entry == NO_SYMBOL { fail blood_tls.Failed { why: "code without a meaning" } }
+    b.discard((entry & 15).to_u64())?
+    (entry >> 4).to_u64()
+}
+
+pub fn Code.only(symbol: u64) -> Code { Code { table: [(symbol << 4).to_u16()], width: 0 } }
+
+pub fn Code.new(lengths: [u8]) -> Code fails { blood_tls.Failed } {
+    let counts: [u64; 16] = [0; 16]
+    for length in lengths { counts[length] += 1 }
+    counts[0] = 0
+    let next: [u64; 16] = [0; 16]
+    let one: u64 = 1
+    let width: u64 = 1
+    let code: u64 = 0
+    for length in 1..16 {
+        code = (code + counts[length - 1]) << 1
+        next[length] = code
+        if counts[length] > 0 { width = length }
+        if code + counts[length] > one << length { fail blood_tls.Failed { why: "impossible code lengths" } }
+    }
+    let table: Vec<u16> = Vec.filled(one << width, NO_SYMBOL)
+    for symbol in 0..lengths.len() {
+        let length = lengths[symbol].to_u64()
+        if length == 0 { continue }
+        let at: u64 = 0
+        for i in 0..length { at |= ((next[length] >> i) & 1) << (length - 1 - i) }
+        next[length] += 1
+        while at < table.len() {
+            table[at] = ((symbol << 4) | length).to_u16()
+            at += one << length
+        }
+    }
+    Code { table, width }
+}

@@ -1,0 +1,197 @@
+namespace blood_tls.http
+
+pub const MAX_BODY: u64 = 67108864
+
+pub const HEADERS: [(str, str); 12] = [
+    ("sec-ch-ua", "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\""),
+    ("sec-ch-ua-mobile", "?0"),
+    ("sec-ch-ua-platform", "\"macOS\""),
+    ("Upgrade-Insecure-Requests", "1"),
+    ("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"),
+    ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"),
+    ("Sec-Fetch-Site", "none"),
+    ("Sec-Fetch-Mode", "navigate"),
+    ("Sec-Fetch-User", "?1"),
+    ("Sec-Fetch-Dest", "document"),
+    ("Accept-Encoding", "gzip, deflate, br, zstd"),
+    ("Accept-Language", "en-US,en;q=0.9"),
+]
+
+@derive(Eq)
+pub struct Response { pub status: u64, pub body: Vec<u8> }
+
+@derive(Eq)
+pub struct Url { pub host: str, pub port: u16, pub path: str }
+
+pub fn Url.authority(u: Url) -> str { if u.port == 443 { u.host.clone() } else { "${u.host}:${u.port}" } }
+
+pub fn split_url(url: str) -> Url fails { blood_tls.Failed } {
+    let bad = blood_tls.Failed { why: "not a plain https URL" }
+    for i in 0..url.len() {
+        if url.byte(i) <= 32 || url.byte(i) >= 127 { fail bad }
+    }
+    if !url.starts_with("https://") { fail bad }
+    let rest = std.text.from_utf8_lossy(url[8..url.len()])
+    let host = rest.clone()
+    let path = "/"
+    if cut(rest, "/") is .Some(pair) {
+        host = pair.before
+        path = "/${pair.after}"
+    }
+    let port: u64 = 443
+    if cut(host, ":") is .Some(pair) {
+        host = pair.before
+        port = try { std.text.parse_u64(pair.after)? } catch { _ => fail bad }
+    }
+    if host == "" || host.contains("@") || port > 65535 { fail bad }
+    Url { host: host.clone(), port: port.to_u16(), path: path.clone() }
+}
+
+pub fn request(authority: str, path: str) -> str {
+    let out = "GET ${path} HTTP/1.1\r\nHost: ${authority}\r\nConnection: keep-alive\r\n"
+    for (name, value) in HEADERS { out.push("${name}: ${value}\r\n") }
+    out.push("\r\n")
+    out
+}
+
+pub fn parse(received: [u8], is_closed: bool) -> Option<Response> fails { blood_tls.Failed } {
+    let start: u64 = 0
+    let status: u64 = 0
+    let lines: Vec<str> = []
+    while status < 200 {
+        let .Some(end) = find(received, start, "\r\n\r\n") else {
+            if is_closed || received.len() > 65536 { fail blood_tls.Failed { why: "no complete response head" } }
+            return .None
+        }
+        lines = std.text.split(std.text.from_utf8_lossy(received[start..end]), "\r\n")
+        status = read_status(lines[0])?
+        start = end + 4
+    }
+
+    let length: Option<u64> = .None
+    let is_chunked = false
+    let encoding = ""
+    for i in 1..lines.len() {
+        let .Some(pair) = cut(lines[i], ":") else {
+            fail blood_tls.Failed { why: "malformed header" }
+        }
+        let name = std.text.ascii_lower_str(pair.before)
+        let value = pair.after.trim()
+        if name == "content-length" {
+            length = .Some(read_length(value)?)
+        } else if name == "transfer-encoding" {
+            is_chunked = std.text.ascii_lower_str(value) == "chunked"
+        } else if name == "content-encoding" {
+            encoding = std.text.ascii_lower_str(value)
+        }
+    }
+    if status == 204 || status == 304 {
+        length = .Some(0)
+        is_chunked = false
+    }
+
+    let end = received.len()
+    let body: Vec<u8> = []
+    let is_whole = is_closed
+    if is_chunked {
+        is_whole = unchunk(received, start, mut body)?
+    } else {
+        if length is .Some(count) {
+            is_whole = end - start >= count
+            end = std.num.min(end, start + count)
+        }
+        if is_whole { body = received[start..end].to_vec() }
+    }
+    if is_whole { return .Some(Response { status, body: unpack(encoding, move body)? }) }
+    if is_closed { fail blood_tls.Failed { why: "response cut short" } }
+    if received.len() > 2 * MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
+    .None
+}
+
+pub fn read_length(value: str) -> u64 fails { blood_tls.Failed } {
+    let count = try { std.text.parse_u64(value)? } catch { _ => MAX_BODY + 1 }
+    if count > MAX_BODY { fail blood_tls.Failed { why: "bad content length" } }
+    count
+}
+
+pub fn unpack(encoding: str, move body: Vec<u8>) -> Vec<u8> fails { blood_tls.Failed } {
+    if body.len() == 0 { return body }
+    let is_zlib = body.len() > 2 && body[0] & 15 == 8 && body[1] & 32 == 0
+        && (body[0].to_u64() * 256 + body[1].to_u64()) % 31 == 0
+    match encoding {
+        "" | "identity" => return body
+        "br" => return blood_tls.brotli.unpack(body, MAX_BODY)?
+        _ => {}
+    }
+    try {
+        match encoding {
+            "zstd" => std.compress.zstd.decompress(body, MAX_BODY)?
+            "gzip" | "x-gzip" => std.compress.gzip.decompress(body, MAX_BODY)?
+            "deflate" => if is_zlib {
+                std.compress.deflate.inflate_zlib(body, std.compress.deflate.Options { max_out: MAX_BODY })?
+            } else {
+                std.compress.deflate.inflate_raw(body, MAX_BODY)?
+            }
+            _ => fail blood_tls.Failed { why: "body in an encoding we did not offer" }
+        }
+    } catch {
+        blood_tls.Failed { why } => fail blood_tls.Failed { why }
+        _ => fail blood_tls.Failed { why: "damaged compressed body" }
+    }
+}
+
+priv fn cut(text: str, at: str) -> Option<std.text.Pair> {
+    try { .Some(std.text.split_once(text, at)?) } catch { std.NotFound {} => .None }
+}
+
+priv fn read_status(line: str) -> u64 fails { blood_tls.Failed } {
+    let words = std.text.split(line, " ")
+    let bad = blood_tls.Failed { why: "malformed status line" }
+    if words.len() < 2 || !words[0].starts_with("HTTP/1.") { fail bad }
+    let status = try { std.text.parse_u64(words[1])? } catch { _ => fail bad }
+    if status < 100 || status > 599 { fail bad }
+    status
+}
+
+priv fn unchunk(data: [u8], start: u64, mut body: Vec<u8>) -> bool fails { blood_tls.Failed } {
+    let at = start
+    loop {
+        let .Some(end) = find(data, at, "\r\n") else { return false }
+        let size = read_chunk_size(data[at..end])?
+        at = end + 2
+        if size == 0 { return true }
+        if data.len() < at + size + 2 { return false }
+        body.push_bytes(data[at..at + size])
+        if data[at + size] != 13 || data[at + size + 1] != 10 { fail blood_tls.Failed { why: "malformed chunk" } }
+        at += size + 2
+    }
+}
+
+priv fn read_chunk_size(line: [u8]) -> u64 fails { blood_tls.Failed } {
+    let size: u64 = 0
+    let count: u64 = 0
+    for byte in line {
+        if byte == 59 || byte == 32 { break }
+        let digit = std.text.ascii_lower(byte)
+        if digit >= 48 && digit <= 57 {
+            size = size * 16 + (digit - 48).to_u64()
+        } else if digit >= 97 && digit <= 102 {
+            size = size * 16 + (digit - 87).to_u64()
+        } else {
+            fail blood_tls.Failed { why: "bad chunk size" }
+        }
+        count += 1
+        if size > MAX_BODY { fail blood_tls.Failed { why: "bad chunk size" } }
+    }
+    if count == 0 { fail blood_tls.Failed { why: "bad chunk size" } }
+    size
+}
+
+priv fn find(data: [u8], from: u64, wanted: [u8]) -> Option<u64> {
+    let i = from
+    while i + wanted.len() <= data.len() {
+        if data[i] == wanted[0] && data[i..i + wanted.len()] == wanted { return .Some(i) }
+        i += 1
+    }
+    .None
+}

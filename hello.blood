@@ -1,0 +1,198 @@
+namespace blood_tls.hello
+
+pub const X25519: u64 = 29
+pub const P256: u64 = 23
+pub const HYBRID: u64 = 0x11ec
+priv const CHROME_CIPHERS: [u8; 30] = [
+    0x13, 0x01, 0x13, 0x02, 0x13, 0x03, 0xc0, 0x2b, 0xc0, 0x2f, 0xc0, 0x2c, 0xc0, 0x30, 0xcc, 0xa9,
+    0xcc, 0xa8, 0xc0, 0x13, 0xc0, 0x14, 0x00, 0x9c, 0x00, 0x9d, 0x00, 0x2f, 0x00, 0x35,
+]
+priv const CHROME_SCHEMES: [u8; 22] = [
+    9, 4, 9, 5, 9, 6, 4, 3, 8, 4, 4, 1, 5, 3, 8, 5, 5, 1, 8, 6, 6, 1,
+]
+priv const ANCHORS: [u8; 186] = [
+    0x00, 0xb8, 0x05, 0x82, 0xdf, 0x13, 0x02, 0x01, 0x05, 0x82, 0xdf, 0x13, 0x02, 0x06, 0x05, 0x82,
+    0xdf, 0x13, 0x02, 0x0d, 0x05, 0x82, 0xdf, 0x13, 0x02, 0x0e, 0x05, 0x82, 0xdf, 0x13, 0x02, 0x0f,
+    0x05, 0x82, 0xdf, 0x13, 0x02, 0x12, 0x05, 0x82, 0xdf, 0x13, 0x02, 0x13, 0x05, 0x82, 0xdf, 0x13,
+    0x02, 0x14, 0x08, 0x83, 0x9a, 0x64, 0x8c, 0x9b, 0x2d, 0x01, 0x07, 0x08, 0x83, 0x9a, 0x64, 0x8c,
+    0x9b, 0x2d, 0x01, 0x08, 0x08, 0x83, 0x9a, 0x64, 0x8c, 0x9b, 0x2d, 0x01, 0x09, 0x08, 0x83, 0x9a,
+    0x64, 0x8c, 0x9b, 0x2d, 0x01, 0x0a, 0x08, 0x83, 0x9a, 0x64, 0x8c, 0x9b, 0x2d, 0x01, 0x0b, 0x08,
+    0x83, 0x9a, 0x64, 0x8c, 0x9b, 0x2d, 0x01, 0x0c, 0x08, 0x83, 0x9a, 0x64, 0x8c, 0x9b, 0x2d, 0x01,
+    0x0d, 0x08, 0x83, 0x9a, 0x64, 0x8c, 0x9b, 0x2d, 0x01, 0x12, 0x08, 0x83, 0x9a, 0x64, 0x8c, 0x9b,
+    0x2d, 0x01, 0x13, 0x04, 0xd6, 0x79, 0x09, 0x01, 0x04, 0xd6, 0x79, 0x09, 0x04, 0x04, 0xd6, 0x79,
+    0x09, 0x05, 0x04, 0xd6, 0x79, 0x09, 0x06, 0x04, 0xd6, 0x79, 0x09, 0x07, 0x04, 0xd6, 0x79, 0x09,
+    0x08, 0x04, 0xd6, 0x79, 0x09, 0x0a, 0x04, 0xd6, 0x79, 0x09, 0x0b, 0x04, 0xd6, 0x79, 0x09, 0x0c,
+    0x04, 0xd6, 0x79, 0x09, 0x0d, 0x04, 0xd6, 0x79, 0x09, 0x0f,
+]
+priv const RETRY_RANDOM: [u8; 32] = [
+    0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
+    0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
+]
+
+pub struct Entropy {
+    pub random: Vec<u8>,
+    pub session: Vec<u8>,
+    pub secret: Vec<u8>,
+    pub p256_secret: Vec<u8>,
+    pub grease: Vec<u8>,
+    pub kem: Vec<u8>,
+    pub kem_reject: Vec<u8>,
+    pub kem_point: Vec<u8>,
+}
+
+struct Extension { kind: u64, body: Vec<u8> }
+
+pub fn client_hello(host: str, entropy: Entropy, retry: Option<Vec<u8>>) -> Vec<u8> {
+    let dice = blood_tls.sha3.shake256(entropy.grease)
+    let grease = roll(mut dice, 6)
+    for i in 0..6 { grease[i] = (grease[i] & 0xf0) | 0x0a }
+    let last = grease[2]
+    if last == grease[1] { last ^= 0x10 }
+
+    let name: Vec<u8> = [0]
+    name.push_bytes(blood_tls.prefixed(2, host))
+    let groups: Vec<u8> = [grease[4], grease[4], 0x11, 0xec, 0, 29, 0, 23, 0, 24]
+    let schemes: Vec<u8> = [grease[3], grease[3]]
+    schemes.push_bytes(CHROME_SCHEMES)
+    let versions: Vec<u8> = [grease[5], grease[5], 3, 4, 3, 3]
+    let share: Vec<u8> = Vec.new()
+    let cookie: Vec<u8> = Vec.new()
+    if retry is .Some(wanted) {
+        cookie = wanted.clone()
+        share.push_bytes([0, 23])
+        share.push_bytes(blood_tls.prefixed(2, blood_tls.p256.public_key(entropy.p256_secret)))
+    } else {
+        let hybrid = blood_tls.mlkem.Secret.new(entropy.kem, entropy.kem_reject).public.clone()
+        hybrid.push_bytes(blood_tls.x25519.public_key(entropy.kem_point))
+        share.push_bytes([grease[4], grease[4], 0, 1, 0, 0x11, 0xec])
+        share.push_bytes(blood_tls.prefixed(2, hybrid))
+        share.push_bytes([0, 29])
+        share.push_bytes(blood_tls.prefixed(2, blood_tls.x25519.public_key(entropy.secret)))
+    }
+    let hidden: Vec<u8> = [0, 0, 1, 0, 1]
+    hidden.push_bytes(roll(mut dice, 1))
+    let point = roll(mut dice, 33)
+    hidden.push_bytes(blood_tls.prefixed(2, point[1..33]))
+    hidden.push_bytes(blood_tls.prefixed(2, roll(mut dice, 144 + 32 * (point[0].to_u64() % 4))))
+
+    let list: Vec<Extension> = Vec.new()
+    list.push(Extension { kind: 0, body: blood_tls.prefixed(2, name) })
+    list.push(Extension { kind: 5, body: [1, 0, 0, 0, 0] })
+    list.push(Extension { kind: 10, body: blood_tls.prefixed(2, groups) })
+    list.push(Extension { kind: 11, body: [1, 0] })
+    list.push(Extension { kind: 13, body: blood_tls.prefixed(2, schemes) })
+    list.push(Extension { kind: 16, body: blood_tls.prefixed(2, "\x02h2\x08http/1.1") })
+    list.push(Extension { kind: 18, body: [] })
+    list.push(Extension { kind: 23, body: [] })
+    list.push(Extension { kind: 27, body: [2, 0, 2] })
+    list.push(Extension { kind: 35, body: [] })
+    list.push(Extension { kind: 43, body: blood_tls.prefixed(1, versions) })
+    list.push(Extension { kind: 44, body: blood_tls.prefixed(2, cookie) })
+    list.push(Extension { kind: 45, body: [1, 1] })
+    list.push(Extension { kind: 51, body: blood_tls.prefixed(2, share) })
+    list.push(Extension { kind: 0x44cd, body: blood_tls.prefixed(2, "\x02h2") })
+    list.push(Extension { kind: 0xca34, body: ANCHORS.to_vec() })
+    list.push(Extension { kind: 0xfe0d, body: hidden })
+    list.push(Extension { kind: 0xff01, body: [0] })
+    let i = list.len() - 1
+    while i > 0 {
+        list.swap(i, blood_tls.number(roll(mut dice, 2)) % (i + 1))
+        i -= 1
+    }
+    let extensions: Vec<u8> = [grease[1], grease[1], 0, 0]
+    for extension in list {
+        if extension.kind != 44 || cookie.len() > 0 {
+            extensions.push_u16_be(extension.kind.to_u16())
+            extensions.push_bytes(blood_tls.prefixed(2, extension.body))
+        }
+    }
+    extensions.push_bytes([last, last, 0, 1, 0])
+
+    let ciphers: Vec<u8> = [grease[0], grease[0]]
+    ciphers.push_bytes(CHROME_CIPHERS)
+    let body: Vec<u8> = [3, 3]
+    body.push_bytes(entropy.random)
+    body.push_bytes(blood_tls.prefixed(1, entropy.session))
+    body.push_bytes(blood_tls.prefixed(2, ciphers))
+    body.push_bytes([1, 0])
+    body.push_bytes(blood_tls.prefixed(2, extensions))
+    let hello: Vec<u8> = [1]
+    hello.push_bytes(blood_tls.prefixed(3, body))
+    hello
+}
+
+priv fn roll(mut dice: blood_tls.sha3.Sponge, count: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(count, 0)
+    dice.squeeze(mut out)
+    out
+}
+
+pub struct ServerHello {
+    pub is_retry: bool,
+    pub suite: blood_tls.keys.Suite,
+    pub group: u64,
+    share: Vec<u8>,
+    pub cookie: Vec<u8>,
+}
+
+pub fn ServerHello.agree(h: ServerHello, entropy: Entropy) -> Vec<u8> fails { blood_tls.Failed } {
+    let out: Vec<u8> = Vec.new()
+    let shared: Option<[u8; 32]> = .None
+    if h.group == P256 {
+        shared = blood_tls.p256.shared_secret(entropy.p256_secret, h.share)
+    } else if h.group == X25519 && h.share.len() == 32 {
+        shared = blood_tls.x25519.shared_secret(entropy.secret, h.share)
+    } else if h.group == HYBRID && h.share.len() == blood_tls.mlkem.CIPHERTEXT + 32 {
+        let secret = blood_tls.mlkem.Secret.new(entropy.kem, entropy.kem_reject)
+        let .Some(first) = secret.open(h.share[0..blood_tls.mlkem.CIPHERTEXT]) else {
+            fail blood_tls.Failed { why: "wrong key share" }
+        }
+        out.push_bytes(first)
+        shared = blood_tls.x25519.shared_secret(entropy.kem_point, h.share[blood_tls.mlkem.CIPHERTEXT..h.share.len()])
+    }
+    let .Some(key) = shared else { fail blood_tls.Failed { why: "wrong key share" } }
+    out.push_bytes(key)
+    out
+}
+
+pub fn server_hello(message: [u8], entropy: Entropy) -> ServerHello fails { blood_tls.Failed } {
+    let reader = blood_tls.reader.Reader.new(message, 4)
+    if reader.number(2)? != 0x0303 { fail blood_tls.Failed { why: "wrong legacy version" } }
+    let is_retry = reader.take(32)? == RETRY_RANDOM
+    let is_our_session = reader.list(1)? == entropy.session
+    let suite = reader.number(2)?
+    if reader.number(1)? != 0 { fail blood_tls.Failed { why: "wrong compression" } }
+    let rest: Vec<u8> = Vec.new()
+    if reader.left() > 0 { rest = reader.list(2)? }
+    if reader.left() > 0 { fail blood_tls.Failed { why: "bytes after ServerHello" } }
+    let extensions = blood_tls.reader.Reader.new(rest, 0)
+    let group: u64 = 0
+    let share: Vec<u8> = Vec.new()
+    let cookie: Vec<u8> = Vec.new()
+    let is_tls13 = false
+    while extensions.left() > 0 {
+        let kind = extensions.number(2)?
+        let content = extensions.list(2)?
+        let body = blood_tls.reader.Reader.new(content, 0)
+        if kind == 43 {
+            is_tls13 = content == [3, 4]
+        } else if kind == 51 {
+            group = body.number(2)?
+            if !is_retry { share = body.list(2)? }
+            if body.left() > 0 { fail blood_tls.Failed { why: "wrong key share" } }
+        } else if kind == 44 && is_retry {
+            cookie = body.list(2)?
+        } else if kind == 41 {
+            fail blood_tls.Failed { why: "server resumed what we did not offer" }
+        }
+    }
+    if !is_tls13 { fail blood_tls.Failed { why: "server speaks no TLS 1.3" } }
+    if !is_our_session { fail blood_tls.Failed { why: "wrong session id" } }
+    let chosen: blood_tls.keys.Suite = match suite {
+        0x1301 => .Aes128Gcm
+        0x1302 => .Aes256Gcm
+        0x1303 => .ChaCha20Poly1305
+        _ => fail blood_tls.Failed { why: "wrong cipher suite" }
+    }
+    ServerHello { is_retry, suite: chosen, group, share, cookie }
+}

@@ -1,0 +1,1043 @@
+test,what,client,run,value,unit
+build,client,rust,0,1.233,s
+build,client,rust-checked,0,0.909,s
+build,client,blood,0,0.767,s
+build,client,rust,1,1.238,s
+build,client,rust-checked,1,0.898,s
+build,client,blood,1,0.765,s
+build,client,rust,2,1.242,s
+build,client,rust-checked,2,0.918,s
+build,client,blood,2,0.763,s
+size,client,rust,0,1017.836,KB
+size,client,rust-checked,0,971.609,KB
+size,client,blood,0,1040.408,KB
+primitive,SHA-256 16 KB,rust,0,68.656,us
+primitive,SHA-384 16 KB,rust,0,54.595,us
+primitive,AES-128-GCM seal 16 KB,rust,0,78.462,us
+primitive,ChaCha20-Poly1305 seal 16 KB,rust,0,48.935,us
+primitive,X25519 shared secret,rust,0,19.445,us
+primitive,P-256 shared secret,rust,0,99.583,us
+primitive,ML-KEM-768 make key,rust,0,32.050,us
+primitive,ML-KEM-768 open,rust,0,34.494,us
+primitive,RSA-2048 verify,rust,0,81.055,us
+primitive,RSA-2048 PSS verify,rust,0,88.777,us
+primitive,ECDSA P-256 verify,rust,0,381.774,us
+primitive,ECDSA P-384 verify,rust,0,718.539,us
+primitive,SHA-256 16 KB,rust-checked,0,68.608,us
+primitive,SHA-384 16 KB,rust-checked,0,51.646,us
+primitive,AES-128-GCM seal 16 KB,rust-checked,0,79.315,us
+primitive,ChaCha20-Poly1305 seal 16 KB,rust-checked,0,52.551,us
+primitive,X25519 shared secret,rust-checked,0,40.489,us
+primitive,P-256 shared secret,rust-checked,0,109.159,us
+primitive,ML-KEM-768 make key,rust-checked,0,37.069,us
+primitive,ML-KEM-768 open,rust-checked,0,45.276,us
+primitive,RSA-2048 verify,rust-checked,0,86.871,us
+primitive,RSA-2048 PSS verify,rust-checked,0,85.167,us
+primitive,ECDSA P-256 verify,rust-checked,0,385.062,us
+primitive,ECDSA P-384 verify,rust-checked,0,740.932,us
+primitive,SHA-256 16 KB,blood,0,42.625,us
+primitive,SHA-384 16 KB,blood,0,30.078,us
+primitive,AES-128-GCM seal 16 KB,blood,0,101.749,us
+primitive,ChaCha20-Poly1305 seal 16 KB,blood,0,53.921,us
+primitive,X25519 shared secret,blood,0,48.318,us
+primitive,P-256 shared secret,blood,0,116.233,us
+primitive,ML-KEM-768 make key,blood,0,36.411,us
+primitive,ML-KEM-768 open,blood,0,40.022,us
+primitive,RSA-2048 verify,blood,0,73.284,us
+primitive,RSA-2048 PSS verify,blood,0,75.600,us
+primitive,ECDSA P-256 verify,blood,0,279.599,us
+primitive,ECDSA P-384 verify,blood,0,659.705,us
+primitive,SHA-256 16 KB,rust,1,67.889,us
+primitive,SHA-384 16 KB,rust,1,47.094,us
+primitive,AES-128-GCM seal 16 KB,rust,1,77.163,us
+primitive,ChaCha20-Poly1305 seal 16 KB,rust,1,49.560,us
+primitive,X25519 shared secret,rust,1,18.312,us
+primitive,P-256 shared secret,rust,1,97.913,us
+primitive,ML-KEM-768 make key,rust,1,31.935,us
+primitive,ML-KEM-768 open,rust,1,34.588,us
+primitive,RSA-2048 verify,rust,1,87.342,us
+primitive,RSA-2048 PSS verify,rust,1,88.238,us
+primitive,ECDSA P-256 verify,rust,1,369.432,us
+primitive,ECDSA P-384 verify,rust,1,733.236,us
+primitive,SHA-256 16 KB,rust-checked,1,69.439,us
+primitive,SHA-384 16 KB,rust-checked,1,57.959,us
+primitive,AES-128-GCM seal 16 KB,rust-checked,1,76.842,us
+primitive,ChaCha20-Poly1305 seal 16 KB,rust-checked,1,50.932,us
+primitive,X25519 shared secret,rust-checked,1,40.849,us
+primitive,P-256 shared secret,rust-checked,1,108.448,us
+primitive,ML-KEM-768 make key,rust-checked,1,37.690,us
+primitive,ML-KEM-768 open,rust-checked,1,44.643,us
+primitive,RSA-2048 verify,rust-checked,1,81.613,us
+primitive,RSA-2048 PSS verify,rust-checked,1,84.866,us
+primitive,ECDSA P-256 verify,rust-checked,1,386.677,us
+primitive,ECDSA P-384 verify,rust-checked,1,737.726,us
+primitive,SHA-256 16 KB,blood,1,42.502,us
+primitive,SHA-384 16 KB,blood,1,29.953,us
+primitive,AES-128-GCM seal 16 KB,blood,1,101.231,us
+primitive,ChaCha20-Poly1305 seal 16 KB,blood,1,53.422,us
+primitive,X25519 shared secret,blood,1,48.405,us
+primitive,P-256 shared secret,blood,1,118.128,us
+primitive,ML-KEM-768 make key,blood,1,36.177,us
+primitive,ML-KEM-768 open,blood,1,40.159,us
+primitive,RSA-2048 verify,blood,1,71.629,us
+primitive,RSA-2048 PSS verify,blood,1,74.749,us
+primitive,ECDSA P-256 verify,blood,1,277.342,us
+primitive,ECDSA P-384 verify,blood,1,649.474,us
+primitive,SHA-256 16 KB,rust,2,67.420,us
+primitive,SHA-384 16 KB,rust,2,57.157,us
+primitive,AES-128-GCM seal 16 KB,rust,2,77.061,us
+primitive,ChaCha20-Poly1305 seal 16 KB,rust,2,47.864,us
+primitive,X25519 shared secret,rust,2,19.872,us
+primitive,P-256 shared secret,rust,2,97.470,us
+primitive,ML-KEM-768 make key,rust,2,31.741,us
+primitive,ML-KEM-768 open,rust,2,33.910,us
+primitive,RSA-2048 verify,rust,2,85.092,us
+primitive,RSA-2048 PSS verify,rust,2,88.843,us
+primitive,ECDSA P-256 verify,rust,2,361.151,us
+primitive,ECDSA P-384 verify,rust,2,724.898,us
+primitive,SHA-256 16 KB,rust-checked,2,67.657,us
+primitive,SHA-384 16 KB,rust-checked,2,57.594,us
+primitive,AES-128-GCM seal 16 KB,rust-checked,2,77.925,us
+primitive,ChaCha20-Poly1305 seal 16 KB,rust-checked,2,52.585,us
+primitive,X25519 shared secret,rust-checked,2,42.936,us
+primitive,P-256 shared secret,rust-checked,2,106.593,us
+primitive,ML-KEM-768 make key,rust-checked,2,37.035,us
+primitive,ML-KEM-768 open,rust-checked,2,42.967,us
+primitive,RSA-2048 verify,rust-checked,2,82.010,us
+primitive,RSA-2048 PSS verify,rust-checked,2,89.548,us
+primitive,ECDSA P-256 verify,rust-checked,2,378.358,us
+primitive,ECDSA P-384 verify,rust-checked,2,708.099,us
+primitive,SHA-256 16 KB,blood,2,42.467,us
+primitive,SHA-384 16 KB,blood,2,29.315,us
+primitive,AES-128-GCM seal 16 KB,blood,2,101.333,us
+primitive,ChaCha20-Poly1305 seal 16 KB,blood,2,54.486,us
+primitive,X25519 shared secret,blood,2,50.486,us
+primitive,P-256 shared secret,blood,2,117.900,us
+primitive,ML-KEM-768 make key,blood,2,35.900,us
+primitive,ML-KEM-768 open,blood,2,41.359,us
+primitive,RSA-2048 verify,blood,2,72.615,us
+primitive,RSA-2048 PSS verify,blood,2,74.353,us
+primitive,ECDSA P-256 verify,blood,2,296.785,us
+primitive,ECDSA P-384 verify,blood,2,658.851,us
+primitive,SHA-256 16 KB,rust,3,67.854,us
+primitive,SHA-384 16 KB,rust,3,56.283,us
+primitive,AES-128-GCM seal 16 KB,rust,3,78.743,us
+primitive,ChaCha20-Poly1305 seal 16 KB,rust,3,46.977,us
+primitive,X25519 shared secret,rust,3,19.933,us
+primitive,P-256 shared secret,rust,3,98.503,us
+primitive,ML-KEM-768 make key,rust,3,31.965,us
+primitive,ML-KEM-768 open,rust,3,35.273,us
+primitive,RSA-2048 verify,rust,3,82.176,us
+primitive,RSA-2048 PSS verify,rust,3,87.324,us
+primitive,ECDSA P-256 verify,rust,3,377.636,us
+primitive,ECDSA P-384 verify,rust,3,691.356,us
+primitive,SHA-256 16 KB,rust-checked,3,68.638,us
+primitive,SHA-384 16 KB,rust-checked,3,55.867,us
+primitive,AES-128-GCM seal 16 KB,rust-checked,3,76.316,us
+primitive,ChaCha20-Poly1305 seal 16 KB,rust-checked,3,52.597,us
+primitive,X25519 shared secret,rust-checked,3,41.580,us
+primitive,P-256 shared secret,rust-checked,3,108.457,us
+primitive,ML-KEM-768 make key,rust-checked,3,37.265,us
+primitive,ML-KEM-768 open,rust-checked,3,43.227,us
+primitive,RSA-2048 verify,rust-checked,3,83.243,us
+primitive,RSA-2048 PSS verify,rust-checked,3,90.551,us
+primitive,ECDSA P-256 verify,rust-checked,3,366.992,us
+primitive,ECDSA P-384 verify,rust-checked,3,725.328,us
+primitive,SHA-256 16 KB,blood,3,41.429,us
+primitive,SHA-384 16 KB,blood,3,30.593,us
+primitive,AES-128-GCM seal 16 KB,blood,3,101.238,us
+primitive,ChaCha20-Poly1305 seal 16 KB,blood,3,52.833,us
+primitive,X25519 shared secret,blood,3,48.635,us
+primitive,P-256 shared secret,blood,3,117.395,us
+primitive,ML-KEM-768 make key,blood,3,35.943,us
+primitive,ML-KEM-768 open,blood,3,41.665,us
+primitive,RSA-2048 verify,blood,3,72.008,us
+primitive,RSA-2048 PSS verify,blood,3,75.148,us
+primitive,ECDSA P-256 verify,blood,3,282.777,us
+primitive,ECDSA P-384 verify,blood,3,621.533,us
+primitive,SHA-256 16 KB,rust,4,69.277,us
+primitive,SHA-384 16 KB,rust,4,47.215,us
+primitive,AES-128-GCM seal 16 KB,rust,4,77.101,us
+primitive,ChaCha20-Poly1305 seal 16 KB,rust,4,47.274,us
+primitive,X25519 shared secret,rust,4,19.540,us
+primitive,P-256 shared secret,rust,4,100.224,us
+primitive,ML-KEM-768 make key,rust,4,32.542,us
+primitive,ML-KEM-768 open,rust,4,35.207,us
+primitive,RSA-2048 verify,rust,4,83.860,us
+primitive,RSA-2048 PSS verify,rust,4,84.045,us
+primitive,ECDSA P-256 verify,rust,4,374.707,us
+primitive,ECDSA P-384 verify,rust,4,724.622,us
+primitive,SHA-256 16 KB,rust-checked,4,59.481,us
+primitive,SHA-384 16 KB,rust-checked,4,55.977,us
+primitive,AES-128-GCM seal 16 KB,rust-checked,4,76.265,us
+primitive,ChaCha20-Poly1305 seal 16 KB,rust-checked,4,52.930,us
+primitive,X25519 shared secret,rust-checked,4,41.675,us
+primitive,P-256 shared secret,rust-checked,4,106.269,us
+primitive,ML-KEM-768 make key,rust-checked,4,37.091,us
+primitive,ML-KEM-768 open,rust-checked,4,44.730,us
+primitive,RSA-2048 verify,rust-checked,4,83.119,us
+primitive,RSA-2048 PSS verify,rust-checked,4,85.014,us
+primitive,ECDSA P-256 verify,rust-checked,4,395.121,us
+primitive,ECDSA P-384 verify,rust-checked,4,724.643,us
+primitive,SHA-256 16 KB,blood,4,42.481,us
+primitive,SHA-384 16 KB,blood,4,29.379,us
+primitive,AES-128-GCM seal 16 KB,blood,4,101.226,us
+primitive,ChaCha20-Poly1305 seal 16 KB,blood,4,54.529,us
+primitive,X25519 shared secret,blood,4,50.417,us
+primitive,P-256 shared secret,blood,4,117.205,us
+primitive,ML-KEM-768 make key,blood,4,36.649,us
+primitive,ML-KEM-768 open,blood,4,39.534,us
+primitive,RSA-2048 verify,blood,4,73.085,us
+primitive,RSA-2048 PSS verify,blood,4,74.429,us
+primitive,ECDSA P-256 verify,blood,4,274.757,us
+primitive,ECDSA P-384 verify,blood,4,652.942,us
+handshake,this machine,rust,0,4.920,ms
+handshake,this machine,rust-checked,0,4.850,ms
+handshake,this machine,blood,0,3.165,ms
+handshake,this machine,rust,1,2.840,ms
+handshake,this machine,rust-checked,1,2.790,ms
+handshake,this machine,blood,1,1.832,ms
+handshake,this machine,rust,2,2.170,ms
+handshake,this machine,rust-checked,2,2.160,ms
+handshake,this machine,blood,2,1.506,ms
+handshake,this machine,rust,3,1.860,ms
+handshake,this machine,rust-checked,3,1.900,ms
+handshake,this machine,blood,3,1.299,ms
+handshake,this machine,rust,4,1.620,ms
+handshake,this machine,rust-checked,4,1.710,ms
+handshake,this machine,blood,4,1.217,ms
+handshake,this machine,rust,5,1.560,ms
+handshake,this machine,rust-checked,5,1.620,ms
+handshake,this machine,blood,5,1.139,ms
+handshake,this machine,rust,6,1.500,ms
+handshake,this machine,rust-checked,6,1.600,ms
+handshake,this machine,blood,6,1.068,ms
+handshake,this machine,rust,7,1.400,ms
+handshake,this machine,rust-checked,7,1.470,ms
+handshake,this machine,blood,7,1.080,ms
+handshake,this machine,rust,8,1.380,ms
+handshake,this machine,rust-checked,8,1.430,ms
+handshake,this machine,blood,8,1.064,ms
+handshake,this machine,rust,9,1.380,ms
+handshake,this machine,rust-checked,9,1.440,ms
+handshake,this machine,blood,9,1.073,ms
+handshake,this machine,rust,10,1.370,ms
+handshake,this machine,rust-checked,10,1.480,ms
+handshake,this machine,blood,10,1.046,ms
+handshake,this machine,rust,11,1.380,ms
+handshake,this machine,rust-checked,11,1.470,ms
+handshake,this machine,blood,11,1.051,ms
+handshake,this machine,rust,12,1.380,ms
+handshake,this machine,rust-checked,12,1.460,ms
+handshake,this machine,blood,12,1.063,ms
+handshake,this machine,rust,13,1.400,ms
+handshake,this machine,rust-checked,13,1.460,ms
+handshake,this machine,blood,13,1.077,ms
+handshake,this machine,rust,14,1.360,ms
+handshake,this machine,rust-checked,14,1.480,ms
+handshake,this machine,blood,14,1.227,ms
+handshake,this machine,rust,15,1.410,ms
+handshake,this machine,rust-checked,15,1.500,ms
+handshake,this machine,blood,15,1.056,ms
+handshake,this machine,rust,16,1.370,ms
+handshake,this machine,rust-checked,16,1.510,ms
+handshake,this machine,blood,16,1.066,ms
+handshake,this machine,rust,17,1.360,ms
+handshake,this machine,rust-checked,17,1.430,ms
+handshake,this machine,blood,17,1.062,ms
+handshake,this machine,rust,18,1.420,ms
+handshake,this machine,rust-checked,18,1.480,ms
+handshake,this machine,blood,18,1.068,ms
+handshake,this machine,rust,19,1.390,ms
+handshake,this machine,rust-checked,19,1.470,ms
+handshake,this machine,blood,19,1.046,ms
+handshake,this machine,rust,20,1.370,ms
+handshake,this machine,rust-checked,20,1.460,ms
+handshake,this machine,blood,20,1.049,ms
+handshake,this machine,rust,21,1.380,ms
+handshake,this machine,rust-checked,21,1.490,ms
+handshake,this machine,blood,21,1.063,ms
+handshake,this machine,rust,22,1.410,ms
+handshake,this machine,rust-checked,22,1.460,ms
+handshake,this machine,blood,22,1.068,ms
+handshake,this machine,rust,23,1.360,ms
+handshake,this machine,rust-checked,23,1.460,ms
+handshake,this machine,blood,23,1.056,ms
+handshake,this machine,rust,24,1.440,ms
+handshake,this machine,rust-checked,24,1.470,ms
+handshake,this machine,blood,24,1.068,ms
+handshake,this machine,rust,25,1.390,ms
+handshake,this machine,rust-checked,25,1.470,ms
+handshake,this machine,blood,25,1.047,ms
+handshake,this machine,rust,26,1.380,ms
+handshake,this machine,rust-checked,26,1.540,ms
+handshake,this machine,blood,26,1.064,ms
+handshake,this machine,rust,27,1.420,ms
+handshake,this machine,rust-checked,27,1.470,ms
+handshake,this machine,blood,27,1.058,ms
+handshake,this machine,rust,28,1.360,ms
+handshake,this machine,rust-checked,28,1.450,ms
+handshake,this machine,blood,28,1.042,ms
+handshake,this machine,rust,29,1.390,ms
+handshake,this machine,rust-checked,29,1.440,ms
+handshake,this machine,blood,29,1.046,ms
+handshake,this machine,rust,30,1.360,ms
+handshake,this machine,rust-checked,30,1.460,ms
+handshake,this machine,blood,30,1.048,ms
+handshake,this machine,rust,31,1.370,ms
+handshake,this machine,rust-checked,31,1.450,ms
+handshake,this machine,blood,31,1.052,ms
+handshake,this machine,rust,32,1.380,ms
+handshake,this machine,rust-checked,32,1.450,ms
+handshake,this machine,blood,32,1.059,ms
+handshake,this machine,rust,33,1.390,ms
+handshake,this machine,rust-checked,33,1.460,ms
+handshake,this machine,blood,33,1.054,ms
+handshake,this machine,rust,34,1.380,ms
+handshake,this machine,rust-checked,34,1.530,ms
+handshake,this machine,blood,34,1.083,ms
+handshake,this machine,rust,35,1.390,ms
+handshake,this machine,rust-checked,35,1.460,ms
+handshake,this machine,blood,35,1.051,ms
+handshake,this machine,rust,36,1.380,ms
+handshake,this machine,rust-checked,36,1.440,ms
+handshake,this machine,blood,36,1.065,ms
+handshake,this machine,rust,37,1.390,ms
+handshake,this machine,rust-checked,37,1.470,ms
+handshake,this machine,blood,37,1.048,ms
+handshake,this machine,rust,38,1.390,ms
+handshake,this machine,rust-checked,38,1.480,ms
+handshake,this machine,blood,38,1.064,ms
+handshake,this machine,rust,39,1.370,ms
+handshake,this machine,rust-checked,39,1.490,ms
+handshake,this machine,blood,39,1.054,ms
+handshake,this machine,rust,40,1.370,ms
+handshake,this machine,rust-checked,40,1.470,ms
+handshake,this machine,blood,40,1.055,ms
+handshake,this machine,rust,41,1.370,ms
+handshake,this machine,rust-checked,41,1.470,ms
+handshake,this machine,blood,41,1.038,ms
+handshake,this machine,rust,42,1.380,ms
+handshake,this machine,rust-checked,42,1.470,ms
+handshake,this machine,blood,42,1.051,ms
+handshake,this machine,rust,43,1.390,ms
+handshake,this machine,rust-checked,43,1.470,ms
+handshake,this machine,blood,43,1.058,ms
+handshake,this machine,rust,44,1.370,ms
+handshake,this machine,rust-checked,44,1.490,ms
+handshake,this machine,blood,44,1.061,ms
+handshake,this machine,rust,45,1.380,ms
+handshake,this machine,rust-checked,45,1.480,ms
+handshake,this machine,blood,45,1.071,ms
+handshake,this machine,rust,46,1.390,ms
+handshake,this machine,rust-checked,46,1.450,ms
+handshake,this machine,blood,46,1.061,ms
+handshake,this machine,rust,47,1.400,ms
+handshake,this machine,rust-checked,47,1.440,ms
+handshake,this machine,blood,47,1.062,ms
+handshake,this machine,rust,48,1.370,ms
+handshake,this machine,rust-checked,48,1.440,ms
+handshake,this machine,blood,48,1.042,ms
+handshake,this machine,rust,49,1.360,ms
+handshake,this machine,rust-checked,49,1.450,ms
+handshake,this machine,blood,49,1.072,ms
+handshake,this machine,rust,50,1.390,ms
+handshake,this machine,rust-checked,50,1.480,ms
+handshake,this machine,blood,50,1.053,ms
+handshake,this machine,rust,51,1.380,ms
+handshake,this machine,rust-checked,51,1.440,ms
+handshake,this machine,blood,51,1.060,ms
+handshake,this machine,rust,52,1.370,ms
+handshake,this machine,rust-checked,52,1.450,ms
+handshake,this machine,blood,52,1.059,ms
+handshake,this machine,rust,53,1.380,ms
+handshake,this machine,rust-checked,53,1.420,ms
+handshake,this machine,blood,53,1.056,ms
+handshake,this machine,rust,54,1.340,ms
+handshake,this machine,rust-checked,54,1.460,ms
+handshake,this machine,blood,54,1.054,ms
+handshake,this machine,rust,55,1.380,ms
+handshake,this machine,rust-checked,55,1.480,ms
+handshake,this machine,blood,55,1.067,ms
+handshake,this machine,rust,56,1.370,ms
+handshake,this machine,rust-checked,56,1.440,ms
+handshake,this machine,blood,56,1.059,ms
+handshake,this machine,rust,57,1.380,ms
+handshake,this machine,rust-checked,57,1.460,ms
+handshake,this machine,blood,57,1.093,ms
+handshake,this machine,rust,58,1.360,ms
+handshake,this machine,rust-checked,58,1.440,ms
+handshake,this machine,blood,58,1.032,ms
+handshake,this machine,rust,59,1.390,ms
+handshake,this machine,rust-checked,59,1.450,ms
+handshake,this machine,blood,59,1.048,ms
+download,TLS_AES_128_GCM_SHA256,rust,0,190.607,MB/s
+download,TLS_AES_128_GCM_SHA256,rust-checked,0,189.487,MB/s
+download,TLS_AES_128_GCM_SHA256,blood,0,141.575,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,rust,0,300.856,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,rust-checked,0,280.790,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,blood,0,243.625,MB/s
+download,TLS_AES_128_GCM_SHA256,rust,1,189.455,MB/s
+download,TLS_AES_128_GCM_SHA256,rust-checked,1,192.875,MB/s
+download,TLS_AES_128_GCM_SHA256,blood,1,139.391,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,rust,1,300.937,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,rust-checked,1,277.907,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,blood,1,245.658,MB/s
+download,TLS_AES_128_GCM_SHA256,rust,2,190.791,MB/s
+download,TLS_AES_128_GCM_SHA256,rust-checked,2,191.444,MB/s
+download,TLS_AES_128_GCM_SHA256,blood,2,142.106,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,rust,2,298.235,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,rust-checked,2,275.760,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,blood,2,241.745,MB/s
+download,TLS_AES_128_GCM_SHA256,rust,3,191.422,MB/s
+download,TLS_AES_128_GCM_SHA256,rust-checked,3,191.575,MB/s
+download,TLS_AES_128_GCM_SHA256,blood,3,141.203,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,rust,3,301.396,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,rust-checked,3,282.231,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,blood,3,241.766,MB/s
+download,TLS_AES_128_GCM_SHA256,rust,4,189.295,MB/s
+download,TLS_AES_128_GCM_SHA256,rust-checked,4,192.091,MB/s
+download,TLS_AES_128_GCM_SHA256,blood,4,142.468,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,rust,4,301.369,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,rust-checked,4,279.690,MB/s
+download,TLS_CHACHA20_POLY1305_SHA256,blood,4,244.750,MB/s
+live dns,https://example.com/,rust,0,3.520,ms
+live connect,https://example.com/,rust,0,16.310,ms
+live tls,https://example.com/,rust,0,24.580,ms
+live ttfb,https://example.com/,rust,0,20.170,ms
+live dns,https://example.com/,blood,0,4.209,ms
+live connect,https://example.com/,blood,0,17.328,ms
+live tls,https://example.com/,blood,0,24.425,ms
+live ttfb,https://example.com/,blood,0,21.789,ms
+live dns,https://example.com/,rust,1,4.090,ms
+live connect,https://example.com/,rust,1,14.590,ms
+live tls,https://example.com/,rust,1,23.700,ms
+live ttfb,https://example.com/,rust,1,20.370,ms
+live dns,https://example.com/,blood,1,3.355,ms
+live connect,https://example.com/,blood,1,12.003,ms
+live tls,https://example.com/,blood,1,19.024,ms
+live ttfb,https://example.com/,blood,1,18.364,ms
+live dns,https://example.com/,rust,2,3.220,ms
+live connect,https://example.com/,rust,2,31.400,ms
+live tls,https://example.com/,rust,2,35.640,ms
+live ttfb,https://example.com/,rust,2,23.760,ms
+live dns,https://example.com/,blood,2,2.037,ms
+live connect,https://example.com/,blood,2,14.054,ms
+live tls,https://example.com/,blood,2,26.065,ms
+live ttfb,https://example.com/,blood,2,24.175,ms
+live dns,https://example.com/,rust,3,3.440,ms
+live connect,https://example.com/,rust,3,13.360,ms
+live tls,https://example.com/,rust,3,22.400,ms
+live ttfb,https://example.com/,rust,3,24.320,ms
+live dns,https://example.com/,blood,3,2.152,ms
+live connect,https://example.com/,blood,3,11.755,ms
+live tls,https://example.com/,blood,3,17.823,ms
+live ttfb,https://example.com/,blood,3,16.923,ms
+live dns,https://example.com/,rust,4,3.180,ms
+live connect,https://example.com/,rust,4,12.500,ms
+live tls,https://example.com/,rust,4,19.640,ms
+live ttfb,https://example.com/,rust,4,19.170,ms
+live dns,https://example.com/,blood,4,2.597,ms
+live connect,https://example.com/,blood,4,11.666,ms
+live tls,https://example.com/,blood,4,17.873,ms
+live ttfb,https://example.com/,blood,4,16.388,ms
+live dns,https://example.com/,rust,5,2.740,ms
+live connect,https://example.com/,rust,5,15.320,ms
+live tls,https://example.com/,rust,5,22.860,ms
+live ttfb,https://example.com/,rust,5,20.820,ms
+live dns,https://example.com/,blood,5,2.980,ms
+live connect,https://example.com/,blood,5,13.104,ms
+live tls,https://example.com/,blood,5,17.880,ms
+live ttfb,https://example.com/,blood,5,19.646,ms
+live dns,https://example.com/,rust,6,2.950,ms
+live connect,https://example.com/,rust,6,12.310,ms
+live tls,https://example.com/,rust,6,20.310,ms
+live ttfb,https://example.com/,rust,6,17.770,ms
+live dns,https://example.com/,blood,6,2.737,ms
+live connect,https://example.com/,blood,6,14.114,ms
+live tls,https://example.com/,blood,6,19.495,ms
+live ttfb,https://example.com/,blood,6,20.091,ms
+live dns,https://example.com/,rust,7,2.920,ms
+live connect,https://example.com/,rust,7,14.280,ms
+live tls,https://example.com/,rust,7,20.160,ms
+live ttfb,https://example.com/,rust,7,19.160,ms
+live dns,https://example.com/,blood,7,2.425,ms
+live connect,https://example.com/,blood,7,14.922,ms
+live tls,https://example.com/,blood,7,23.590,ms
+live ttfb,https://example.com/,blood,7,23.271,ms
+live dns,https://example.com/,rust,8,3.290,ms
+live connect,https://example.com/,rust,8,17.060,ms
+live tls,https://example.com/,rust,8,24.820,ms
+live ttfb,https://example.com/,rust,8,25.350,ms
+live dns,https://example.com/,blood,8,2.763,ms
+live connect,https://example.com/,blood,8,14.697,ms
+live tls,https://example.com/,blood,8,25.335,ms
+live ttfb,https://example.com/,blood,8,28.500,ms
+live dns,https://example.com/,rust,9,2.590,ms
+live connect,https://example.com/,rust,9,12.640,ms
+live tls,https://example.com/,rust,9,18.980,ms
+live ttfb,https://example.com/,rust,9,18.430,ms
+live dns,https://example.com/,blood,9,2.525,ms
+live connect,https://example.com/,blood,9,13.907,ms
+live tls,https://example.com/,blood,9,18.574,ms
+live ttfb,https://example.com/,blood,9,19.756,ms
+live dns,https://www.cloudflare.com/,rust,0,72.550,ms
+live connect,https://www.cloudflare.com/,rust,0,17.180,ms
+live tls,https://www.cloudflare.com/,rust,0,22.780,ms
+live ttfb,https://www.cloudflare.com/,rust,0,33.530,ms
+live dns,https://www.cloudflare.com/,blood,0,2.559,ms
+live connect,https://www.cloudflare.com/,blood,0,15.355,ms
+live tls,https://www.cloudflare.com/,blood,0,20.242,ms
+live ttfb,https://www.cloudflare.com/,blood,0,44.663,ms
+live dns,https://www.cloudflare.com/,rust,1,3.040,ms
+live connect,https://www.cloudflare.com/,rust,1,11.940,ms
+live tls,https://www.cloudflare.com/,rust,1,16.600,ms
+live ttfb,https://www.cloudflare.com/,rust,1,44.410,ms
+live dns,https://www.cloudflare.com/,blood,1,2.664,ms
+live connect,https://www.cloudflare.com/,blood,1,13.618,ms
+live tls,https://www.cloudflare.com/,blood,1,16.837,ms
+live ttfb,https://www.cloudflare.com/,blood,1,27.610,ms
+live dns,https://www.cloudflare.com/,rust,2,3.240,ms
+live connect,https://www.cloudflare.com/,rust,2,15.050,ms
+live tls,https://www.cloudflare.com/,rust,2,22.670,ms
+live ttfb,https://www.cloudflare.com/,rust,2,51.200,ms
+live dns,https://www.cloudflare.com/,blood,2,2.933,ms
+live connect,https://www.cloudflare.com/,blood,2,16.803,ms
+live tls,https://www.cloudflare.com/,blood,2,21.170,ms
+live ttfb,https://www.cloudflare.com/,blood,2,37.107,ms
+live dns,https://www.cloudflare.com/,rust,3,2.740,ms
+live connect,https://www.cloudflare.com/,rust,3,15.200,ms
+live tls,https://www.cloudflare.com/,rust,3,21.470,ms
+live ttfb,https://www.cloudflare.com/,rust,3,33.900,ms
+live dns,https://www.cloudflare.com/,blood,3,2.701,ms
+live connect,https://www.cloudflare.com/,blood,3,13.662,ms
+live tls,https://www.cloudflare.com/,blood,3,17.822,ms
+live ttfb,https://www.cloudflare.com/,blood,3,31.334,ms
+live dns,https://www.cloudflare.com/,rust,4,2.330,ms
+live connect,https://www.cloudflare.com/,rust,4,13.580,ms
+live tls,https://www.cloudflare.com/,rust,4,18.780,ms
+live ttfb,https://www.cloudflare.com/,rust,4,32.290,ms
+live dns,https://www.cloudflare.com/,blood,4,2.949,ms
+live connect,https://www.cloudflare.com/,blood,4,17.256,ms
+live tls,https://www.cloudflare.com/,blood,4,21.414,ms
+live ttfb,https://www.cloudflare.com/,blood,4,38.791,ms
+live dns,https://www.cloudflare.com/,rust,5,2.890,ms
+live connect,https://www.cloudflare.com/,rust,5,16.210,ms
+live tls,https://www.cloudflare.com/,rust,5,20.820,ms
+live ttfb,https://www.cloudflare.com/,rust,5,29.970,ms
+live dns,https://www.cloudflare.com/,blood,5,2.663,ms
+live connect,https://www.cloudflare.com/,blood,5,15.234,ms
+live tls,https://www.cloudflare.com/,blood,5,20.840,ms
+live ttfb,https://www.cloudflare.com/,blood,5,31.171,ms
+live dns,https://www.cloudflare.com/,rust,6,2.800,ms
+live connect,https://www.cloudflare.com/,rust,6,15.840,ms
+live tls,https://www.cloudflare.com/,rust,6,20.980,ms
+live ttfb,https://www.cloudflare.com/,rust,6,94.220,ms
+live dns,https://www.cloudflare.com/,blood,6,2.090,ms
+live connect,https://www.cloudflare.com/,blood,6,18.573,ms
+live tls,https://www.cloudflare.com/,blood,6,21.977,ms
+live ttfb,https://www.cloudflare.com/,blood,6,32.103,ms
+live dns,https://www.cloudflare.com/,rust,7,3.120,ms
+live connect,https://www.cloudflare.com/,rust,7,15.200,ms
+live tls,https://www.cloudflare.com/,rust,7,20.370,ms
+live ttfb,https://www.cloudflare.com/,rust,7,30.800,ms
+live dns,https://www.cloudflare.com/,blood,7,2.789,ms
+live connect,https://www.cloudflare.com/,blood,7,13.953,ms
+live tls,https://www.cloudflare.com/,blood,7,18.781,ms
+live ttfb,https://www.cloudflare.com/,blood,7,44.257,ms
+live dns,https://www.cloudflare.com/,rust,8,2.960,ms
+live connect,https://www.cloudflare.com/,rust,8,14.540,ms
+live tls,https://www.cloudflare.com/,rust,8,18.620,ms
+live ttfb,https://www.cloudflare.com/,rust,8,27.920,ms
+live dns,https://www.cloudflare.com/,blood,8,2.511,ms
+live connect,https://www.cloudflare.com/,blood,8,14.924,ms
+live tls,https://www.cloudflare.com/,blood,8,18.056,ms
+live ttfb,https://www.cloudflare.com/,blood,8,29.996,ms
+live dns,https://www.cloudflare.com/,rust,9,3.070,ms
+live connect,https://www.cloudflare.com/,rust,9,13.030,ms
+live tls,https://www.cloudflare.com/,rust,9,17.430,ms
+live ttfb,https://www.cloudflare.com/,rust,9,33.340,ms
+live dns,https://www.cloudflare.com/,blood,9,2.614,ms
+live connect,https://www.cloudflare.com/,blood,9,13.808,ms
+live tls,https://www.cloudflare.com/,blood,9,18.955,ms
+live ttfb,https://www.cloudflare.com/,blood,9,38.285,ms
+live dns,https://github.com/,rust,0,3.040,ms
+live connect,https://github.com/,rust,0,31.970,ms
+live tls,https://github.com/,rust,0,36.370,ms
+live ttfb,https://github.com/,rust,0,33.840,ms
+live dns,https://github.com/,blood,0,3.353,ms
+live connect,https://github.com/,blood,0,39.885,ms
+live tls,https://github.com/,blood,0,42.686,ms
+live ttfb,https://github.com/,blood,0,77.983,ms
+live dns,https://github.com/,rust,1,3.670,ms
+live connect,https://github.com/,rust,1,31.600,ms
+live tls,https://github.com/,rust,1,36.500,ms
+live ttfb,https://github.com/,rust,1,60.560,ms
+live dns,https://github.com/,blood,1,3.403,ms
+live connect,https://github.com/,blood,1,31.420,ms
+live tls,https://github.com/,blood,1,35.753,ms
+live ttfb,https://github.com/,blood,1,63.299,ms
+live dns,https://github.com/,rust,2,2.920,ms
+live connect,https://github.com/,rust,2,34.250,ms
+live tls,https://github.com/,rust,2,39.160,ms
+live ttfb,https://github.com/,rust,2,65.400,ms
+live dns,https://github.com/,blood,2,3.344,ms
+live connect,https://github.com/,blood,2,32.138,ms
+live tls,https://github.com/,blood,2,35.187,ms
+live ttfb,https://github.com/,blood,2,63.353,ms
+live dns,https://github.com/,rust,3,3.190,ms
+live connect,https://github.com/,rust,3,31.800,ms
+live tls,https://github.com/,rust,3,36.230,ms
+live ttfb,https://github.com/,rust,3,33.890,ms
+live dns,https://github.com/,blood,3,3.059,ms
+live connect,https://github.com/,blood,3,38.583,ms
+live tls,https://github.com/,blood,3,42.387,ms
+live ttfb,https://github.com/,blood,3,41.494,ms
+live dns,https://github.com/,rust,4,3.810,ms
+live connect,https://github.com/,rust,4,39.280,ms
+live tls,https://github.com/,rust,4,43.640,ms
+live ttfb,https://github.com/,rust,4,40.770,ms
+live dns,https://github.com/,blood,4,3.212,ms
+live connect,https://github.com/,blood,4,34.615,ms
+live tls,https://github.com/,blood,4,37.362,ms
+live ttfb,https://github.com/,blood,4,68.822,ms
+live dns,https://github.com/,rust,5,3.070,ms
+live connect,https://github.com/,rust,5,32.680,ms
+live tls,https://github.com/,rust,5,36.120,ms
+live ttfb,https://github.com/,rust,5,62.840,ms
+live dns,https://github.com/,blood,5,2.690,ms
+live connect,https://github.com/,blood,5,28.880,ms
+live tls,https://github.com/,blood,5,32.742,ms
+live ttfb,https://github.com/,blood,5,60.016,ms
+live dns,https://github.com/,rust,6,2.830,ms
+live connect,https://github.com/,rust,6,32.370,ms
+live tls,https://github.com/,rust,6,36.550,ms
+live ttfb,https://github.com/,rust,6,63.120,ms
+live dns,https://github.com/,blood,6,3.692,ms
+live connect,https://github.com/,blood,6,32.050,ms
+live tls,https://github.com/,blood,6,40.800,ms
+live ttfb,https://github.com/,blood,6,34.469,ms
+live dns,https://github.com/,rust,7,2.980,ms
+live connect,https://github.com/,rust,7,33.710,ms
+live tls,https://github.com/,rust,7,42.100,ms
+live ttfb,https://github.com/,rust,7,64.290,ms
+live dns,https://github.com/,blood,7,2.577,ms
+live connect,https://github.com/,blood,7,41.327,ms
+live tls,https://github.com/,blood,7,47.764,ms
+live ttfb,https://github.com/,blood,7,83.841,ms
+live dns,https://github.com/,rust,8,5.190,ms
+live connect,https://github.com/,rust,8,33.170,ms
+live tls,https://github.com/,rust,8,41.150,ms
+live ttfb,https://github.com/,rust,8,35.380,ms
+live dns,https://github.com/,blood,8,4.349,ms
+live connect,https://github.com/,blood,8,41.469,ms
+live tls,https://github.com/,blood,8,46.307,ms
+live ttfb,https://github.com/,blood,8,82.793,ms
+live dns,https://github.com/,rust,9,4.440,ms
+live connect,https://github.com/,rust,9,31.760,ms
+live tls,https://github.com/,rust,9,38.210,ms
+live ttfb,https://github.com/,rust,9,33.500,ms
+live dns,https://github.com/,blood,9,3.123,ms
+live connect,https://github.com/,blood,9,33.926,ms
+live tls,https://github.com/,blood,9,40.071,ms
+live ttfb,https://github.com/,blood,9,70.249,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,0,3.020,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,0,18.650,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,0,25.030,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,0,25.400,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,0,4.761,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,0,19.804,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,0,24.716,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,0,26.525,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,1,4.540,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,1,22.450,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,1,30.400,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,1,27.180,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,1,3.255,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,1,19.479,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,1,24.500,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,1,24.233,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,2,3.000,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,2,22.780,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,2,29.760,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,2,27.970,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,2,2.851,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,2,19.411,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,2,25.119,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,2,24.771,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,3,3.130,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,3,18.080,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,3,26.330,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,3,23.890,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,3,2.990,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,3,20.030,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,3,24.239,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,3,25.258,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,4,3.220,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,4,19.790,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,4,24.920,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,4,25.390,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,4,3.506,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,4,23.385,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,4,28.194,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,4,29.475,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,5,4.470,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,5,20.900,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,5,26.230,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,5,25.430,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,5,3.646,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,5,21.965,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,5,26.387,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,5,28.092,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,6,2.910,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,6,21.340,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,6,27.010,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,6,27.440,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,6,3.400,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,6,23.715,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,6,34.136,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,6,30.151,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,7,3.630,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,7,22.900,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,7,29.460,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,7,29.430,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,7,3.164,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,7,20.576,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,7,24.414,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,7,26.079,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,8,3.560,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,8,22.690,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,8,33.050,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,8,28.750,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,8,2.583,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,8,23.701,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,8,28.615,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,8,29.355,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,9,4.350,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,9,21.320,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,9,26.930,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,rust,9,26.420,ms
+live dns,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,9,2.784,ms
+live connect,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,9,23.149,ms
+live tls,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,9,34.783,ms
+live ttfb,https://en.wikipedia.org/wiki/Transport_Layer_Security,blood,9,29.952,ms
+live dns,https://www.google.com/,rust,0,19.120,ms
+live connect,https://www.google.com/,rust,0,16.860,ms
+live tls,https://www.google.com/,rust,0,37.120,ms
+live ttfb,https://www.google.com/,rust,0,349.170,ms
+live dns,https://www.google.com/,blood,0,2.640,ms
+live connect,https://www.google.com/,blood,0,14.255,ms
+live tls,https://www.google.com/,blood,0,33.460,ms
+live ttfb,https://www.google.com/,blood,0,339.395,ms
+live dns,https://www.google.com/,rust,1,3.000,ms
+live connect,https://www.google.com/,rust,1,14.830,ms
+live tls,https://www.google.com/,rust,1,45.260,ms
+live ttfb,https://www.google.com/,rust,1,364.070,ms
+live dns,https://www.google.com/,blood,1,3.066,ms
+live connect,https://www.google.com/,blood,1,16.985,ms
+live tls,https://www.google.com/,blood,1,40.385,ms
+live ttfb,https://www.google.com/,blood,1,351.413,ms
+live dns,https://www.google.com/,rust,2,3.860,ms
+live connect,https://www.google.com/,rust,2,16.740,ms
+live tls,https://www.google.com/,rust,2,36.210,ms
+live ttfb,https://www.google.com/,rust,2,349.060,ms
+live dns,https://www.google.com/,blood,2,4.248,ms
+live connect,https://www.google.com/,blood,2,15.578,ms
+live tls,https://www.google.com/,blood,2,35.666,ms
+live ttfb,https://www.google.com/,blood,2,347.396,ms
+live dns,https://www.google.com/,rust,3,4.210,ms
+live connect,https://www.google.com/,rust,3,14.380,ms
+live tls,https://www.google.com/,rust,3,35.730,ms
+live ttfb,https://www.google.com/,rust,3,360.760,ms
+live dns,https://www.google.com/,blood,3,4.786,ms
+live connect,https://www.google.com/,blood,3,15.316,ms
+live tls,https://www.google.com/,blood,3,39.013,ms
+live ttfb,https://www.google.com/,blood,3,350.173,ms
+live dns,https://www.google.com/,rust,4,6.550,ms
+live connect,https://www.google.com/,rust,4,14.480,ms
+live tls,https://www.google.com/,rust,4,40.100,ms
+live ttfb,https://www.google.com/,rust,4,348.930,ms
+live dns,https://www.google.com/,blood,4,5.528,ms
+live connect,https://www.google.com/,blood,4,15.393,ms
+live tls,https://www.google.com/,blood,4,38.467,ms
+live ttfb,https://www.google.com/,blood,4,349.277,ms
+live dns,https://www.google.com/,rust,5,6.880,ms
+live connect,https://www.google.com/,rust,5,16.350,ms
+live tls,https://www.google.com/,rust,5,37.890,ms
+live ttfb,https://www.google.com/,rust,5,352.580,ms
+live dns,https://www.google.com/,blood,5,6.632,ms
+live connect,https://www.google.com/,blood,5,13.851,ms
+live tls,https://www.google.com/,blood,5,35.456,ms
+live ttfb,https://www.google.com/,blood,5,356.883,ms
+live dns,https://www.google.com/,rust,6,6.780,ms
+live connect,https://www.google.com/,rust,6,12.810,ms
+live tls,https://www.google.com/,rust,6,35.140,ms
+live ttfb,https://www.google.com/,rust,6,345.330,ms
+live dns,https://www.google.com/,blood,6,6.404,ms
+live connect,https://www.google.com/,blood,6,15.420,ms
+live tls,https://www.google.com/,blood,6,37.598,ms
+live ttfb,https://www.google.com/,blood,6,348.064,ms
+live dns,https://www.google.com/,rust,7,6.500,ms
+live connect,https://www.google.com/,rust,7,16.840,ms
+live tls,https://www.google.com/,rust,7,38.080,ms
+live ttfb,https://www.google.com/,rust,7,351.360,ms
+live dns,https://www.google.com/,blood,7,7.480,ms
+live connect,https://www.google.com/,blood,7,15.176,ms
+live tls,https://www.google.com/,blood,7,38.983,ms
+live ttfb,https://www.google.com/,blood,7,353.084,ms
+live dns,https://www.google.com/,rust,8,7.210,ms
+live connect,https://www.google.com/,rust,8,12.970,ms
+live tls,https://www.google.com/,rust,8,35.740,ms
+live ttfb,https://www.google.com/,rust,8,349.220,ms
+live dns,https://www.google.com/,blood,8,7.084,ms
+live connect,https://www.google.com/,blood,8,16.837,ms
+live tls,https://www.google.com/,blood,8,39.319,ms
+live ttfb,https://www.google.com/,blood,8,348.457,ms
+live dns,https://www.google.com/,rust,9,3.600,ms
+live connect,https://www.google.com/,rust,9,18.360,ms
+live tls,https://www.google.com/,rust,9,39.740,ms
+live ttfb,https://www.google.com/,rust,9,351.510,ms
+live dns,https://www.google.com/,blood,9,7.499,ms
+live connect,https://www.google.com/,blood,9,13.402,ms
+live tls,https://www.google.com/,blood,9,38.129,ms
+live ttfb,https://www.google.com/,blood,9,354.205,ms
+live dns,https://news.ycombinator.com/,rust,0,20.580,ms
+live connect,https://news.ycombinator.com/,rust,0,1274.690,ms
+live tls,https://news.ycombinator.com/,rust,0,280.600,ms
+live ttfb,https://news.ycombinator.com/,rust,0,552.190,ms
+live dns,https://news.ycombinator.com/,blood,0,3.850,ms
+live connect,https://news.ycombinator.com/,blood,0,390.084,ms
+live tls,https://news.ycombinator.com/,blood,0,407.253,ms
+live ttfb,https://news.ycombinator.com/,blood,0,389.969,ms
+live dns,https://news.ycombinator.com/,rust,1,4.020,ms
+live connect,https://news.ycombinator.com/,rust,1,274.420,ms
+live tls,https://news.ycombinator.com/,rust,1,571.390,ms
+live ttfb,https://news.ycombinator.com/,rust,1,275.910,ms
+live dns,https://news.ycombinator.com/,blood,1,4.705,ms
+live connect,https://news.ycombinator.com/,blood,1,285.024,ms
+live tls,https://news.ycombinator.com/,blood,1,293.347,ms
+live ttfb,https://news.ycombinator.com/,blood,1,568.665,ms
+live dns,https://news.ycombinator.com/,rust,2,5.180,ms
+live connect,https://news.ycombinator.com/,rust,2,272.930,ms
+live tls,https://news.ycombinator.com/,rust,2,285.660,ms
+live ttfb,https://news.ycombinator.com/,rust,2,262.890,ms
+live dns,https://news.ycombinator.com/,blood,2,4.613,ms
+live connect,https://news.ycombinator.com/,blood,2,281.405,ms
+live tls,https://news.ycombinator.com/,blood,2,290.188,ms
+live ttfb,https://news.ycombinator.com/,blood,2,283.446,ms
+live dns,https://news.ycombinator.com/,rust,3,5.450,ms
+live connect,https://news.ycombinator.com/,rust,3,186.370,ms
+live tls,https://news.ycombinator.com/,rust,3,199.330,ms
+live ttfb,https://news.ycombinator.com/,rust,3,185.880,ms
+live dns,https://news.ycombinator.com/,blood,3,4.856,ms
+live connect,https://news.ycombinator.com/,blood,3,183.487,ms
+live tls,https://news.ycombinator.com/,blood,3,193.618,ms
+live ttfb,https://news.ycombinator.com/,blood,3,182.957,ms
+live dns,https://news.ycombinator.com/,rust,4,4.720,ms
+live connect,https://news.ycombinator.com/,rust,4,326.660,ms
+live tls,https://news.ycombinator.com/,rust,4,301.450,ms
+live ttfb,https://news.ycombinator.com/,rust,4,274.170,ms
+live dns,https://news.ycombinator.com/,blood,4,5.814,ms
+live connect,https://news.ycombinator.com/,blood,4,189.748,ms
+live tls,https://news.ycombinator.com/,blood,4,200.475,ms
+live ttfb,https://news.ycombinator.com/,blood,4,189.780,ms
+live dns,https://news.ycombinator.com/,rust,5,6.980,ms
+live connect,https://news.ycombinator.com/,rust,5,272.730,ms
+live tls,https://news.ycombinator.com/,rust,5,1848.600,ms
+live ttfb,https://news.ycombinator.com/,rust,5,271.960,ms
+live dns,https://news.ycombinator.com/,blood,5,7.063,ms
+live connect,https://news.ycombinator.com/,blood,5,268.816,ms
+live tls,https://news.ycombinator.com/,blood,5,278.715,ms
+live ttfb,https://news.ycombinator.com/,blood,5,265.064,ms
+live dns,https://news.ycombinator.com/,rust,6,7.280,ms
+live connect,https://news.ycombinator.com/,rust,6,180.770,ms
+live tls,https://news.ycombinator.com/,rust,6,193.530,ms
+live ttfb,https://news.ycombinator.com/,rust,6,180.650,ms
+live dns,https://news.ycombinator.com/,blood,6,7.226,ms
+live connect,https://news.ycombinator.com/,blood,6,256.199,ms
+live tls,https://news.ycombinator.com/,blood,6,290.621,ms
+live ttfb,https://news.ycombinator.com/,blood,6,266.531,ms
+live dns,https://news.ycombinator.com/,rust,7,8.470,ms
+live connect,https://news.ycombinator.com/,rust,7,240.730,ms
+live tls,https://news.ycombinator.com/,rust,7,253.640,ms
+live ttfb,https://news.ycombinator.com/,rust,7,238.950,ms
+live dns,https://news.ycombinator.com/,blood,7,6.623,ms
+live connect,https://news.ycombinator.com/,blood,7,275.434,ms
+live tls,https://news.ycombinator.com/,blood,7,291.423,ms
+live ttfb,https://news.ycombinator.com/,blood,7,276.756,ms
+live dns,https://news.ycombinator.com/,rust,8,7.560,ms
+live connect,https://news.ycombinator.com/,rust,8,277.220,ms
+live tls,https://news.ycombinator.com/,rust,8,295.780,ms
+live ttfb,https://news.ycombinator.com/,rust,8,1065.410,ms
+live dns,https://news.ycombinator.com/,blood,8,7.725,ms
+live connect,https://news.ycombinator.com/,blood,8,233.174,ms
+live tls,https://news.ycombinator.com/,blood,8,249.637,ms
+live ttfb,https://news.ycombinator.com/,blood,8,233.239,ms
+live dns,https://news.ycombinator.com/,rust,9,4.530,ms
+live connect,https://news.ycombinator.com/,rust,9,274.180,ms
+live tls,https://news.ycombinator.com/,rust,9,1862.230,ms
+live ttfb,https://news.ycombinator.com/,rust,9,275.490,ms
+live dns,https://news.ycombinator.com/,blood,9,4.091,ms
+live connect,https://news.ycombinator.com/,blood,9,253.800,ms
+live tls,https://news.ycombinator.com/,blood,9,270.496,ms
+live ttfb,https://news.ycombinator.com/,blood,9,270.032,ms
+live dns,https://rust-lang.org/,rust,0,2.690,ms
+live connect,https://rust-lang.org/,rust,0,14.080,ms
+live tls,https://rust-lang.org/,rust,0,24.080,ms
+live ttfb,https://rust-lang.org/,rust,0,16.120,ms
+live dns,https://rust-lang.org/,blood,0,4.792,ms
+live connect,https://rust-lang.org/,blood,0,14.045,ms
+live tls,https://rust-lang.org/,blood,0,20.688,ms
+live ttfb,https://rust-lang.org/,blood,0,16.582,ms
+live dns,https://rust-lang.org/,rust,1,4.830,ms
+live connect,https://rust-lang.org/,rust,1,12.740,ms
+live tls,https://rust-lang.org/,rust,1,21.350,ms
+live ttfb,https://rust-lang.org/,rust,1,14.070,ms
+live dns,https://rust-lang.org/,blood,1,3.869,ms
+live connect,https://rust-lang.org/,blood,1,13.392,ms
+live tls,https://rust-lang.org/,blood,1,19.357,ms
+live ttfb,https://rust-lang.org/,blood,1,14.666,ms
+live dns,https://rust-lang.org/,rust,2,4.880,ms
+live connect,https://rust-lang.org/,rust,2,15.620,ms
+live tls,https://rust-lang.org/,rust,2,23.610,ms
+live ttfb,https://rust-lang.org/,rust,2,16.130,ms
+live dns,https://rust-lang.org/,blood,2,3.336,ms
+live connect,https://rust-lang.org/,blood,2,15.010,ms
+live tls,https://rust-lang.org/,blood,2,22.212,ms
+live ttfb,https://rust-lang.org/,blood,2,16.601,ms
+live dns,https://rust-lang.org/,rust,3,3.580,ms
+live connect,https://rust-lang.org/,rust,3,12.060,ms
+live tls,https://rust-lang.org/,rust,3,18.920,ms
+live ttfb,https://rust-lang.org/,rust,3,128.530,ms
+live dns,https://rust-lang.org/,blood,3,5.951,ms
+live connect,https://rust-lang.org/,blood,3,15.962,ms
+live tls,https://rust-lang.org/,blood,3,23.825,ms
+live ttfb,https://rust-lang.org/,blood,3,18.864,ms
+live dns,https://rust-lang.org/,rust,4,4.770,ms
+live connect,https://rust-lang.org/,rust,4,12.610,ms
+live tls,https://rust-lang.org/,rust,4,19.120,ms
+live ttfb,https://rust-lang.org/,rust,4,14.700,ms
+live dns,https://rust-lang.org/,blood,4,3.071,ms
+live connect,https://rust-lang.org/,blood,4,16.843,ms
+live tls,https://rust-lang.org/,blood,4,21.020,ms
+live ttfb,https://rust-lang.org/,blood,4,18.977,ms
+live dns,https://rust-lang.org/,rust,5,3.060,ms
+live connect,https://rust-lang.org/,rust,5,15.010,ms
+live tls,https://rust-lang.org/,rust,5,19.760,ms
+live ttfb,https://rust-lang.org/,rust,5,16.160,ms
+live dns,https://rust-lang.org/,blood,5,4.198,ms
+live connect,https://rust-lang.org/,blood,5,15.203,ms
+live tls,https://rust-lang.org/,blood,5,22.316,ms
+live ttfb,https://rust-lang.org/,blood,5,15.510,ms
+live dns,https://rust-lang.org/,rust,6,4.160,ms
+live connect,https://rust-lang.org/,rust,6,15.630,ms
+live tls,https://rust-lang.org/,rust,6,26.650,ms
+live ttfb,https://rust-lang.org/,rust,6,17.360,ms
+live dns,https://rust-lang.org/,blood,6,4.504,ms
+live connect,https://rust-lang.org/,blood,6,14.743,ms
+live tls,https://rust-lang.org/,blood,6,21.044,ms
+live ttfb,https://rust-lang.org/,blood,6,18.542,ms
+live dns,https://rust-lang.org/,rust,7,4.120,ms
+live connect,https://rust-lang.org/,rust,7,14.630,ms
+live tls,https://rust-lang.org/,rust,7,21.920,ms
+live ttfb,https://rust-lang.org/,rust,7,15.850,ms
+live dns,https://rust-lang.org/,blood,7,3.476,ms
+live connect,https://rust-lang.org/,blood,7,17.213,ms
+live tls,https://rust-lang.org/,blood,7,22.546,ms
+live ttfb,https://rust-lang.org/,blood,7,18.110,ms
+live dns,https://rust-lang.org/,rust,8,3.560,ms
+live connect,https://rust-lang.org/,rust,8,14.750,ms
+live tls,https://rust-lang.org/,rust,8,19.750,ms
+live ttfb,https://rust-lang.org/,rust,8,15.340,ms
+live dns,https://rust-lang.org/,blood,8,3.127,ms
+live connect,https://rust-lang.org/,blood,8,15.037,ms
+live tls,https://rust-lang.org/,blood,8,20.044,ms
+live ttfb,https://rust-lang.org/,blood,8,15.572,ms
+live dns,https://rust-lang.org/,rust,9,3.250,ms
+live connect,https://rust-lang.org/,rust,9,17.080,ms
+live tls,https://rust-lang.org/,rust,9,22.850,ms
+live ttfb,https://rust-lang.org/,rust,9,17.630,ms
+live dns,https://rust-lang.org/,blood,9,3.627,ms
+live connect,https://rust-lang.org/,blood,9,13.041,ms
+live tls,https://rust-lang.org/,blood,9,18.185,ms
+live ttfb,https://rust-lang.org/,blood,9,14.572,ms
+live dns,https://httpbin.org/get,rust,0,21.630,ms
+live connect,https://httpbin.org/get,rust,0,114.490,ms
+live tls,https://httpbin.org/get,rust,0,120.960,ms
+live ttfb,https://httpbin.org/get,rust,0,115.490,ms
+live dns,https://httpbin.org/get,blood,0,3.651,ms
+live connect,https://httpbin.org/get,blood,0,117.079,ms
+live tls,https://httpbin.org/get,blood,0,128.685,ms
+live ttfb,https://httpbin.org/get,blood,0,116.579,ms
+live dns,https://httpbin.org/get,rust,1,6.930,ms
+live connect,https://httpbin.org/get,rust,1,115.180,ms
+live tls,https://httpbin.org/get,rust,1,126.360,ms
+live ttfb,https://httpbin.org/get,rust,1,114.920,ms
+live dns,https://httpbin.org/get,blood,1,5.531,ms
+live connect,https://httpbin.org/get,blood,1,109.075,ms
+live tls,https://httpbin.org/get,blood,1,122.130,ms
+live ttfb,https://httpbin.org/get,blood,1,109.002,ms
+live dns,https://httpbin.org/get,rust,2,6.300,ms
+live connect,https://httpbin.org/get,rust,2,114.940,ms
+live tls,https://httpbin.org/get,rust,2,129.620,ms
+live ttfb,https://httpbin.org/get,rust,2,114.840,ms
+live dns,https://httpbin.org/get,blood,2,6.927,ms
+live connect,https://httpbin.org/get,blood,2,117.000,ms
+live tls,https://httpbin.org/get,blood,2,125.907,ms
+live ttfb,https://httpbin.org/get,blood,2,116.504,ms
+live dns,https://httpbin.org/get,rust,3,3.620,ms
+live connect,https://httpbin.org/get,rust,3,114.870,ms
+live tls,https://httpbin.org/get,rust,3,125.780,ms
+live ttfb,https://httpbin.org/get,rust,3,114.610,ms
+live dns,https://httpbin.org/get,blood,3,6.976,ms
+live connect,https://httpbin.org/get,blood,3,114.681,ms
+live tls,https://httpbin.org/get,blood,3,124.260,ms
+live ttfb,https://httpbin.org/get,blood,3,114.275,ms
+live dns,https://httpbin.org/get,rust,4,7.150,ms
+live connect,https://httpbin.org/get,rust,4,113.350,ms
+live tls,https://httpbin.org/get,rust,4,129.660,ms
+live ttfb,https://httpbin.org/get,rust,4,113.280,ms
+live dns,https://httpbin.org/get,blood,4,6.023,ms
+live connect,https://httpbin.org/get,blood,4,108.962,ms
+live tls,https://httpbin.org/get,blood,4,116.059,ms
+live ttfb,https://httpbin.org/get,blood,4,107.928,ms
+live dns,https://httpbin.org/get,rust,5,3.550,ms
+live connect,https://httpbin.org/get,rust,5,113.920,ms
+live tls,https://httpbin.org/get,rust,5,125.410,ms
+live ttfb,https://httpbin.org/get,rust,5,113.600,ms
+live dns,https://httpbin.org/get,blood,5,6.545,ms
+live connect,https://httpbin.org/get,blood,5,115.152,ms
+live tls,https://httpbin.org/get,blood,5,124.606,ms
+live ttfb,https://httpbin.org/get,blood,5,114.528,ms
+live dns,https://httpbin.org/get,rust,6,4.270,ms
+live connect,https://httpbin.org/get,rust,6,114.130,ms
+live tls,https://httpbin.org/get,rust,6,122.480,ms
+live ttfb,https://httpbin.org/get,rust,6,113.750,ms
+live dns,https://httpbin.org/get,blood,6,6.500,ms
+live connect,https://httpbin.org/get,blood,6,112.851,ms
+live tls,https://httpbin.org/get,blood,6,121.743,ms
+live ttfb,https://httpbin.org/get,blood,6,113.087,ms
+live dns,https://httpbin.org/get,rust,7,5.720,ms
+live connect,https://httpbin.org/get,rust,7,112.170,ms
+live tls,https://httpbin.org/get,rust,7,122.870,ms
+live ttfb,https://httpbin.org/get,rust,7,111.040,ms
+live dns,https://httpbin.org/get,blood,7,4.454,ms
+live connect,https://httpbin.org/get,blood,7,115.647,ms
+live tls,https://httpbin.org/get,blood,7,125.463,ms
+live ttfb,https://httpbin.org/get,blood,7,116.074,ms
+live dns,https://httpbin.org/get,rust,8,6.080,ms
+live connect,https://httpbin.org/get,rust,8,112.540,ms
+live tls,https://httpbin.org/get,rust,8,121.100,ms
+live ttfb,https://httpbin.org/get,rust,8,111.550,ms
+live dns,https://httpbin.org/get,blood,8,3.062,ms
+live connect,https://httpbin.org/get,blood,8,109.944,ms
+live tls,https://httpbin.org/get,blood,8,120.943,ms
+live ttfb,https://httpbin.org/get,blood,8,110.674,ms
+live dns,https://httpbin.org/get,rust,9,7.170,ms
+live connect,https://httpbin.org/get,rust,9,116.060,ms
+live tls,https://httpbin.org/get,rust,9,127.300,ms
+live ttfb,https://httpbin.org/get,rust,9,115.940,ms
+live dns,https://httpbin.org/get,blood,9,6.881,ms
+live connect,https://httpbin.org/get,blood,9,114.958,ms
+live tls,https://httpbin.org/get,blood,9,124.650,ms
+live ttfb,https://httpbin.org/get,blood,9,114.525,ms

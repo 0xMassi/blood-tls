@@ -1,0 +1,9 @@
+namespace blood_tls.wide
+
+@inline
+pub fn multiply_add(a: u64, b: u64, c: u64, d: u64) -> (u64, u64) {
+    let product = std.u64.mul_wide(a, b)
+    let (first, over1) = std.u64.add_carry(product.lo, c, 0)
+    let (low, over2) = std.u64.add_carry(first, d, 0)
+    (low, product.hi + over1 + over2)
+}

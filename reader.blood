@@ -1,0 +1,24 @@
+namespace blood_tls.reader
+
+pub struct Reader { src: [u8], at: u64 }
+
+pub fn Reader.new(src: [u8], at: u64) -> Reader { Reader { src, at: std.num.min(at, src.len()) } }
+
+pub fn Reader.left(r: Reader) -> u64 { r.src.len() - r.at }
+
+pub fn Reader.take(mut r: Reader, count: u64) -> Vec<u8> fails { blood_tls.Failed } {
+    if count > r.left() { fail blood_tls.Failed { why: "truncated message" } }
+    r.at += count
+    r.src[r.at - count..r.at].to_vec()
+}
+
+pub fn Reader.number(mut r: Reader, width: u64) -> u64 fails { blood_tls.Failed } {
+    if width > r.left() { fail blood_tls.Failed { why: "truncated message" } }
+    r.at += width
+    blood_tls.number(r.src[r.at - width..r.at])
+}
+
+pub fn Reader.list(mut r: Reader, width: u64) -> Vec<u8> fails { blood_tls.Failed } {
+    let length = r.number(width)?
+    r.take(length)?
+}

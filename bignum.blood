@@ -1,0 +1,173 @@
+namespace blood_tls.bignum
+
+pub struct Modulus { limbs: Vec<u64>, inverse: u64, one: Vec<u64>, square: Vec<u64> }
+
+pub fn Modulus.new(bytes: [u8]) -> Option<Modulus> {
+    let size = (bytes.len() + 7) / 8
+    if size == 0 { return .None }
+    let limbs = limbs(bytes, size)
+    if limbs[0] & 1 == 0 || limbs[size - 1] == 0 { return .None }
+    if size == 1 && limbs[0] == 1 { return .None }
+    let inverse: u64 = 1
+    let two: u64 = 2
+    for _ in 0..6 {
+        let error = two.wrapping_sub(limbs[0].wrapping_mul(inverse))
+        inverse = inverse.wrapping_mul(error)
+    }
+    let modulus = Modulus { limbs, inverse: 0u64.wrapping_sub(inverse), one: zeros(size), square: Vec.new() }
+    let power = zeros(size)
+    power[0] = 1
+    for bit in 0..128 * size {
+        if bit == 64 * size { modulus.one = power.clone() }
+        power = modulus.add(power, power)
+    }
+    modulus.square = power
+    .Some(modulus)
+}
+
+pub fn Modulus.size(m: Modulus) -> u64 { m.limbs.len() }
+
+pub fn Modulus.bits(m: Modulus) -> u64 {
+    64 * m.limbs.len() - m.limbs[m.limbs.len() - 1].leading_zeros()
+}
+
+pub fn Modulus.read(m: Modulus, bytes: [u8]) -> Option<Vec<u64>> {
+    if bytes.len() > 8 * m.size() { return .None }
+    let value = limbs(bytes, m.size())
+    if is_less(value, m.limbs) { .Some(value) } else { .None }
+}
+
+pub fn Modulus.reduce_once(m: Modulus, value: [u64]) -> Vec<u64> {
+    if is_less(value, m.limbs) { return value.to_vec() }
+    let (out, _) = take(value, m.limbs)
+    out
+}
+
+pub fn Modulus.enter(m: Modulus, value: [u64]) -> Vec<u64> { m.multiply(value, m.square) }
+
+pub fn Modulus.leave(m: Modulus, value: [u64]) -> Vec<u64> {
+    let one = zeros(m.size())
+    one[0] = 1
+    m.multiply(value, one)
+}
+
+pub fn Modulus.add(m: Modulus, left: [u64], right: [u64]) -> Vec<u64> {
+    let (sum, over) = join(left, right)
+    if over == 0 && is_less(sum, m.limbs) { return sum }
+    let (out, _) = take(sum, m.limbs)
+    out
+}
+
+pub fn Modulus.subtract(m: Modulus, left: [u64], right: [u64]) -> Vec<u64> {
+    let (difference, borrow) = take(left, right)
+    if borrow == 0 { return difference }
+    let (out, _) = join(difference, m.limbs)
+    out
+}
+
+pub fn Modulus.multiply(m: Modulus, left: [u64], right: [u64]) -> Vec<u64> {
+    let size = m.size()
+    let sum = zeros(size + 2)
+    for i in 0..size {
+        let over: u64 = 0
+        for j in 0..size {
+            let (low, high) = blood_tls.wide.multiply_add(left[i], right[j], sum[j], over)
+            sum[j] = low
+            over = high
+        }
+        let (top, above) = std.u64.add_carry(sum[size], over, 0)
+        sum[size] = top
+        sum[size + 1] = above
+
+        let factor = sum[0].wrapping_mul(m.inverse)
+        let (_, start) = blood_tls.wide.multiply_add(factor, m.limbs[0], sum[0], 0)
+        over = start
+        for j in 1..size {
+            let (low, high) = blood_tls.wide.multiply_add(factor, m.limbs[j], sum[j], over)
+            sum[j - 1] = low
+            over = high
+        }
+        let (last, carry) = std.u64.add_carry(sum[size], over, 0)
+        sum[size - 1] = last
+        sum[size] = sum[size + 1] + carry
+    }
+    let is_over = sum[size] != 0
+    sum.truncate(size)
+    if !is_over && is_less(sum, m.limbs) { return sum }
+    let (out, _) = take(sum, m.limbs)
+    out
+}
+
+pub fn Modulus.power(m: Modulus, base: [u64], exponent: [u64]) -> Vec<u64> {
+    let out = m.one.clone()
+    let bit = 64 * exponent.len()
+    while bit > 0 {
+        bit -= 1
+        out = m.multiply(out, out)
+        if (exponent[bit / 64] >> (bit % 64)) & 1 == 1 { out = m.multiply(out, base) }
+    }
+    out
+}
+
+pub fn Modulus.invert_modulo_prime(m: Modulus, value: [u64]) -> Vec<u64> {
+    let two = zeros(m.size())
+    two[0] = 2
+    let (exponent, _) = take(m.limbs, two)
+    m.power(value, exponent)
+}
+
+pub fn zeros(size: u64) -> Vec<u64> { Vec.filled(size, 0) }
+
+pub fn limbs(bytes: [u8], size: u64) -> Vec<u64> {
+    let out = zeros(size)
+    for i in 0..bytes.len() { out[i / 8] |= bytes[bytes.len() - 1 - i].to_u64() << (i % 8 * 8) }
+    out
+}
+
+pub fn to_bytes(limbs: [u64], length: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(length, 0)
+    for i in 0..length {
+        if i / 8 < limbs.len() { out[length - 1 - i] = (limbs[i / 8] >> (i % 8 * 8)).to_u8() }
+    }
+    out
+}
+
+pub fn is_zero(value: [u64]) -> bool {
+    for limb in value {
+        if limb != 0 { return false }
+    }
+    true
+}
+
+priv fn is_less(left: [u64], right: [u64]) -> bool {
+    let i = left.len()
+    while i > 0 {
+        i -= 1
+        if left[i] != right[i] { return left[i] < right[i] }
+    }
+    false
+}
+
+priv fn take(left: [u64], right: [u64]) -> (Vec<u64>, u64) {
+    let out: Vec<u64> = Vec.with_capacity(left.len())
+    let borrow: u64 = 0
+    for i in 0..left.len() {
+        let (low, next) = std.u64.sub_borrow(left[i], right[i], borrow)
+        out.push(low)
+        borrow = next
+    }
+    (out, borrow)
+}
+
+priv fn join(left: [u64], right: [u64]) -> (Vec<u64>, u64) {
+    let out: Vec<u64> = Vec.with_capacity(left.len())
+    let carry: u64 = 0
+    for i in 0..left.len() {
+        let (low, next) = std.u64.add_carry(left[i], right[i], carry)
+        out.push(low)
+        carry = next
+    }
+    (out, carry)
+}
+
+pub fn Modulus.one(m: Modulus) -> Vec<u64> { m.one.clone() }

@@ -1,0 +1,23 @@
+namespace blood_tls.keys
+
+test "keys rfc 8448 schedule" {
+    let shared = blood_tls.testing.unhex("8bd4054fb55b9d63fdfbacf9f04b9f0d35e6d63f537563efd46272900f89492d")
+    let seen = blood_tls.testing.unhex("860c06edc07858ee8e78f0e7428c58edd6b43f2ca3e6e95f02ed063cf0e1cad8")
+    let secret = handshake_secret(.Sha256, shared)
+    assert blood_tls.testing.hex(secret) == "1dc826e93606aa6fdc0aadc12f741b01046aa6b99f691ed221a9f0ca043fbeac"
+    assert blood_tls.testing.hex(derive(.Sha256, secret, "c hs traffic", seen)) == "b3eddb126e067f35a780b3abf45e2d8f3b1a950738f52e9600746a0e27a55a21"
+    let server = derive(.Sha256, secret, "s hs traffic", seen)
+    assert blood_tls.testing.hex(server) == "b67b7d690cc16c4e75e54213cb2d37b4e9c912bcded9105d42befd59d391ad38"
+    let keys = Keys.new(.Aes128Gcm, server)
+    assert blood_tls.testing.hex(keys.iv) == "5d313eb2671276ee13000b30"
+    assert blood_tls.testing.hex(keys.key) == "3fce516009c21727d0f2e4e86ee403bc"
+    assert blood_tls.testing.hex(master_secret(.Sha256, secret)) == "18df06843d13a08bf2a449844c5f8a478001bc4d4c627984d5a41da8d0402919"
+}
+
+test "keys nonces follow the sequence" {
+    let keys = Keys.new(.ChaCha20Poly1305, blood_tls.testing.repeated(0, 32))
+    let first = keys.next_nonce()
+    assert first == keys.iv
+    first[11] ^= 1
+    assert keys.next_nonce() == first
+}

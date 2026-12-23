@@ -1,0 +1,112 @@
+namespace blood_tls.poly1305
+
+priv const LIMB: u64 = 0x3ffffff
+
+pub struct Poly1305 {
+    r: [u64; 5],
+    pad_low: u64,
+    pad_high: u64,
+    sum: [u64; 5],
+    block: [u8; 17],
+    filled: u64,
+}
+
+pub fn Poly1305.new(key: [u8]) -> Poly1305 {
+    let r: [u8; 17] = [0; 17]
+    for i in 0..16 { r[i] = key[i] }
+    for i in 0..4 { r[4 * i + 3] &= 15 }
+    for i in 1..4 { r[4 * i] &= 252 }
+    Poly1305 {
+        r: limbs(r),
+        pad_low: std.bytes.load_u64_le(key, 16),
+        pad_high: std.bytes.load_u64_le(key, 24),
+        sum: [0; 5],
+        block: [0; 17],
+        filled: 0,
+    }
+}
+
+pub fn Poly1305.update(mut p: Poly1305, data: [u8]) {
+    for byte in data {
+        p.block[p.filled] = byte
+        p.filled += 1
+        if p.filled == 16 { p.absorb() }
+    }
+}
+
+pub fn Poly1305.finish(mut p: Poly1305) -> [u8; 16] {
+    if p.filled > 0 { p.absorb() }
+    let sum = carry(carry(p.sum))
+    let reduced = sum
+    reduced[0] += 5
+    for i in 0..4 {
+        reduced[i + 1] += reduced[i] >> 26
+        reduced[i] &= LIMB
+    }
+    let keep_reduced = 0u64.wrapping_sub(reduced[4] >> 26)
+    let kept: [u64; 5] = [0; 5]
+    for i in 0..5 { kept[i] = (reduced[i] & LIMB & keep_reduced) | (sum[i] & ~keep_reduced) }
+    let low = kept[0] | (kept[1] << 26) | (kept[2] << 52)
+    let high = (kept[2] >> 12) | (kept[3] << 14) | (kept[4] << 40)
+    let (total_low, over) = std.u64.add_carry(low, p.pad_low, 0)
+    let (total_high, _) = std.u64.add_carry(high, p.pad_high, over)
+    let out: [u8; 16] = [0; 16]
+    std.bytes.store_u64_le_slice(mut out, 0, total_low)
+    std.bytes.store_u64_le_slice(mut out, 8, total_high)
+    out
+}
+
+priv fn Poly1305.absorb(mut p: Poly1305) {
+    p.block[p.filled] = 1
+    let added = limbs(p.block)
+    for i in 0..5 { p.sum[i] += added[i] }
+    p.sum = multiply(p.sum, p.r)
+    p.block = [0; 17]
+    p.filled = 0
+}
+
+pub fn equal(left: [u8], right: [u8]) -> bool {
+    if left.len() != right.len() { return false }
+    let difference: u8 = 0
+    for i in 0..left.len() { difference |= left[i] ^ right[i] }
+    difference == 0
+}
+
+priv fn limbs(bytes: [u8; 17]) -> [u64; 5] {
+    let out: [u64; 5] = [0; 5]
+    for i in 0..17 {
+        let bit = i * 8
+        let wide = bytes[i].to_u64() << (bit % 26)
+        out[bit / 26] |= wide & LIMB
+        if bit / 26 < 4 { out[bit / 26 + 1] |= wide >> 26 }
+    }
+    out
+}
+
+priv fn multiply(left: [u64; 5], right: [u64; 5]) -> [u64; 5] {
+    let out: [u64; 5] = [0; 5]
+    for i in 0..5 {
+        for j in 0..5 {
+            let product = left[i] * right[j]
+            if i + j < 5 {
+                out[i + j] += product
+            } else {
+                out[i + j - 5] += product * 5
+            }
+        }
+    }
+    carry(out)
+}
+
+priv fn carry(value: [u64; 5]) -> [u64; 5] {
+    let limbs = value
+    for i in 0..4 {
+        limbs[i + 1] += limbs[i] >> 26
+        limbs[i] &= LIMB
+    }
+    limbs[0] += (limbs[4] >> 26) * 5
+    limbs[4] &= LIMB
+    limbs[1] += limbs[0] >> 26
+    limbs[0] &= LIMB
+    limbs
+}

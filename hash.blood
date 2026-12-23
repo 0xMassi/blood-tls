@@ -1,0 +1,20 @@
+namespace blood_tls.hash
+
+@derive(Copy, Eq, Show)
+pub enum Hash { Sha256, Sha384, Sha512 }
+
+pub fn Hash.size(h: Hash) -> u64 {
+    match h {
+        .Sha256 => 32
+        .Sha384 => 48
+        .Sha512 => 64
+    }
+}
+
+pub fn Hash.digest(h: Hash, data: [u8]) -> Vec<u8> {
+    match h {
+        .Sha256 => blood_tls.sha256.digest(data).to_vec()
+        .Sha384 => blood_tls.sha512.digest_384(data).to_vec()
+        .Sha512 => blood_tls.sha512.digest_512(data).to_vec()
+    }
+}

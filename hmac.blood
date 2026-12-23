@@ -1,0 +1,17 @@
+namespace blood_tls.hmac
+
+pub fn hmac(hash: blood_tls.hash.Hash, key: [u8], data: [u8]) -> Vec<u8> {
+    let width: u64 = if hash == .Sha256 { 64 } else { 128 }
+    let short = if key.len() > width { hash.digest(key) } else { key.to_vec() }
+    let inner = std.bytes.Bytes.with_capacity(width + data.len())
+    let outer = std.bytes.Bytes.with_capacity(width + hash.size())
+    for i in 0..width {
+        let byte: u8 = if i < short.len() { short[i] } else { 0 }
+        inner.push_byte(byte ^ 0x36)
+        outer.push_byte(byte ^ 0x5c)
+    }
+    inner.push_bytes(data)
+    let digest = hash.digest(inner.view_of())
+    outer.push_bytes(digest)
+    hash.digest(outer.view_of())
+}

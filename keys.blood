@@ -1,0 +1,76 @@
+namespace blood_tls.keys
+
+@derive(Copy, Eq)
+pub enum Suite { Aes128Gcm, Aes256Gcm, ChaCha20Poly1305 }
+
+pub fn Suite.hash(s: Suite) -> blood_tls.hash.Hash {
+    match s {
+        .Aes256Gcm => .Sha384
+        _ => .Sha256
+    }
+}
+
+pub struct Keys { suite: Suite, key: Vec<u8>, iv: Vec<u8>, sequence: u64 }
+
+pub fn Keys.new(suite: Suite, secret: [u8]) -> Keys {
+    let hash = suite.hash()
+    let size: u64 = if suite == .Aes128Gcm { 16 } else { 32 }
+    Keys {
+        suite,
+        key: expand_label(hash, secret, "key", [], size),
+        iv: expand_label(hash, secret, "iv", [], 12),
+        sequence: 0,
+    }
+}
+
+pub fn Keys.seal(mut k: Keys, extra: [u8], mut data: [u8]) -> [u8; 16] {
+    let nonce = k.next_nonce()
+    if k.suite == .ChaCha20Poly1305 {
+        blood_tls.chacha20poly1305.seal(k.key, nonce, extra, mut data)
+    } else {
+        blood_tls.aesgcm.seal(k.key, nonce, extra, mut data)
+    }
+}
+
+pub fn Keys.open(mut k: Keys, extra: [u8], mut data: [u8], tag: [u8]) -> bool {
+    let nonce = k.next_nonce()
+    if k.suite == .ChaCha20Poly1305 {
+        blood_tls.chacha20poly1305.open(k.key, nonce, extra, mut data, tag)
+    } else {
+        blood_tls.aesgcm.open(k.key, nonce, extra, mut data, tag)
+    }
+}
+
+fn Keys.next_nonce(mut k: Keys) -> Vec<u8> {
+    let nonce = k.iv.clone()
+    for i in 0..8 { nonce[4 + i] ^= ((k.sequence >> (56 - 8 * i)) & 0xff).to_u8() }
+    k.sequence += 1
+    nonce
+}
+
+fn expand_label(hash: blood_tls.hash.Hash, secret: [u8], label: str, context: [u8], length: u64) -> Vec<u8> {
+    let info: Vec<u8> = Vec.new()
+    info.push_u16_be(length.to_u16())
+    info.push_bytes(blood_tls.prefixed(1, "tls13 ${label}"))
+    info.push_bytes(blood_tls.prefixed(1, context))
+    blood_tls.hkdf.expand(hash, secret, info, length)
+}
+
+pub fn derive(hash: blood_tls.hash.Hash, secret: [u8], label: str, context: [u8]) -> Vec<u8> {
+    expand_label(hash, secret, label, context, hash.size())
+}
+
+pub fn handshake_secret(hash: blood_tls.hash.Hash, shared: [u8]) -> Vec<u8> {
+    let zeros: Vec<u8> = Vec.filled(hash.size(), 0)
+    let early = blood_tls.hkdf.extract(hash, [], zeros)
+    blood_tls.hkdf.extract(hash, derive(hash, early, "derived", hash.digest([])), shared)
+}
+
+pub fn master_secret(hash: blood_tls.hash.Hash, handshake: [u8]) -> Vec<u8> {
+    let zeros: Vec<u8> = Vec.filled(hash.size(), 0)
+    blood_tls.hkdf.extract(hash, derive(hash, handshake, "derived", hash.digest([])), zeros)
+}
+
+pub fn finished(hash: blood_tls.hash.Hash, secret: [u8], seen: [u8]) -> Vec<u8> {
+    blood_tls.hmac.hmac(hash, derive(hash, secret, "finished", []), seen)
+}

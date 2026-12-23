@@ -1,0 +1,60 @@
+namespace blood_tls.http
+
+priv fn attempt(text: [u8], is_closed: bool) -> Option<Option<Response>> {
+    try { .Some(parse(text, is_closed)?) } catch { blood_tls.Failed { .. } => .None }
+}
+
+priv fn split(url: str) -> Option<Url> {
+    try { .Some(split_url(url)?) } catch { blood_tls.Failed { .. } => .None }
+}
+
+test "http urls split" {
+    assert split("https://a.b") == .Some(Url { host: "a.b", port: 443, path: "/" })
+    assert split("https://a.b:8443/x?y") == .Some(Url { host: "a.b", port: 8443, path: "/x?y" })
+    for bad in [
+        "http://a.b/", "https://", "https://a b/", "https://a/\r\nx", "https://u@a/", "https://a:x/", "https://a:65536/",
+    ] {
+        assert split(bad) == .None
+    }
+}
+
+test "http bodies end where they should" {
+    for (text, status, body) in [
+        ("HTTP/1.1 200 OK\r\ncontent-LENGTH: 5\r\n\r\nhello", 200u64, "hello"),
+        ("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n", 404u64, ""),
+        ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;x=1\r\nhello\r\nA\r\n, 10 bytes\r\n0\r\n", 200u64, "hello, 10 bytes"),
+    ] {
+        let bytes = std.bytes.of_str(text)
+        for cut in 0..bytes.len() {
+            assert attempt(bytes[0..cut], false) == .Some(.None)
+            assert attempt(bytes[0..cut], true) == .None
+        }
+        assert attempt(bytes, false) == .Some(.Some(Response { status, body: std.bytes.of_str(body) }))
+    }
+    let packed = std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Encoding: Deflate\r\nContent-Length: 7\r\n\r\n")
+    packed.push_bytes([1, 2, 0, 0xfd, 0xff, 104, 105])
+    assert attempt(packed, false) == .Some(.Some(Response { status: 200, body: [104, 105] }))
+    let open = "HTTP/1.1 200 OK\r\n\r\nhi"
+    assert attempt(open, false) == .Some(.None)
+    assert attempt(open, true) == .Some(.Some(Response { status: 200, body: [104, 105] }))
+}
+
+test "http request is chromes" {
+    let sent = request("localhost:18450", "/start")
+    assert blood_tls.testing.hex(sent) == "474554202f737461727420485454502f312e310d0a486f73743a206c6f63616c686f73743a31383435300d0a436f6e6e656374696f6e3a206b6565702d616c6976650d0a7365632d63682d75613a20224368726f6d69756d223b763d22313538222c20224e6f742e412f4272616e64223b763d223234222c2022476f6f676c65204368726f6d65223b763d22313538220d0a7365632d63682d75612d6d6f62696c653a203f300d0a7365632d63682d75612d706c6174666f726d3a20226d61634f53220d0a557067726164652d496e7365637572652d52657175657374733a20310d0a557365722d4167656e743a204d6f7a696c6c612f352e3020284d6163696e746f73683b20496e74656c204d6163204f5320582031305f31355f3729204170706c655765624b69742f3533372e333620284b48544d4c2c206c696b65204765636b6f29204368726f6d652f3135382e302e302e30205361666172692f3533372e33360d0a4163636570743a20746578742f68746d6c2c6170706c69636174696f6e2f7868746d6c2b786d6c2c6170706c69636174696f6e2f786d6c3b713d302e392c696d6167652f6a786c2c696d6167652f617669662c696d6167652f776562702c696d6167652f61706e672c2a2f2a3b713d302e382c6170706c69636174696f6e2f7369676e65642d65786368616e67653b763d62333b713d302e370d0a5365632d46657463682d536974653a206e6f6e650d0a5365632d46657463682d4d6f64653a206e617669676174650d0a5365632d46657463682d557365723a203f310d0a5365632d46657463682d446573743a20646f63756d656e740d0a4163636570742d456e636f64696e673a20677a69702c206465666c6174652c2062722c207a7374640d0a4163636570742d4c616e67756167653a20656e2d55532c656e3b713d302e390d0a0d0a"
+}
+
+test "http malformed responses are refused" {
+    for text in [
+        "SSH-2.0 hi\r\n\r\n",
+        "HTTP/1.1 999 Odd\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nno colon\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 99999999999999999999\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nabcd",
+    ] {
+        assert attempt(text, false) == .None
+    }
+}

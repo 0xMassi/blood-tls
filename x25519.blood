@@ -1,0 +1,168 @@
+namespace blood_tls.x25519
+
+priv const LIMB: u64 = 0x7ffffffffffff
+
+pub fn public_key(secret: [u8]) -> [u8; 32] {
+    let base: [u8; 32] = [0; 32]
+    base[0] = 9
+    scale(secret, base)
+}
+
+pub fn shared_secret(secret: [u8], their_public: [u8]) -> Option<[u8; 32]> {
+    let shared = scale(secret, their_public)
+    let any: u8 = 0
+    for byte in shared { any |= byte }
+    if any == 0 { .None } else { .Some(shared) }
+}
+
+priv fn scale(secret: [u8], point: [u8]) -> [u8; 32] {
+    let scalar: [u8; 32] = [0; 32]
+    for i in 0..32 { scalar[i] = secret[i] }
+    scalar[0] &= 248
+    scalar[31] = (scalar[31] & 127) | 64
+
+    let x1 = unpack(point)
+    let x2: [u64; 5] = [1, 0, 0, 0, 0]
+    let z2: [u64; 5] = [0; 5]
+    let x3 = x1
+    let z3: [u64; 5] = [1, 0, 0, 0, 0]
+    let swapped: u64 = 0
+    for step in 0..255 {
+        let at = 254 - step
+        let bit = (scalar[at / 8].to_u64() >> (at % 8)) & 1
+        swap(swapped ^ bit, mut x2, mut x3)
+        swap(swapped ^ bit, mut z2, mut z3)
+        swapped = bit
+
+        let a = add(x2, z2)
+        let b = subtract(x2, z2)
+        let aa = multiply(a, a)
+        let bb = multiply(b, b)
+        let e = subtract(aa, bb)
+        let da = multiply(subtract(x3, z3), a)
+        let cb = multiply(add(x3, z3), b)
+        let sum = add(da, cb)
+        let difference = subtract(da, cb)
+        x3 = multiply(sum, sum)
+        z3 = multiply(x1, multiply(difference, difference))
+        x2 = multiply(aa, bb)
+        z2 = multiply(e, add(aa, multiply(e, [121665, 0, 0, 0, 0])))
+    }
+    swap(swapped, mut x2, mut x3)
+    swap(swapped, mut z2, mut z3)
+    pack(multiply(x2, invert(z2)))
+}
+
+priv fn swap(flag: u64, mut left: [u64; 5], mut right: [u64; 5]) {
+    let mask = 0u64.wrapping_sub(flag)
+    for i in 0..5 {
+        let changed = mask & (left[i] ^ right[i])
+        left[i] ^= changed
+        right[i] ^= changed
+    }
+}
+
+priv fn unpack(bytes: [u8]) -> [u64; 5] {
+    let out: [u64; 5] = [0; 5]
+    for i in 0..32 {
+        let bit = i * 8
+        let wide = bytes[i].to_u64() << (bit % 51)
+        out[bit / 51] |= wide & LIMB
+        if bit / 51 < 4 { out[bit / 51 + 1] |= wide >> 51 }
+    }
+    out
+}
+
+priv fn pack(element: [u64; 5]) -> [u8; 32] {
+    let limbs = element
+    for _ in 0..2 {
+        let top = carry(mut limbs)
+        limbs[0] += 19 * top
+    }
+    let above = limbs
+    above[0] += 19
+    let past_prime = carry(mut above)
+    limbs[0] += 19 * past_prime
+    let _ = carry(mut limbs)
+
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32 {
+        let bit = i * 8
+        let wide = limbs[bit / 51] >> (bit % 51)
+        if bit / 51 < 4 { wide |= limbs[bit / 51 + 1] << (51 - bit % 51) }
+        out[i] = wide.to_u8()
+    }
+    out
+}
+
+priv fn carry(mut limbs: [u64; 5]) -> u64 {
+    for i in 0..4 {
+        limbs[i + 1] += limbs[i] >> 51
+        limbs[i] &= LIMB
+    }
+    let top = limbs[4] >> 51
+    limbs[4] &= LIMB
+    top
+}
+
+priv fn add(left: [u64; 5], right: [u64; 5]) -> [u64; 5] {
+    let out = left
+    for i in 0..5 { out[i] += right[i] }
+    out
+}
+
+priv fn subtract(left: [u64; 5], right: [u64; 5]) -> [u64; 5] {
+    let out = left
+    out[0] += 2 * (LIMB - 18)
+    for i in 1..5 { out[i] += 2 * LIMB }
+    for i in 0..5 { out[i] -= right[i] }
+    out
+}
+
+priv fn multiply(left: [u64; 5], right: [u64; 5]) -> [u64; 5] {
+    let low: [u64; 5] = [0; 5]
+    let high: [u64; 5] = [0; 5]
+    for i in 0..5 {
+        for j in 0..5 {
+            let product = std.u64.mul_wide(left[i], right[j])
+            let slot = i + j
+            let lo = product.lo
+            let hi = product.hi
+            if i + j >= 5 {
+                let folded = std.u64.mul_wide(lo, 19)
+                slot = i + j - 5
+                lo = folded.lo
+                hi = hi * 19 + folded.hi
+            }
+            let (sum, over) = std.u64.add_carry(low[slot], lo, 0)
+            low[slot] = sum
+            high[slot] += hi + over
+        }
+    }
+    let out: [u64; 5] = [0; 5]
+    let over_low: u64 = 0
+    let over_high: u64 = 0
+    for i in 0..5 {
+        let (sum, over) = std.u64.add_carry(low[i], over_low, 0)
+        let top = high[i] + over_high + over
+        out[i] = sum & LIMB
+        over_low = (sum >> 51) | (top << 13)
+        over_high = top >> 51
+    }
+    let folded = std.u64.mul_wide(over_low, 19)
+    let (first, over) = std.u64.add_carry(folded.lo, out[0], 0)
+    let top = folded.hi + over_high * 19 + over
+    out[0] = first & LIMB
+    out[1] += (first >> 51) | (top << 13)
+    out
+}
+
+priv fn invert(element: [u64; 5]) -> [u64; 5] {
+    let out = element
+    for step in 1..255 {
+        let bit = 254 - step
+        out = multiply(out, out)
+        if bit != 2 && bit != 4 { out = multiply(out, element) }
+    }
+    out
+}

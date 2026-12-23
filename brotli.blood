@@ -1,0 +1,572 @@
+namespace blood_tls.brotli
+
+priv const LITERAL_CONTEXTS: u64 = 64
+priv const DISTANCE_CONTEXTS: u64 = 4
+priv const ORDER: [u64; 18] = [
+    1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+]
+priv const WORD_BITS: [u64; 25] = [
+    0, 0, 0, 0, 10, 10, 11, 11, 10, 10, 10, 10, 10, 9, 9, 8, 7, 7, 8, 7, 7, 6, 6, 5, 5,
+]
+priv const COUNTS: [(u64, u64); 26] = [
+    (1, 2), (5, 2), (9, 2), (13, 2), (17, 3), (25, 3), (33, 3), (41, 3), (49, 4), (65, 4), (81, 4),
+    (97, 4), (113, 5), (145, 5), (177, 5), (209, 5), (241, 6), (305, 6), (369, 7), (497, 8),
+    (753, 9), (1265, 10), (2289, 11), (4337, 12), (8433, 13), (16625, 24),
+]
+priv const INSERTS: [(u64, u64); 24] = [
+    (0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 1), (8, 1), (10, 2), (14, 2), (18, 3),
+    (26, 3), (34, 4), (50, 4), (66, 5), (98, 5), (130, 6), (194, 7), (322, 8), (578, 9),
+    (1090, 10), (2114, 12), (6210, 14), (22594, 24),
+]
+priv const COPIES: [(u64, u64); 24] = [
+    (2, 0), (3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 1), (12, 1), (14, 2),
+    (18, 2), (22, 3), (30, 3), (38, 4), (54, 4), (70, 5), (102, 5), (134, 6), (198, 7), (326, 8),
+    (582, 9), (1094, 10), (2118, 24),
+]
+priv const CELLS: [(u64, u64); 11] = [
+    (0, 0), (0, 8), (0, 0), (0, 8), (8, 0), (8, 8), (0, 16), (16, 0), (8, 16), (16, 8), (16, 16),
+]
+priv const NEAR: [(u64, i64); 16] = [
+    (0, 0), (1, 0), (2, 0), (3, 0), (0, -1), (0, 1), (0, -2), (0, 2), (0, -3), (0, 3), (1, -1),
+    (1, 1), (1, -2), (1, 2), (1, -3), (1, 3),
+]
+priv const UTF8_LAST: [u8; 256] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    8, 12, 16, 12, 12, 20, 12, 16, 24, 28, 12, 12, 32, 12, 36, 12, 44, 44, 44, 44, 44, 44, 44, 44,
+    44, 44, 32, 32, 24, 40, 28, 12, 12, 48, 52, 52, 52, 48, 52, 52, 52, 48, 52, 52, 52, 52, 52, 48,
+    52, 52, 52, 52, 52, 48, 52, 52, 52, 52, 52, 24, 12, 28, 12, 12, 12, 56, 60, 60, 60, 56, 60, 60,
+    60, 56, 60, 60, 60, 60, 60, 56, 60, 60, 60, 60, 60, 56, 60, 60, 60, 60, 60, 24, 12, 28, 12, 0,
+    0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1,
+    0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1,
+    2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3,
+    2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3,
+]
+priv const UTF8_BEFORE: [u8; 256] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1,
+    1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1,
+    1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+]
+
+@derive(Copy)
+enum Change {
+    Keep,
+    DropFirst { count: u64 },
+    DropLast { count: u64 },
+    RaiseFirst,
+    RaiseAll,
+}
+
+struct Rule { before: str, change: Change, after: str }
+
+priv const RULES: [Rule; 121] = [
+    Rule { before: "", change: .Keep, after: "" },
+    Rule { before: "", change: .Keep, after: " " },
+    Rule { before: " ", change: .Keep, after: " " },
+    Rule { before: "", change: .DropFirst { count: 1 }, after: "" },
+    Rule { before: "", change: .RaiseFirst, after: " " },
+    Rule { before: "", change: .Keep, after: " the " },
+    Rule { before: " ", change: .Keep, after: "" },
+    Rule { before: "s ", change: .Keep, after: " " },
+    Rule { before: "", change: .Keep, after: " of " },
+    Rule { before: "", change: .RaiseFirst, after: "" },
+    Rule { before: "", change: .Keep, after: " and " },
+    Rule { before: "", change: .DropFirst { count: 2 }, after: "" },
+    Rule { before: "", change: .DropLast { count: 1 }, after: "" },
+    Rule { before: ", ", change: .Keep, after: " " },
+    Rule { before: "", change: .Keep, after: ", " },
+    Rule { before: " ", change: .RaiseFirst, after: " " },
+    Rule { before: "", change: .Keep, after: " in " },
+    Rule { before: "", change: .Keep, after: " to " },
+    Rule { before: "e ", change: .Keep, after: " " },
+    Rule { before: "", change: .Keep, after: "\"" },
+    Rule { before: "", change: .Keep, after: "." },
+    Rule { before: "", change: .Keep, after: "\">" },
+    Rule { before: "", change: .Keep, after: "\n" },
+    Rule { before: "", change: .DropLast { count: 3 }, after: "" },
+    Rule { before: "", change: .Keep, after: "]" },
+    Rule { before: "", change: .Keep, after: " for " },
+    Rule { before: "", change: .DropFirst { count: 3 }, after: "" },
+    Rule { before: "", change: .DropLast { count: 2 }, after: "" },
+    Rule { before: "", change: .Keep, after: " a " },
+    Rule { before: "", change: .Keep, after: " that " },
+    Rule { before: " ", change: .RaiseFirst, after: "" },
+    Rule { before: "", change: .Keep, after: ". " },
+    Rule { before: ".", change: .Keep, after: "" },
+    Rule { before: " ", change: .Keep, after: ", " },
+    Rule { before: "", change: .DropFirst { count: 4 }, after: "" },
+    Rule { before: "", change: .Keep, after: " with " },
+    Rule { before: "", change: .Keep, after: "'" },
+    Rule { before: "", change: .Keep, after: " from " },
+    Rule { before: "", change: .Keep, after: " by " },
+    Rule { before: "", change: .DropFirst { count: 5 }, after: "" },
+    Rule { before: "", change: .DropFirst { count: 6 }, after: "" },
+    Rule { before: " the ", change: .Keep, after: "" },
+    Rule { before: "", change: .DropLast { count: 4 }, after: "" },
+    Rule { before: "", change: .Keep, after: ". The " },
+    Rule { before: "", change: .RaiseAll, after: "" },
+    Rule { before: "", change: .Keep, after: " on " },
+    Rule { before: "", change: .Keep, after: " as " },
+    Rule { before: "", change: .Keep, after: " is " },
+    Rule { before: "", change: .DropLast { count: 7 }, after: "" },
+    Rule { before: "", change: .DropLast { count: 1 }, after: "ing " },
+    Rule { before: "", change: .Keep, after: "\n\t" },
+    Rule { before: "", change: .Keep, after: ":" },
+    Rule { before: " ", change: .Keep, after: ". " },
+    Rule { before: "", change: .Keep, after: "ed " },
+    Rule { before: "", change: .DropFirst { count: 9 }, after: "" },
+    Rule { before: "", change: .DropFirst { count: 7 }, after: "" },
+    Rule { before: "", change: .DropLast { count: 6 }, after: "" },
+    Rule { before: "", change: .Keep, after: "(" },
+    Rule { before: "", change: .RaiseFirst, after: ", " },
+    Rule { before: "", change: .DropLast { count: 8 }, after: "" },
+    Rule { before: "", change: .Keep, after: " at " },
+    Rule { before: "", change: .Keep, after: "ly " },
+    Rule { before: " the ", change: .Keep, after: " of " },
+    Rule { before: "", change: .DropLast { count: 5 }, after: "" },
+    Rule { before: "", change: .DropLast { count: 9 }, after: "" },
+    Rule { before: " ", change: .RaiseFirst, after: ", " },
+    Rule { before: "", change: .RaiseFirst, after: "\"" },
+    Rule { before: ".", change: .Keep, after: "(" },
+    Rule { before: "", change: .RaiseAll, after: " " },
+    Rule { before: "", change: .RaiseFirst, after: "\">" },
+    Rule { before: "", change: .Keep, after: "=\"" },
+    Rule { before: " ", change: .Keep, after: "." },
+    Rule { before: ".com/", change: .Keep, after: "" },
+    Rule { before: " the ", change: .Keep, after: " of the " },
+    Rule { before: "", change: .RaiseFirst, after: "'" },
+    Rule { before: "", change: .Keep, after: ". This " },
+    Rule { before: "", change: .Keep, after: "," },
+    Rule { before: ".", change: .Keep, after: " " },
+    Rule { before: "", change: .RaiseFirst, after: "(" },
+    Rule { before: "", change: .RaiseFirst, after: "." },
+    Rule { before: "", change: .Keep, after: " not " },
+    Rule { before: " ", change: .Keep, after: "=\"" },
+    Rule { before: "", change: .Keep, after: "er " },
+    Rule { before: " ", change: .RaiseAll, after: " " },
+    Rule { before: "", change: .Keep, after: "al " },
+    Rule { before: " ", change: .RaiseAll, after: "" },
+    Rule { before: "", change: .Keep, after: "='" },
+    Rule { before: "", change: .RaiseAll, after: "\"" },
+    Rule { before: "", change: .RaiseFirst, after: ". " },
+    Rule { before: " ", change: .Keep, after: "(" },
+    Rule { before: "", change: .Keep, after: "ful " },
+    Rule { before: " ", change: .RaiseFirst, after: ". " },
+    Rule { before: "", change: .Keep, after: "ive " },
+    Rule { before: "", change: .Keep, after: "less " },
+    Rule { before: "", change: .RaiseAll, after: "'" },
+    Rule { before: "", change: .Keep, after: "est " },
+    Rule { before: " ", change: .RaiseFirst, after: "." },
+    Rule { before: "", change: .RaiseAll, after: "\">" },
+    Rule { before: " ", change: .Keep, after: "='" },
+    Rule { before: "", change: .RaiseFirst, after: "," },
+    Rule { before: "", change: .Keep, after: "ize " },
+    Rule { before: "", change: .RaiseAll, after: "." },
+    Rule { before: "\u{a0}", change: .Keep, after: "" },
+    Rule { before: " ", change: .Keep, after: "," },
+    Rule { before: "", change: .RaiseFirst, after: "=\"" },
+    Rule { before: "", change: .RaiseAll, after: "=\"" },
+    Rule { before: "", change: .Keep, after: "ous " },
+    Rule { before: "", change: .RaiseAll, after: ", " },
+    Rule { before: "", change: .RaiseFirst, after: "='" },
+    Rule { before: " ", change: .RaiseFirst, after: "," },
+    Rule { before: " ", change: .RaiseAll, after: "=\"" },
+    Rule { before: " ", change: .RaiseAll, after: ", " },
+    Rule { before: "", change: .RaiseAll, after: "," },
+    Rule { before: "", change: .RaiseAll, after: "(" },
+    Rule { before: "", change: .RaiseAll, after: ". " },
+    Rule { before: " ", change: .RaiseAll, after: "." },
+    Rule { before: "", change: .RaiseAll, after: "='" },
+    Rule { before: " ", change: .RaiseAll, after: ". " },
+    Rule { before: " ", change: .RaiseFirst, after: "=\"" },
+    Rule { before: " ", change: .RaiseAll, after: "='" },
+    Rule { before: " ", change: .RaiseFirst, after: "='" },
+]
+
+struct Kinds {
+    count: u64,
+    kinds: Option<blood_tls.bits.Code>,
+    lengths: Option<blood_tls.bits.Code>,
+    current: u64,
+    previous: u64,
+    left: u64,
+}
+
+pub fn unpack(data: [u8], limit: u64) -> Vec<u8> fails { blood_tls.Failed } {
+    let bits = blood_tls.bits.Bits.new(data)
+    let window = read_window(mut bits)?
+    let last: [u64; 4] = [4, 11, 15, 16]
+    let out: Vec<u8> = Vec.new()
+    let one: u64 = 1
+    loop {
+        let is_last = bits.take(1)? == 1
+        if is_last && bits.take(1)? == 1 { break }
+        let nibbles = bits.take(2)? + 4
+        if nibbles == 7 {
+            if bits.take(1)? != 0 { fail blood_tls.Failed { why: "damaged brotli header" } }
+            let width = bits.take(2)?
+            let length: u64 = 0
+            if width > 0 {
+                length = bits.take(8 * width)? + 1
+                if width > 1 && length <= one << (8 * (width - 1)) {
+                    fail blood_tls.Failed { why: "damaged brotli header" }
+                }
+            }
+            bits.align()?
+            let _ = bits.skip(length)?
+            if is_last { break }
+            continue
+        }
+        let length = bits.take(4 * nibbles)? + 1
+        if nibbles > 4 && length <= one << (4 * (nibbles - 1)) {
+            fail blood_tls.Failed { why: "damaged brotli header" }
+        }
+        if length > limit - out.len() { fail blood_tls.Failed { why: "unpacked data too long" } }
+        if !is_last && bits.take(1)? == 1 {
+            bits.align()?
+            let from = bits.skip(length)?
+            out.push_bytes(data[from..from + length])
+            continue
+        }
+        let end = out.len() + length
+        read_block(mut bits, window, end, mut last, mut out)?
+        if is_last { break }
+    }
+    bits.align()?
+    out
+}
+
+priv fn read_window(mut bits: blood_tls.bits.Bits) -> u64 fails { blood_tls.Failed } {
+    let width: u64 = 16
+    if bits.take(1)? == 1 {
+        let more = bits.take(3)?
+        width = 17 + more
+        if more == 0 {
+            more = bits.take(3)?
+            if more == 1 { fail blood_tls.Failed { why: "unsupported brotli window" } }
+            width = if more == 0 { 17 } else { 8 + more }
+        }
+    }
+    let one: u64 = 1
+    (one << width) - 16
+}
+
+priv fn Kinds.read(mut bits: blood_tls.bits.Bits) -> Kinds fails { blood_tls.Failed } {
+    let count = read_count(mut bits)?
+    let out = Kinds { count, kinds: .None, lengths: .None, current: 0, previous: 1, left: 0xffffffffffffffff }
+    if count > 1 {
+        out.kinds = .Some(read_code(mut bits, count + 2)?)
+        let lengths = read_code(mut bits, COUNTS.len())?
+        out.left = read_length(mut bits, lengths)?
+        out.lengths = .Some(lengths)
+    }
+    out
+}
+
+priv fn Kinds.step(mut k: Kinds, mut bits: blood_tls.bits.Bits) fails { blood_tls.Failed } {
+    if k.left == 0 {
+        k.turn(mut bits)?
+    }
+    k.left -= 1
+}
+
+priv fn Kinds.turn(mut k: Kinds, mut bits: blood_tls.bits.Bits) fails { blood_tls.Failed } {
+    let next: u64 = 0
+    if k.kinds is .Some(kinds) { next = bits.symbol(kinds)? }
+    next = if next == 0 { k.previous } else if next == 1 { (k.current + 1) % k.count } else { next - 2 }
+    k.previous = k.current
+    k.current = next
+    let left: u64 = 1
+    if k.lengths is .Some(lengths) { left = read_length(mut bits, lengths)? }
+    k.left = left
+}
+
+priv fn read_length(mut bits: blood_tls.bits.Bits, code: blood_tls.bits.Code) -> u64 fails { blood_tls.Failed } {
+    let (base, extra) = COUNTS[bits.symbol(code)?]
+    base + bits.take(extra)?
+}
+
+priv fn read_count(mut bits: blood_tls.bits.Bits) -> u64 fails { blood_tls.Failed } {
+    if bits.take(1)? == 0 { return 1 }
+    let width = bits.take(3)?
+    let one: u64 = 1
+    1 + (one << width) + bits.take(width)?
+}
+
+priv fn read_code(mut bits: blood_tls.bits.Bits, size: u64) -> blood_tls.bits.Code fails { blood_tls.Failed } {
+    let skipped = bits.take(2)?
+    if skipped == 1 { return read_short_code(mut bits, size)? }
+    let first: [u8; 18] = [0; 18]
+    let space: i64 = 32
+    let used: u64 = 0
+    let only: u64 = 0
+    let full: i64 = 32
+    for place in skipped..ORDER.len() {
+        let length = read_code_length(mut bits)?
+        if length > 0 {
+            first[ORDER[place]] = length
+            space -= full >> length.to_i64()
+            used += 1
+            only = ORDER[place]
+        }
+        if space <= 0 { break }
+    }
+    if used != 1 && space != 0 { fail blood_tls.Failed { why: "impossible code lengths" } }
+    let code = if used == 1 { blood_tls.bits.Code.only(only) } else { blood_tls.bits.Code.new(first)? }
+
+    let lengths: Vec<u8> = Vec.with_capacity(size)
+    full = 1 << 15
+    space = full
+    let previous: u8 = 8
+    let last: u64 = 0
+    let before: u64 = 0
+    while lengths.len() < size && space > 0 {
+        let symbol = bits.symbol(code)?
+        if symbol < 16 {
+            lengths.push(symbol.to_u8())
+            if symbol > 0 {
+                previous = symbol.to_u8()
+                space -= full >> symbol.to_i64()
+            }
+            last = 0
+            continue
+        }
+        let width = symbol - 14
+        if last != symbol { before = 0 }
+        let total = bits.take(width)? + 3
+        if before > 0 { total += (before - 2) << width }
+        let added = total - before
+        last = symbol
+        before = total
+        if added > size - lengths.len() { fail blood_tls.Failed { why: "impossible code lengths" } }
+        let value: u8 = if symbol == 16 { previous } else { 0 }
+        if value > 0 { space -= added.to_i64() * (full >> value.to_i64()) }
+        for _ in 0..added { lengths.push(value) }
+    }
+    if space != 0 { fail blood_tls.Failed { why: "impossible code lengths" } }
+    blood_tls.bits.Code.new(lengths)?
+}
+
+priv fn read_code_length(mut bits: blood_tls.bits.Bits) -> u8 fails { blood_tls.Failed } {
+    match bits.take(2)? {
+        0 => 0
+        1 => 4
+        2 => 3
+        _ => if bits.take(1)? == 0 { 2 } else if bits.take(1)? == 0 { 1 } else { 5 }
+    }
+}
+
+priv fn read_short_code(mut bits: blood_tls.bits.Bits, size: u64) -> blood_tls.bits.Code fails { blood_tls.Failed } {
+    let count = bits.take(2)? + 1
+    let width: u64 = 0
+    while (size - 1) >> width > 0 { width += 1 }
+    let symbols: [u64; 4] = [0; 4]
+    for i in 0..count {
+        let symbol = bits.take(width)?
+        if symbol >= size { fail blood_tls.Failed { why: "impossible code" } }
+        for j in 0..i {
+            if symbols[j] == symbol { fail blood_tls.Failed { why: "impossible code" } }
+        }
+        symbols[i] = symbol
+    }
+    if count == 1 { return blood_tls.bits.Code.only(symbols[0]) }
+    let depths: [u8; 4] = [1, 1, 0, 0]
+    if count == 3 { depths = [1, 2, 2, 0] }
+    if count == 4 { depths = if bits.take(1)? == 0 { [2, 2, 2, 2] } else { [1, 2, 3, 3] } }
+    let lengths: Vec<u8> = Vec.filled(size, 0)
+    for i in 0..count { lengths[symbols[i]] = depths[i] }
+    blood_tls.bits.Code.new(lengths)?
+}
+
+priv fn read_map(mut bits: blood_tls.bits.Bits, size: u64) -> (Vec<u8>, u64) fails { blood_tls.Failed } {
+    let trees = read_count(mut bits)?
+    if trees == 1 {
+        let empty: Vec<u8> = Vec.filled(size, 0)
+        return (empty, trees)
+    }
+    let map: Vec<u8> = Vec.with_capacity(size)
+    let most: u64 = 0
+    if bits.take(1)? == 1 { most = bits.take(4)? + 1 }
+    let code = read_code(mut bits, trees + most)?
+    let one: u64 = 1
+    while map.len() < size {
+        let symbol = bits.symbol(code)?
+        if symbol == 0 || symbol > most {
+            map.push(if symbol == 0 { 0 } else { (symbol - most).to_u8() })
+            continue
+        }
+        let count = (one << symbol) + bits.take(symbol)?
+        if count > size - map.len() { fail blood_tls.Failed { why: "context map too long" } }
+        for _ in 0..count { map.push(0) }
+    }
+    if bits.take(1)? == 1 {
+        let recent: [u8; 256] = [0; 256]
+        for i in 0..256 { recent[i] = i.to_u8() }
+        for i in 0..map.len() {
+            let at = map[i].to_u64()
+            let value = recent[at]
+            while at > 0 {
+                recent[at] = recent[at - 1]
+                at -= 1
+            }
+            recent[0] = value
+            map[i] = value
+        }
+    }
+    (map, trees)
+}
+
+priv fn read_codes(mut bits: blood_tls.bits.Bits, count: u64, size: u64) -> Vec<blood_tls.bits.Code> fails { blood_tls.Failed } {
+    let codes: Vec<blood_tls.bits.Code> = Vec.with_capacity(count)
+    for _ in 0..count { codes.push(read_code(mut bits, size)?) }
+    codes
+}
+
+priv fn read_block(mut bits: blood_tls.bits.Bits, window: u64, end: u64, mut last: [u64; 4], mut out: Vec<u8>) fails { blood_tls.Failed } {
+    let literals = Kinds.read(mut bits)?
+    let commands = Kinds.read(mut bits)?
+    let distances = Kinds.read(mut bits)?
+    let postfix = bits.take(2)?
+    let direct = bits.take(4)? << postfix
+    let modes: Vec<u64> = Vec.new()
+    for _ in 0..literals.count { modes.push(bits.take(2)?) }
+    let (literal_map, count) = read_map(mut bits, LITERAL_CONTEXTS * literals.count)?
+    let (distance_map, distance_count) = read_map(mut bits, DISTANCE_CONTEXTS * distances.count)?
+    let literal_codes = read_codes(mut bits, count, 256)?
+    let command_codes = read_codes(mut bits, commands.count, 704)?
+    let wide: u64 = 48
+    let one: u64 = 1
+    let distance_codes = read_codes(mut bits, distance_count, 16 + direct + (wide << postfix))?
+
+    while out.len() < end {
+        commands.step(mut bits)?
+        let command = bits.symbol(command_codes[commands.current])?
+        let (insert, copy) = CELLS[command >> 6]
+        let (insert_base, insert_extra) = INSERTS[insert + ((command >> 3) & 7)]
+        let inserted = insert_base + bits.take(insert_extra)?
+        let (copy_base, copy_extra) = COPIES[copy + (command & 7)]
+        let length = copy_base + bits.take(copy_extra)?
+
+        if inserted > end - out.len() { fail blood_tls.Failed { why: "literals past the end of the block" } }
+        for _ in 0..inserted {
+            literals.step(mut bits)?
+            let context = literal_context(modes[literals.current], out)
+            let tree = literal_map[LITERAL_CONTEXTS * literals.current + context]
+            out.push(bits.symbol(literal_codes[tree])?.to_u8())
+        }
+        if out.len() == end { return }
+
+        let symbol: u64 = 0
+        if command >= 128 {
+            distances.step(mut bits)?
+            let context = std.num.min(length - 2, 3)
+            let tree = distance_map[DISTANCE_CONTEXTS * distances.current + context]
+            symbol = bits.symbol(distance_codes[tree])?
+        }
+        let distance: u64 = 0
+        if symbol < 16 {
+            let (index, change) = NEAR[symbol]
+            let wanted = last[index].to_i64() + change
+            if wanted <= 0 { fail blood_tls.Failed { why: "copy from an impossible distance" } }
+            distance = wanted.to_u64()
+        } else if symbol < 16 + direct {
+            distance = symbol - 15
+        } else {
+            let rest = symbol - direct - 16
+            let high = rest >> postfix
+            let low = rest & ((one << postfix) - 1)
+            let extra = 1 + (rest >> (postfix + 1))
+            let offset = ((2 + (high & 1)) << extra) - 4 + bits.take(extra)?
+            distance = (offset << postfix) + low + direct + 1
+        }
+
+        let reach = std.num.min(out.len(), window)
+        if distance > reach {
+            push_word(distance - reach - 1, length, mut out)?
+            if out.len() > end { fail blood_tls.Failed { why: "word past the end of the block" } }
+            continue
+        }
+        if symbol != 0 {
+            last[3] = last[2]
+            last[2] = last[1]
+            last[1] = last[0]
+            last[0] = distance
+        }
+        if length > end - out.len() { fail blood_tls.Failed { why: "copy past the end of the block" } }
+        let from = out.len() - distance
+        for i in 0..length {
+            let byte = out[from + i]
+            out.push(byte)
+        }
+    }
+}
+
+priv fn literal_context(mode: u64, out: [u8]) -> u64 {
+    let last: u8 = if out.len() == 0 { 0 } else { out[out.len() - 1] }
+    let before: u8 = if out.len() < 2 { 0 } else { out[out.len() - 2] }
+    match mode {
+        0 => (last & 63).to_u64()
+        1 => (last >> 2).to_u64()
+        2 => (UTF8_LAST[last] | UTF8_BEFORE[before]).to_u64()
+        _ => (magnitude(last) << 3) | magnitude(before)
+    }
+}
+
+priv fn magnitude(byte: u8) -> u64 {
+    if byte == 0 { return 0 }
+    if byte < 16 { return 1 }
+    if byte < 64 { return 2 }
+    if byte < 128 { return 3 }
+    if byte < 192 { return 4 }
+    if byte < 240 { return 5 }
+    if byte < 255 { return 6 }
+    7
+}
+
+fn push_word(index: u64, length: u64, mut out: Vec<u8>) fails { blood_tls.Failed } {
+    if length < 4 || length >= WORD_BITS.len() { fail blood_tls.Failed { why: "no words of that length" } }
+    let at: u64 = 0
+    for size in 4..length { at += size << WORD_BITS[size] }
+    let width = WORD_BITS[length]
+    let one: u64 = 1
+    at += length * (index & ((one << width) - 1))
+    if index >> width >= RULES.len() { fail blood_tls.Failed { why: "copy from before the start" } }
+    let rule = RULES[index >> width]
+    let from: u64 = 0
+    let to = length
+    match rule.change {
+        .DropFirst { count } => { from = std.num.min(count, length) }
+        .DropLast { count } => { to = length - std.num.min(count, length) }
+        _ => {}
+    }
+    out.push_bytes(rule.before)
+    let start = out.len()
+    out.push_bytes(blood_tls.dictionary.DICTIONARY[at + from..at + to])
+    match rule.change {
+        .RaiseFirst => { let _ = raise(mut out, start) }
+        .RaiseAll => {
+            let i = start
+            let end = out.len()
+            while i < end { i = raise(mut out, i) }
+        }
+        _ => {}
+    }
+    out.push_bytes(rule.after)
+}
+
+priv fn raise(mut word: Vec<u8>, at: u64) -> u64 {
+    if word[at] < 0xc0 {
+        if word[at] >= 97 && word[at] <= 122 { word[at] ^= 32 }
+        return at + 1
+    }
+    if word[at] < 0xe0 {
+        if at + 1 < word.len() { word[at + 1] ^= 32 }
+        return at + 2
+    }
+    if at + 2 < word.len() { word[at + 2] ^= 5 }
+    at + 3
+}

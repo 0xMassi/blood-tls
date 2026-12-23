@@ -1,0 +1,238 @@
+namespace blood_tls.http2
+
+priv const DATA: u8 = 0
+priv const HEADERS: u8 = 1
+priv const RESET: u8 = 3
+priv const SETTINGS: u8 = 4
+priv const PUSH: u8 = 5
+priv const PING: u8 = 6
+priv const GO_AWAY: u8 = 7
+priv const WINDOW_UPDATE: u8 = 8
+priv const CONTINUATION: u8 = 9
+
+priv const END_STREAM: u8 = 1
+priv const ACK: u8 = 1
+priv const END_HEADERS: u8 = 4
+priv const PADDED: u8 = 8
+priv const PRIORITY: u8 = 32
+
+priv const MAX_FRAME: u64 = 16384
+priv const MAX_BLOCK: u64 = 262144
+priv const START_WINDOW: u64 = 65535
+priv const WINDOW: u64 = 6291456
+priv const GROWTH: u64 = 15663105
+
+fn write_frame(kind: u8, flags: u8, stream: u64, body: [u8], mut out: Vec<u8>) {
+    out.push_u24_be(body.len().to_u32())
+    out.push(kind)
+    out.push(flags)
+    out.push_u32_be(stream.to_u32())
+    out.push_bytes(body)
+}
+
+pub fn request(authority: str, path: str) -> Vec<Vec<u8>> fails { blood_tls.Failed } {
+    let start = std.bytes.of_str("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    let settings: Vec<u8> = [0, 1, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 4]
+    settings.push_u32_be(WINDOW.to_u32())
+    settings.push_bytes([0, 6, 0, 4, 0, 0])
+    write_frame(SETTINGS, 0, 0, settings, mut start)
+    let growth: Vec<u8> = Vec.new()
+    growth.push_u32_be(GROWTH.to_u32())
+    write_frame(WINDOW_UPDATE, 0, 0, growth, mut start)
+
+    let block: Vec<u8> = [128, 0, 0, 0, 255]
+    blood_tls.hpack.encode(":method", "GET", mut block)
+    blood_tls.hpack.encode(":authority", authority, mut block)
+    blood_tls.hpack.encode(":scheme", "https", mut block)
+    blood_tls.hpack.encode(":path", path, mut block)
+    for (name, value) in blood_tls.http.HEADERS {
+        blood_tls.hpack.encode(std.text.ascii_lower_str(name), value, mut block)
+    }
+    blood_tls.hpack.encode("priority", "u=0, i", mut block)
+    if block.len() > MAX_FRAME { fail blood_tls.Failed { why: "URL too long" } }
+    let frame: Vec<u8> = Vec.new()
+    write_frame(HEADERS, END_STREAM | END_HEADERS | PRIORITY, 1, block, mut frame)
+    let out: Vec<Vec<u8>> = Vec.new()
+    out.push(start)
+    out.push(frame)
+    out
+}
+
+struct Block { bytes: Vec<u8>, is_last: bool }
+
+pub struct Exchange {
+    buffer: Vec<u8>,
+    received: u64,
+    is_greeted: bool,
+    decoder: blood_tls.hpack.Decoder,
+    block: Option<Block>,
+    pub status: u64,
+    body: Vec<u8>,
+    length: Option<u64>,
+    encoding: str,
+    unreported: [u64; 2],
+}
+
+pub fn Exchange.new() -> Exchange {
+    Exchange {
+        buffer: [],
+        received: 0,
+        is_greeted: false,
+        decoder: blood_tls.hpack.Decoder.new(),
+        block: .None,
+        status: 0,
+        body: [],
+        length: .None,
+        encoding: "",
+        unreported: [0, 0],
+    }
+}
+
+pub fn Exchange.take(mut e: Exchange, part: [u8], mut reply: Vec<u8>) -> Option<blood_tls.http.Response> fails { blood_tls.Failed } {
+    e.received += part.len()
+    if e.received > 2 * blood_tls.http.MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
+    e.buffer.push_bytes(part)
+    let empty: Vec<u8> = Vec.new()
+    let buffer = std.mem.replace(mut e.buffer, move empty)
+    let at: u64 = 0
+    while buffer.len() - at >= 9 {
+        let length = blood_tls.number(buffer[at..at + 3])
+        if length > MAX_FRAME { fail blood_tls.Failed { why: "frame too long" } }
+        let end = at + 9 + length
+        if buffer.len() < end { break }
+        let stream = blood_tls.number(buffer[at + 5..at + 9]) & 0x7fffffff
+        let is_done = e.frame(buffer[at + 3], buffer[at + 4], stream, buffer[at + 9..end], mut reply)?
+        at = end
+        if is_done { return .Some(e.finish()?) }
+    }
+    e.buffer.push_bytes(buffer[at..buffer.len()])
+    .None
+}
+
+priv fn malformed() -> blood_tls.Failed { blood_tls.Failed { why: "malformed frame" } }
+
+priv fn Exchange.frame(mut e: Exchange, kind: u8, flags: u8, stream: u64, body: [u8], mut reply: Vec<u8>) -> bool fails { blood_tls.Failed } {
+    if !e.is_greeted && (kind != SETTINGS || flags & ACK != 0) {
+        fail blood_tls.Failed { why: "server does not speak HTTP/2" }
+    }
+    if e.block is .Some(_) && kind != CONTINUATION { fail blood_tls.Failed { why: "headers were interrupted" } }
+    let is_ours = if kind == DATA || kind == HEADERS || kind == RESET || kind == CONTINUATION {
+        stream == 1
+    } else if kind == SETTINGS || kind == PING || kind == GO_AWAY {
+        stream == 0
+    } else {
+        true
+    }
+    if !is_ours { fail blood_tls.Failed { why: "frame on the wrong stream" } }
+    if kind == DATA { return e.data(flags, body, mut reply)? }
+    if kind == HEADERS {
+        let block = without_padding(flags, body)?
+        let skipped: u64 = if flags & PRIORITY != 0 { 5 } else { 0 }
+        if block.len() < skipped { fail malformed() }
+        return e.headers(block[skipped..block.len()].to_vec(), flags, flags & END_STREAM != 0)?
+    }
+    if kind == CONTINUATION {
+        let .Some(held) = std.mem.take(mut e.block) else {
+            fail blood_tls.Failed { why: "headers continue from nowhere" }
+        }
+        let block = held.bytes.clone()
+        block.push_bytes(body)
+        return e.headers(block, flags, held.is_last)?
+    }
+    if kind == RESET { fail blood_tls.Failed { why: "server gave up on the request" } }
+    if kind == PUSH { fail blood_tls.Failed { why: "server pushed, though told not to" } }
+    if kind == SETTINGS {
+        let is_ack = flags & ACK != 0
+        if body.len() % 6 != 0 || is_ack && body.len() > 0 { fail malformed() }
+        e.is_greeted = true
+        if !is_ack { write_frame(SETTINGS, ACK, 0, [], mut reply) }
+    } else if kind == PING {
+        if body.len() != 8 { fail malformed() }
+        if flags & ACK == 0 { write_frame(PING, ACK, 0, body, mut reply) }
+    } else if kind == GO_AWAY {
+        if body.len() < 8 { fail malformed() }
+        if blood_tls.number(body[0..4]) & 0x7fffffff < 1 || blood_tls.number(body[4..8]) != 0 {
+            fail blood_tls.Failed { why: "server closed the connection" }
+        }
+    }
+    false
+}
+
+priv fn Exchange.data(mut e: Exchange, flags: u8, body: [u8], mut reply: Vec<u8>) -> bool fails { blood_tls.Failed } {
+    if e.status == 0 { fail blood_tls.Failed { why: "body before headers" } }
+    e.body.push_bytes(without_padding(flags, body)?)
+    if e.body.len() > blood_tls.http.MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
+    let is_last = flags & END_STREAM != 0
+    let limits: [u64; 2] = [(START_WINDOW + GROWTH) / 2, WINDOW / 2]
+    for level in 0..2 {
+        e.unreported[level] += body.len()
+        if e.unreported[level] > limits[level] && !(level == 1 && is_last) {
+            let count: Vec<u8> = Vec.new()
+            count.push_u32_be(e.unreported[level].to_u32())
+            write_frame(WINDOW_UPDATE, 0, level, count, mut reply)
+            e.unreported[level] = 0
+        }
+    }
+    is_last
+}
+
+priv fn Exchange.headers(mut e: Exchange, block: Vec<u8>, flags: u8, is_last: bool) -> bool fails { blood_tls.Failed } {
+    if block.len() > MAX_BLOCK { fail blood_tls.Failed { why: "headers too long" } }
+    if flags & END_HEADERS == 0 {
+        e.block = .Some(Block { bytes: block.clone(), is_last })
+        return false
+    }
+    let headers = e.decoder.decode(block)?
+    if e.status != 0 {
+        if !is_last { fail blood_tls.Failed { why: "second set of headers" } }
+        return true
+    }
+    let status: u64 = 0
+    let length: Option<u64> = .None
+    let encoding = ""
+    for header in headers {
+        let value = std.text.from_utf8_lossy(header.value)
+        match std.text.from_utf8_lossy(header.name) {
+            ":status" => {
+                if status != 0 { fail blood_tls.Failed { why: "malformed status" } }
+                status = read_status(header.value)?
+            }
+            "content-length" => { length = .Some(blood_tls.http.read_length(value)?) }
+            "content-encoding" => { encoding = std.text.ascii_lower_str(value) }
+            _ => {}
+        }
+    }
+    if status == 0 { fail blood_tls.Failed { why: "no status" } }
+    if status < 200 {
+        if is_last { fail blood_tls.Failed { why: "response cut short" } }
+        return false
+    }
+    e.status = status
+    e.length = length
+    e.encoding = encoding
+    is_last
+}
+
+priv fn read_status(value: [u8]) -> u64 fails { blood_tls.Failed } {
+    let status: u64 = 0
+    for byte in value {
+        if byte < 48 || byte > 57 || status > 99 { fail blood_tls.Failed { why: "malformed status" } }
+        status = status * 10 + (byte - 48).to_u64()
+    }
+    if status < 100 || status > 599 { fail blood_tls.Failed { why: "malformed status" } }
+    status
+}
+
+priv fn Exchange.finish(mut e: Exchange) -> blood_tls.http.Response fails { blood_tls.Failed } {
+    if e.length is .Some(length) && length != e.body.len() && e.status != 304 {
+        fail blood_tls.Failed { why: "response cut short" }
+    }
+    let body = std.mem.take(mut e.body)
+    blood_tls.http.Response { status: e.status, body: blood_tls.http.unpack(e.encoding, move body)? }
+}
+
+priv fn without_padding(flags: u8, body: [u8]) -> [u8] from { body } fails { blood_tls.Failed } {
+    if flags & PADDED == 0 { return body }
+    if body.len() == 0 || body[0].to_u64() >= body.len() { fail malformed() }
+    body[1..body.len() - body[0].to_u64()]
+}

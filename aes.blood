@@ -1,0 +1,232 @@
+namespace blood_tls.aes
+
+pub struct Aes { keys: [[u64; 8]; 15], rounds: u64 }
+
+pub fn Aes.new(key: [u8]) -> Aes {
+    let width = key.len() / 16
+    let rounds = 6 + key.len() / 4
+    let flat: [u8; 240] = [0; 240]
+    for i in 0..key.len() { flat[i] = key[i] }
+    let constant: u8 = 1
+    for round in width..rounds + 1 {
+        let at = 16 * round
+        let turn: u64 = if round % width == 0 { 1 } else { 0 }
+        let last: [u8; 64] = [0; 64]
+        for i in 0..4 { last[i] = flat[at - 4 + (i + turn) % 4] }
+        let planes = slice(last)
+        substitute(mut planes)
+        let replaced = join(planes)
+        if turn == 1 {
+            replaced[0] ^= constant
+            constant = (constant << 1) ^ ((constant >> 7) * 0x1b)
+        }
+        for i in 0..16 {
+            let left = if i < 4 { replaced[i] } else { flat[at + i - 4] }
+            flat[at + i] = flat[at - key.len() + i] ^ left
+        }
+    }
+    let keys: [[u64; 8]; 15] = [[0; 8]; 15]
+    for round in 0..rounds + 1 {
+        let blocks: [u8; 64] = [0; 64]
+        for i in 0..64 { blocks[i] = flat[16 * round + i % 16] }
+        keys[round] = slice(blocks)
+    }
+    Aes { keys, rounds }
+}
+
+pub fn Aes.encrypt(a: Aes, blocks: [u8; 64]) -> [u8; 64] {
+    let planes = slice(blocks)
+    add(mut planes, a.keys[0])
+    for round in 1..a.rounds + 1 {
+        substitute(mut planes)
+        shift_rows(mut planes)
+        if round < a.rounds { mix_columns(mut planes) }
+        add(mut planes, a.keys[round])
+    }
+    join(planes)
+}
+
+priv fn slice(blocks: [u8; 64]) -> [u64; 8] {
+    let planes: [u64; 8] = [0; 8]
+    for group in 0..8 {
+        let word: u64 = 0
+        for i in 0..8 { word |= blocks[8 * group + i].to_u64() << (8 * i) }
+        word = transpose(word)
+        for bit in 0..8 { planes[bit] |= ((word >> (8 * bit)) & 0xff) << (8 * group) }
+    }
+    planes
+}
+
+priv fn join(planes: [u64; 8]) -> [u8; 64] {
+    let out: [u8; 64] = [0; 64]
+    for group in 0..8 {
+        let word: u64 = 0
+        for bit in 0..8 { word |= ((planes[bit] >> (8 * group)) & 0xff) << (8 * bit) }
+        word = transpose(word)
+        for i in 0..8 { out[8 * group + i] = (word >> (8 * i)).to_u8() }
+    }
+    out
+}
+
+priv fn transpose(word: u64) -> u64 {
+    exchange(exchange(exchange(word, 7, 0x00aa00aa00aa00aa), 14, 0x0000cccc0000cccc), 28, 0x00000000f0f0f0f0)
+}
+
+priv fn exchange(word: u64, shift: u64, mask: u64) -> u64 {
+    let swap = (word ^ (word >> shift)) & mask
+    word ^ swap ^ (swap << shift)
+}
+
+priv fn add(mut planes: [u64; 8], key: [u64; 8]) {
+    for i in 0..8 { planes[i] ^= key[i] }
+}
+
+priv fn shift_rows(mut planes: [u64; 8]) {
+    for i in 0..8 {
+        let old = planes[i]
+        planes[i] = (old & 0x1111111111111111)
+            | ((old >> 4) & 0x0222022202220222)
+            | ((old << 12) & 0x2000200020002000)
+            | ((old >> 8) & 0x0044004400440044)
+            | ((old << 8) & 0x4400440044004400)
+            | ((old >> 12) & 0x0008000800080008)
+            | ((old << 4) & 0x8880888088808880)
+    }
+}
+
+priv fn mix_columns(mut planes: [u64; 8]) {
+    let next: [u64; 8] = [0; 8]
+    let pair: [u64; 8] = [0; 8]
+    for i in 0..8 {
+        next[i] = rotate_column(planes[i])
+        pair[i] = planes[i] ^ next[i]
+    }
+    for i in 0..8 {
+        let below: u64 = if i == 0 { 0 } else { pair[i - 1] }
+        let carry: u64 = if i == 0 || i == 1 || i == 3 || i == 4 { pair[7] } else { 0 }
+        planes[i] = below ^ carry ^ next[i] ^ rotate_column(rotate_column(pair[i]))
+    }
+}
+
+priv fn rotate_column(plane: u64) -> u64 {
+    ((plane >> 1) & 0x7777777777777777) | ((plane << 3) & 0x8888888888888888)
+}
+
+priv fn substitute(mut planes: [u64; 8]) {
+    let x7 = planes[0]
+    let x6 = planes[1]
+    let x5 = planes[2]
+    let x4 = planes[3]
+    let x3 = planes[4]
+    let x2 = planes[5]
+    let x1 = planes[6]
+    let x0 = planes[7]
+
+    let y14 = x3 ^ x5
+    let y13 = x0 ^ x6
+    let y9 = x0 ^ x3
+    let y8 = x0 ^ x5
+    let t0 = x1 ^ x2
+    let y1 = t0 ^ x7
+    let y4 = y1 ^ x3
+    let y12 = y13 ^ y14
+    let y2 = y1 ^ x0
+    let y5 = y1 ^ x6
+    let y3 = y5 ^ y8
+    let t1 = x4 ^ y12
+    let y15 = t1 ^ x5
+    let y20 = t1 ^ x1
+    let y6 = y15 ^ x7
+    let y10 = y15 ^ t0
+    let y11 = y20 ^ y9
+    let y7 = x7 ^ y11
+    let y17 = y10 ^ y11
+    let y19 = y10 ^ y8
+    let y16 = t0 ^ y11
+    let y21 = y13 ^ y16
+    let y18 = x0 ^ y16
+
+    let t2 = y12 & y15
+    let t4 = (y3 & y6) ^ t2
+    let t6 = (y4 & x7) ^ t2
+    let t7 = y13 & y16
+    let t9 = (y5 & y1) ^ t7
+    let t11 = (y2 & y7) ^ t7
+    let t12 = y9 & y11
+    let t14 = (y14 & y17) ^ t12
+    let t16 = (y8 & y10) ^ t12
+    let t21 = t4 ^ t14 ^ y20
+    let t22 = t6 ^ t16 ^ y19
+    let t23 = t9 ^ t14 ^ y21
+    let t24 = t11 ^ t16 ^ y18
+    let t25 = t21 ^ t22
+    let t26 = t21 & t23
+    let t27 = t24 ^ t26
+    let t29 = (t25 & t27) ^ t22
+    let t30 = t23 ^ t24
+    let t31 = t22 ^ t26
+    let t33 = (t31 & t30) ^ t24
+    let t34 = t23 ^ t33
+    let t35 = t27 ^ t33
+    let t36 = t24 & t35
+    let t37 = t36 ^ t34
+    let t38 = t27 ^ t36
+    let t40 = t25 ^ (t29 & t38)
+    let t41 = t40 ^ t37
+    let t42 = t29 ^ t33
+    let t43 = t29 ^ t40
+    let t44 = t33 ^ t37
+    let t45 = t42 ^ t41
+
+    let z0 = t44 & y15
+    let z1 = t37 & y6
+    let z2 = t33 & x7
+    let z3 = t43 & y16
+    let z4 = t40 & y1
+    let z5 = t29 & y7
+    let z6 = t42 & y11
+    let z7 = t45 & y17
+    let z8 = t41 & y10
+    let z9 = t44 & y12
+    let z10 = t37 & y3
+    let z11 = t33 & y4
+    let z12 = t43 & y13
+    let z13 = t40 & y5
+    let z14 = t29 & y2
+    let z15 = t42 & y9
+    let z16 = t45 & y14
+    let z17 = t41 & y8
+
+    let t46 = z15 ^ z16
+    let t47 = z10 ^ z11
+    let t48 = z5 ^ z13
+    let t49 = z9 ^ z10
+    let t50 = z2 ^ z12
+    let t51 = z2 ^ z5
+    let t52 = z7 ^ z8
+    let t53 = z0 ^ z3
+    let t54 = z6 ^ z7
+    let t55 = z16 ^ z17
+    let t56 = z12 ^ t48
+    let t57 = t50 ^ t53
+    let t58 = z4 ^ t46
+    let t59 = z3 ^ t54
+    let t60 = t46 ^ t57
+    let t61 = z14 ^ t57
+    let t62 = t52 ^ t58
+    let t63 = t49 ^ t58
+    let t64 = z4 ^ t59
+    let t65 = t61 ^ t62
+    let t66 = z1 ^ t63
+    let t67 = t64 ^ t65
+
+    let s3 = t53 ^ t66
+    planes[0] = t48 ^ ~t60
+    planes[1] = t56 ^ ~t62
+    planes[2] = t47 ^ t65
+    planes[3] = t51 ^ t66
+    planes[4] = s3
+    planes[5] = t55 ^ ~t67
+    planes[6] = t64 ^ ~s3
+    planes[7] = t59 ^ t63
+}

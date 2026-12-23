@@ -1,0 +1,100 @@
+namespace blood_tls.der
+
+pub const INTEGER: u8 = 0x02
+pub const BIT_STRING: u8 = 0x03
+pub const OCTET_STRING: u8 = 0x04
+pub const OBJECT: u8 = 0x06
+pub const SEQUENCE: u8 = 0x30
+
+@derive(Copy, Eq, Show)
+pub struct Malformed {}
+
+@derive(Copy, Eq, Show)
+pub struct Span { pub from: u64, pub to: u64 }
+
+pub fn Span.len(s: Span) -> u64 { s.to - s.from }
+
+pub fn Span.of(s: Span, bytes: [u8]) -> [u8] { bytes[s.from..s.to] }
+
+pub fn Span.all(bytes: [u8]) -> Span { Span { from: 0, to: bytes.len() } }
+
+@derive(Copy)
+pub struct Der { rest: Span }
+
+@derive(Copy)
+pub struct Element { pub tag: u8, pub content: Span, pub whole: Span }
+
+pub fn Der.new(inside: Span) -> Der { Der { rest: inside } }
+
+pub fn Der.is_empty(d: Der) -> bool { d.rest.len() == 0 }
+
+pub fn Der.finish(d: Der) fails { Malformed } {
+    if !d.is_empty() { fail Malformed {} }
+}
+
+pub fn Der.has(d: Der, src: [u8], tag: u8) -> bool { !d.is_empty() && src[d.rest.from] == tag }
+
+pub fn Der.next(mut d: Der, src: [u8]) -> Element fails { Malformed } {
+    let from = d.rest.from
+    let left = d.rest.len()
+    if left < 2 || src[from] & 31 == 31 { fail Malformed {} }
+    let start: u64 = 2
+    let length = src[from + 1].to_u64()
+    if length >= 128 {
+        let width = length - 128
+        if width == 0 || width > 3 || left < 2 + width { fail Malformed {} }
+        length = 0
+        for i in 0..width { length = (length << 8) | src[from + 2 + i].to_u64() }
+        if length < 128 || length >> (8 * (width - 1)) == 0 { fail Malformed {} }
+        start += width
+    }
+    if left - start < length { fail Malformed {} }
+    let to = from + start + length
+    d.rest.from = to
+    Element { tag: src[from], content: Span { from: from + start, to }, whole: Span { from, to } }
+}
+
+pub fn Der.expect(mut d: Der, src: [u8], tag: u8) -> Span fails { Malformed } {
+    let element = d.next(src)?
+    if element.tag != tag { fail Malformed {} }
+    element.content
+}
+
+pub fn Der.whole(mut d: Der, src: [u8], tag: u8) -> Span fails { Malformed } {
+    let element = d.next(src)?
+    if element.tag != tag { fail Malformed {} }
+    element.whole
+}
+
+pub fn Der.inside(mut d: Der, src: [u8], tag: u8) -> Der fails { Malformed } {
+    Der.new(d.expect(src, tag)?)
+}
+
+pub fn Der.natural(mut d: Der, src: [u8]) -> Span fails { Malformed } {
+    let content = d.expect(src, INTEGER)?
+    if content.len() == 0 || src[content.from] >= 128 { fail Malformed {} }
+    if content.len() == 1 || src[content.from] != 0 { return content }
+    if src[content.from + 1] < 128 { fail Malformed {} }
+    Span { from: content.from + 1, to: content.to }
+}
+
+pub fn Der.whole_bits(mut d: Der, src: [u8]) -> Span fails { Malformed } {
+    let content = d.expect(src, BIT_STRING)?
+    if content.len() == 0 || src[content.from] != 0 { fail Malformed {} }
+    Span { from: content.from + 1, to: content.to }
+}
+
+pub fn wrap(tag: u8, content: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(content.len() + 8)
+    out.push_byte(tag)
+    let length = content.len()
+    if length < 128 {
+        out.push_byte(length.to_u8())
+    } else {
+        let width = (71 - length.leading_zeros()) / 8
+        out.push_byte(128 + width.to_u8())
+        for i in 0..width { out.push_byte((length >> (8 * (width - 1 - i))).to_u8()) }
+    }
+    out.push_bytes(content)
+    out.into_vec()
+}

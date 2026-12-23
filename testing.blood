@@ -1,0 +1,29 @@
+namespace blood_tls.testing
+
+pub fn hex(data: [u8]) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    for byte in data {
+        out.push_byte(digits.byte((byte >> 4).to_u64()))
+        out.push_byte(digits.byte((byte & 15).to_u64()))
+    }
+    out
+}
+
+pub fn unhex(text: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    for i in 0..text.len() / 2 { out.push(digit(text.byte(2 * i)) * 16 + digit(text.byte(2 * i + 1))) }
+    out
+}
+
+priv fn digit(c: u8) -> u8 { if c >= 97 { c - 87 } else { c - 48 } }
+
+pub fn counting(start: u8, length: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    for i in 0..length { out.push(start.wrapping_add((i % 256).to_u8())) }
+    out
+}
+
+pub fn repeated(value: u8, length: u64) -> Vec<u8> { Vec.filled(length, value) }
+
+pub fn bytes(text: [u8]) -> Vec<u8> { text.to_vec() }

@@ -1,0 +1,30 @@
+namespace blood_tls.chacha20poly1305
+
+pub fn seal(key: [u8], nonce: [u8], extra: [u8], mut data: [u8]) -> [u8; 16] {
+    blood_tls.chacha20.apply(key, 1, nonce, mut data)
+    tag(key, nonce, extra, data)
+}
+
+pub fn open(key: [u8], nonce: [u8], extra: [u8], mut data: [u8], expected: [u8]) -> bool {
+    if !blood_tls.poly1305.equal(tag(key, nonce, extra, data), expected) { return false }
+    blood_tls.chacha20.apply(key, 1, nonce, mut data)
+    true
+}
+
+priv fn tag(key: [u8], nonce: [u8], extra: [u8], sealed: [u8]) -> [u8; 16] {
+    let first = blood_tls.chacha20.block(key, 0, nonce)
+    let mac = blood_tls.poly1305.Poly1305.new(first[0..32])
+    update_padded(mut mac, extra)
+    update_padded(mut mac, sealed)
+    let lengths: [u8; 16] = [0; 16]
+    std.bytes.store_u64_le_slice(mut lengths, 0, extra.len())
+    std.bytes.store_u64_le_slice(mut lengths, 8, sealed.len())
+    mac.update(lengths)
+    mac.finish()
+}
+
+priv fn update_padded(mut mac: blood_tls.poly1305.Poly1305, data: [u8]) {
+    mac.update(data)
+    let zeros: [u8; 16] = [0; 16]
+    mac.update(zeros[0..(16 - data.len() % 16) % 16])
+}

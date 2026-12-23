@@ -1,0 +1,181 @@
+namespace blood_tls.p256
+
+priv const PRIME: [u64; 4] = [0xffffffffffffffff, 0x00000000ffffffff, 0x0000000000000000, 0xffffffff00000001]
+priv const ONE: [u64; 4] = [0x0000000000000001, 0xffffffff00000000, 0xffffffffffffffff, 0x00000000fffffffe]
+priv const SQUARE: [u64; 4] = [0x0000000000000003, 0xfffffffbffffffff, 0xfffffffffffffffe, 0x00000004fffffffd]
+priv const B: [u64; 4] = [0xd89cdf6229c4bddf, 0xacf005cd78843090, 0xe5a220abf7212ed6, 0xdc30061d04874834]
+priv const BASE_X: [u64; 4] = [0x79e730d418a9143c, 0x75ba95fc5fedb601, 0x79fb732b77622510, 0x18905f76a53755c6]
+priv const BASE_Y: [u64; 4] = [0xddf25357ce95560a, 0x8b4ab8e4ba19e45c, 0xd2e88688dd21f325, 0x8571ff1825885d85]
+
+@derive(Copy)
+priv struct Point { x: [u64; 4], y: [u64; 4], z: [u64; 4] }
+
+pub fn public_key(secret: [u8]) -> [u8; 65] {
+    let (x, y) = flatten(multiply_point(secret, Point { x: BASE_X, y: BASE_Y, z: ONE }))
+    let out: [u8; 65] = [4; 65]
+    for i in 0..32 {
+        out[1 + i] = x[i]
+        out[33 + i] = y[i]
+    }
+    out
+}
+
+pub fn shared_secret(secret: [u8], their_public: [u8]) -> Option<[u8; 32]> {
+    if their_public.len() != 65 || their_public[0] != 4 { return .None }
+    let .Some(x) = read(their_public[1..33]) else { return .None }
+    let .Some(y) = read(their_public[33..65]) else { return .None }
+    let cube = multiply(multiply(x, x), x)
+    let right = add(subtract(cube, triple(x)), B)
+    if multiply(y, y) != right { return .None }
+    let product = multiply_point(secret, Point { x, y, z: ONE })
+    if product.z == [0; 4] { return .None }
+    let (shared, _) = flatten(product)
+    .Some(shared)
+}
+
+priv fn multiply_point(secret: [u8], point: Point) -> Point {
+    let out = Point { x: [0; 4], y: ONE, z: [0; 4] }
+    for i in 0..256 {
+        let bit = (secret[i / 8].to_u64() >> (7 - i % 8)) & 1
+        out = add_points(out, out)
+        let sum = add_points(out, point)
+        let mask = 0u64.wrapping_sub(bit)
+        out = Point {
+            x: choose(mask, sum.x, out.x),
+            y: choose(mask, sum.y, out.y),
+            z: choose(mask, sum.z, out.z),
+        }
+    }
+    out
+}
+
+priv fn add_points(left: Point, right: Point) -> Point {
+    let xx = multiply(left.x, right.x)
+    let yy = multiply(left.y, right.y)
+    let zz = multiply(left.z, right.z)
+    let xy = cross(left.x, left.y, right.x, right.y, xx, yy)
+    let yz = cross(left.y, left.z, right.y, right.z, yy, zz)
+    let xz = cross(left.x, left.z, right.x, right.z, xx, zz)
+
+    let u = triple(subtract(xz, multiply(B, zz)))
+    let minus = subtract(yy, u)
+    let plus = add(yy, u)
+    let zz3 = triple(zz)
+    let v = subtract(triple(xx), zz3)
+    let w = triple(subtract(subtract(multiply(B, xz), zz3), xx))
+    Point {
+        x: subtract(multiply(xy, plus), multiply(yz, w)),
+        y: add(multiply(plus, minus), multiply(v, w)),
+        z: add(multiply(yz, minus), multiply(xy, v)),
+    }
+}
+
+priv fn cross(a: [u64; 4], b: [u64; 4], c: [u64; 4], d: [u64; 4], ac: [u64; 4], bd: [u64; 4]) -> [u64; 4] {
+    subtract(subtract(multiply(add(a, b), add(c, d)), ac), bd)
+}
+
+priv fn triple(value: [u64; 4]) -> [u64; 4] { add(add(value, value), value) }
+
+priv fn flatten(point: Point) -> ([u8; 32], [u8; 32]) {
+    let inverse = invert(point.z)
+    (write(multiply(point.x, inverse)), write(multiply(point.y, inverse)))
+}
+
+priv fn invert(value: [u64; 4]) -> [u64; 4] {
+    let exponent: [u64; 4] = PRIME
+    exponent[0] -= 2
+    let out: [u64; 4] = ONE
+    for step in 0..256 {
+        let bit = 255 - step
+        out = multiply(out, out)
+        if (exponent[bit / 64] >> (bit % 64)) & 1 == 1 { out = multiply(out, value) }
+    }
+    out
+}
+
+priv fn read(bytes: [u8]) -> Option<[u64; 4]> {
+    let out: [u64; 4] = [0; 4]
+    for i in 0..4 { out[3 - i] = std.bytes.load_u64_be(bytes, 8 * i) }
+    let (_, borrow) = take(out, PRIME)
+    if borrow == 0 { return .None }
+    .Some(multiply(out, SQUARE))
+}
+
+priv fn write(value: [u64; 4]) -> [u8; 32] {
+    let plain = multiply(value, [1, 0, 0, 0])
+    let out: [u8; 32] = [0; 32]
+    for i in 0..4 { std.bytes.store_u64_be_slice(mut out, 8 * i, plain[3 - i]) }
+    out
+}
+
+priv fn choose(mask: u64, yes: [u64; 4], no: [u64; 4]) -> [u64; 4] {
+    let out: [u64; 4] = [0; 4]
+    for i in 0..4 { out[i] = (yes[i] & mask) | (no[i] & ~mask) }
+    out
+}
+
+priv fn take(left: [u64; 4], right: [u64; 4]) -> ([u64; 4], u64) {
+    let out: [u64; 4] = [0; 4]
+    let borrow: u64 = 0
+    for i in 0..4 {
+        let (low, next) = std.u64.sub_borrow(left[i], right[i], borrow)
+        out[i] = low
+        borrow = next
+    }
+    (out, borrow)
+}
+
+priv fn join(left: [u64; 4], right: [u64; 4]) -> ([u64; 4], u64) {
+    let out: [u64; 4] = [0; 4]
+    let carry: u64 = 0
+    for i in 0..4 {
+        let (low, next) = std.u64.add_carry(left[i], right[i], carry)
+        out[i] = low
+        carry = next
+    }
+    (out, carry)
+}
+
+priv fn reduce(value: [u64; 4], carry: u64) -> [u64; 4] {
+    let (less, borrow) = take(value, PRIME)
+    choose(0u64.wrapping_sub(borrow & (1 - carry)), value, less)
+}
+
+priv fn add(left: [u64; 4], right: [u64; 4]) -> [u64; 4] {
+    let (sum, carry) = join(left, right)
+    reduce(sum, carry)
+}
+
+priv fn subtract(left: [u64; 4], right: [u64; 4]) -> [u64; 4] {
+    let (difference, borrow) = take(left, right)
+    let (out, _) = join(difference, choose(0u64.wrapping_sub(borrow), PRIME, [0; 4]))
+    out
+}
+
+priv fn multiply(left: [u64; 4], right: [u64; 4]) -> [u64; 4] {
+    let sum: [u64; 6] = [0; 6]
+    for i in 0..4 {
+        let over: u64 = 0
+        for j in 0..4 {
+            let (low, high) = blood_tls.wide.multiply_add(left[i], right[j], sum[j], over)
+            sum[j] = low
+            over = high
+        }
+        let (fourth, fifth) = std.u64.add_carry(sum[4], over, 0)
+        sum[4] = fourth
+        sum[5] = fifth
+
+        let factor = sum[0]
+        let (_, start) = blood_tls.wide.multiply_add(factor, PRIME[0], factor, 0)
+        over = start
+        for j in 1..4 {
+            let (low, high) = blood_tls.wide.multiply_add(factor, PRIME[j], sum[j], over)
+            sum[j - 1] = low
+            over = high
+        }
+        let (third, carry) = std.u64.add_carry(sum[4], over, 0)
+        sum[3] = third
+        sum[4] = sum[5] + carry
+    }
+    reduce([sum[0], sum[1], sum[2], sum[3]], sum[4])
+}

@@ -1,0 +1,73 @@
+namespace blood_tls.roots
+
+pub fn load() -> blood_tls.x509.Trust needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { blood_tls.Failed } {
+    let now = std.sys.Clock.wall().ns / 1000000000
+    let paths = ["/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem"]
+    if std.sys.Env.var("SSL_CERT_FILE") is .Some(path) {
+        return blood_tls.x509.Trust { roots: read_pem(read(path)?), now }
+    }
+    for path in paths {
+        let text = try { read(path)? } catch { blood_tls.Failed { .. } => continue }
+        return blood_tls.x509.Trust { roots: read_pem(text), now }
+    }
+    fail blood_tls.Failed { why: "no file of trusted authorities" }
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { blood_tls.Failed } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        _ => fail blood_tls.Failed { why: "${path}: cannot be read" }
+    }
+}
+
+fn read_pem(text: str) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = Vec.new()
+    let current = ""
+    let is_inside = false
+    for line in std.text.split_views(text, "\n") {
+        let line = line.trim()
+        if line == "-----BEGIN CERTIFICATE-----" {
+            current = ""
+            is_inside = true
+        } else if line == "-----END CERTIFICATE-----" {
+            if is_inside && decode_base64(current) is .Some(bytes) { out.push(bytes) }
+            is_inside = false
+        } else if is_inside {
+            current.push(line)
+        }
+    }
+    out
+}
+
+fn decode_base64(text: str) -> Option<Vec<u8>> {
+    let out: Vec<u8> = Vec.with_capacity(text.len() / 4 * 3)
+    let bits: u32 = 0
+    let count: u32 = 0
+    let one: u32 = 1
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == 61 { end -= 1 }
+    for i in 0..end {
+        let byte = text.byte(i)
+        let value: u8 = 0
+        if byte >= 65 && byte <= 90 {
+            value = byte - 65
+        } else if byte >= 97 && byte <= 122 {
+            value = byte - 71
+        } else if byte >= 48 && byte <= 57 {
+            value = byte + 4
+        } else if byte == 43 {
+            value = 62
+        } else if byte == 47 {
+            value = 63
+        } else {
+            return .None
+        }
+        bits = (bits << 6) | value.to_u32()
+        count += 6
+        if count >= 8 {
+            count -= 8
+            out.push((bits >> count).to_u8())
+            bits &= (one << count) - 1
+        }
+    }
+    .Some(out)
+}

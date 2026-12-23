@@ -1,0 +1,27 @@
+namespace blood_tls.bignum
+
+test "bignum small arithmetic matches native" {
+    for n in [3u64, 5, 97, 255, 65537, 4294967291] {
+        let bytes: [u8; 8] = [0; 8]
+        std.bytes.store_u64_be_slice(mut bytes, 0, n)
+        let m = Modulus.new(bytes).get()?
+        for a in [0u64, 1, 2, n / 2, n - 2, n - 1] {
+            for b in [0u64, 1, 2, n / 2, n - 2, n - 1] {
+                let x = a % n
+                let y = b % n
+                assert m.leave(m.multiply(m.enter([x]), m.enter([y])))[0] == x * y % n
+                assert m.add([x], [y])[0] == (x + y) % n
+                assert m.subtract([x], [y])[0] == (x + n - y) % n
+            }
+        }
+    }
+}
+
+test "bignum unusable moduli are refused" {
+    assert Modulus.new("").is_none()
+    assert Modulus.new([0]).is_none()
+    assert Modulus.new([1]).is_none()
+    assert Modulus.new([4]).is_none()
+    assert Modulus.new([0, 0, 0, 0, 0, 0, 0, 0, 3]).is_none()
+    assert to_bytes(limbs([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 2), 10) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+}

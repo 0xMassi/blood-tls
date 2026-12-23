@@ -1,0 +1,325 @@
+namespace blood_tls.tls
+
+priv const ALERT: u8 = 21
+priv const HANDSHAKE: u8 = 22
+priv const DATA: u8 = 23
+priv const MAX_PLAIN: u64 = 16384
+priv const MAX_MESSAGE: u64 = 262144
+priv const SETTINGS: u64 = 0x44cd
+priv const PATIENCE: u64 = 20000000000
+
+pub service blood_tls.tls.Wire {
+    fn send(bytes: [u8]) fails { blood_tls.Failed }
+    fn receive(from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed }
+}
+
+pub layer blood_tls.tls.Socket(fd: std.os.Fd): Wire needs { std.sys.Net, std.sys.Poll } {
+    fn send(bytes: [u8]) fails { blood_tls.Failed } {
+        try { std.sys.Net.send(fd, bytes)? } catch {
+            std.sys.IoError { kind, .. } => fail blood_tls.Failed { why: "send: ${kind}" }
+        }
+    }
+
+    fn receive(_from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
+        try {
+            if std.sys.Net.readable(fd)? == 0 && !wait(fd)? { fail blood_tls.Failed { why: "receive: TimedOut" } }
+            std.sys.Net.recv_upto(fd, mut into, 17408)?
+        } catch {
+            std.sys.IoError { kind, .. } => fail blood_tls.Failed { why: "receive: ${kind}" }
+            blood_tls.Failed { why } => fail blood_tls.Failed { why }
+        }
+    }
+}
+
+priv fn wait(fd: std.os.Fd) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) ?? ()
+    std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = Vec.new()
+    std.sys.Poll.wait(mut poller, mut events, .Some(PATIENCE))? > 0
+}
+
+pub struct Tls {
+    reading: Option<blood_tls.keys.Keys>,
+    writing: Option<blood_tls.keys.Keys>,
+    pending: Vec<u8>,
+    input: std.bytes.Bytes,
+    received: u64,
+    pub speaks_http2: bool,
+}
+
+pub fn Tls.connect(host: str, entropy: blood_tls.hello.Entropy, trust: blood_tls.x509.Trust) -> Tls needs { Wire } fails { blood_tls.Failed } {
+    let tls = Tls {
+        reading: .None,
+        writing: .None,
+        pending: [],
+        input: std.bytes.Bytes.new(),
+        received: 0,
+        speaks_http2: false,
+    }
+    let transcript = blood_tls.hello.client_hello(host, entropy, .None)
+    send_hello(1, transcript)?
+    let answer = tls.message([2])?
+    let hello = blood_tls.hello.server_hello(answer, entropy)?
+    tls.at_record_boundary()?
+    let suite = hello.suite
+    let hash = suite.hash()
+    let is_retry = hello.is_retry
+    if is_retry {
+        if hello.group != blood_tls.hello.P256 { fail blood_tls.Failed { why: "server wants a key we cannot make" } }
+        let first = hash.digest(transcript)
+        transcript = [254]
+        transcript.push_bytes(blood_tls.prefixed(3, first))
+        transcript.push_bytes(answer)
+        let second = blood_tls.hello.client_hello(host, entropy, .Some(hello.cookie.clone()))
+        Wire.send([20, 3, 3, 0, 1, 1])?
+        send_hello(3, second)?
+        transcript.push_bytes(second)
+        answer = tls.message([2])?
+        hello = blood_tls.hello.server_hello(answer, entropy)?
+        tls.at_record_boundary()?
+        if hello.is_retry || hello.suite != suite || hello.group != blood_tls.hello.P256 {
+            fail blood_tls.Failed { why: "server changed its mind" }
+        }
+    } else if hello.group != blood_tls.hello.X25519 && hello.group != blood_tls.hello.HYBRID {
+        fail blood_tls.Failed { why: "server took a key we did not send" }
+    }
+    transcript.push_bytes(answer)
+
+    let shared = hello.agree(entropy)?
+    let handshake = blood_tls.keys.handshake_secret(hash, shared)
+    let seen = hash.digest(transcript)
+    let client_secret = blood_tls.keys.derive(hash, handshake, "c hs traffic", seen)
+    let server_secret = blood_tls.keys.derive(hash, handshake, "s hs traffic", seen)
+    tls.reading = .Some(blood_tls.keys.Keys.new(suite, server_secret))
+
+    let extensions = tls.message([8])?
+    let (speaks_http2, has_settings) = read_protocol(extensions)?
+    tls.speaks_http2 = speaks_http2
+    transcript.push_bytes(extensions)
+    let certificates = tls.message([11, 25])?
+    transcript.push_bytes(certificates)
+    if certificates[0] == 25 { certificates = unpack_certificates(certificates)? }
+    let proof = tls.message([15])?
+    authenticate(certificates, proof, hash.digest(transcript), host, trust)?
+    transcript.push_bytes(proof)
+    let expected = blood_tls.keys.finished(hash, server_secret, hash.digest(transcript))
+    let finish = tls.message([20])?
+    if !blood_tls.poly1305.equal(finish[4..finish.len()], expected) {
+        fail blood_tls.Failed { why: "wrong server Finished" }
+    }
+    transcript.push_bytes(finish)
+    tls.at_record_boundary()?
+
+    seen = hash.digest(transcript)
+    let master = blood_tls.keys.master_secret(hash, handshake)
+    tls.reading = .Some(blood_tls.keys.Keys.new(suite, blood_tls.keys.derive(hash, master, "s ap traffic", seen)))
+    tls.writing = .Some(blood_tls.keys.Keys.new(suite, client_secret))
+    let reply: Vec<u8> = Vec.new()
+    if has_settings { reply.push_bytes([8, 0, 0, 6, 0, 4, 0x44, 0xcd, 0, 0]) }
+    transcript.push_bytes(reply)
+    let ours = blood_tls.keys.finished(hash, client_secret, hash.digest(transcript))
+    reply.push(20)
+    reply.push_bytes(blood_tls.prefixed(3, ours))
+    let flight: Vec<u8> = Vec.new()
+    if !is_retry { flight.push_bytes([20, 3, 3, 0, 1, 1]) }
+    tls.seal(HANDSHAKE, reply, mut flight)?
+    Wire.send(flight)?
+    tls.writing = .Some(blood_tls.keys.Keys.new(suite, blood_tls.keys.derive(hash, master, "c ap traffic", seen)))
+    tls
+}
+
+priv fn send_hello(version: u8, hello: [u8]) needs { Wire } fails { blood_tls.Failed } {
+    let record: Vec<u8> = [HANDSHAKE, 3, version]
+    record.push_bytes(blood_tls.prefixed(2, hello))
+    Wire.send(record)?
+}
+
+pub fn Tls.write(mut t: Tls, parts: Vec<Vec<u8>>) needs { Wire } fails { blood_tls.Failed } {
+    let out: Vec<u8> = Vec.new()
+    for part in parts {
+        let at: u64 = 0
+        while at < part.len() {
+            let end = std.num.min(at + MAX_PLAIN, part.len())
+            t.seal(DATA, part[at..end], mut out)?
+            at = end
+        }
+    }
+    Wire.send(out)?
+}
+
+pub fn Tls.read(mut t: Tls) -> Option<Vec<u8>> needs { Wire } fails { blood_tls.Failed } {
+    loop {
+        let (kind, content) = t.receive()?
+        if kind == DATA { return .Some(content) }
+        if kind == ALERT {
+            if content == [1, 0] { return .None }
+            fail alert(content)
+        }
+        if kind != HANDSHAKE { fail blood_tls.Failed { why: "unknown content type" } }
+        t.pending.push_bytes(content)
+        while t.take_message()? is .Some(message) {
+            if message[0] != 4 { fail blood_tls.Failed { why: "unsupported message after handshake" } }
+        }
+    }
+}
+
+priv fn Tls.message(mut t: Tls, kinds: [u8]) -> Vec<u8> needs { Wire } fails { blood_tls.Failed } {
+    loop {
+        if t.take_message()? is .Some(message) {
+            for kind in kinds {
+                if message[0] == kind { return message }
+            }
+            fail blood_tls.Failed { why: "unexpected handshake message" }
+        }
+        let (kind, content) = t.receive()?
+        if kind == ALERT { fail alert(content) }
+        if kind != HANDSHAKE { fail blood_tls.Failed { why: "unexpected record in handshake" } }
+        t.pending.push_bytes(content)
+    }
+}
+
+priv fn Tls.take_message(mut t: Tls) -> Option<Vec<u8>> fails { blood_tls.Failed } {
+    if t.pending.len() < 4 { return .None }
+    let length = blood_tls.number(t.pending[1..4])
+    if length > MAX_MESSAGE { fail blood_tls.Failed { why: "handshake message too long" } }
+    if t.pending.len() < 4 + length { return .None }
+    let message = t.pending[0..4 + length].to_vec()
+    t.pending.consume(4 + length)
+    .Some(message)
+}
+
+priv fn Tls.at_record_boundary(t: Tls) fails { blood_tls.Failed } {
+    if t.pending.len() > 0 { fail blood_tls.Failed { why: "data across a key change" } }
+}
+
+priv fn Tls.receive(mut t: Tls) -> (u8, Vec<u8>) needs { Wire } fails { blood_tls.Failed } {
+    loop {
+        let header = t.pull(5)?
+        let length = blood_tls.number(header[3..5])
+        if length > MAX_PLAIN + 256 { fail blood_tls.Failed { why: "record too long" } }
+        let body = t.pull(length)?
+        if header[0] == 20 && body == [1] { continue }
+        if t.reading is .None { return (header[0], body) }
+        if header[0] != DATA || length < 17 { fail blood_tls.Failed { why: "unencrypted record" } }
+        let tag = body[length - 16..length].to_vec()
+        body.truncate(length - 16)
+        if !open(mut t.reading, header, mut body, tag) {
+            fail blood_tls.Failed { why: "record fails authentication" }
+        }
+        while body.try_pop() is .Some(last) {
+            if last != 0 { return (last, body) }
+        }
+        fail blood_tls.Failed { why: "record without a type" }
+    }
+}
+
+priv fn open(mut slot: Option<blood_tls.keys.Keys>, header: [u8], mut body: Vec<u8>, tag: [u8]) -> bool {
+    let .Some(keys) = std.mem.take(mut slot) else { return false }
+    let is_ours = keys.open(header, mut body, tag)
+    slot = .Some(keys)
+    is_ours
+}
+
+priv fn Tls.pull(mut t: Tls, count: u64) -> Vec<u8> needs { Wire } fails { blood_tls.Failed } {
+    while t.input.len() < count {
+        let more = Wire.receive(t.received, mut t.input)?
+        if more == 0 { fail blood_tls.Failed { why: "receive: UnexpectedEof" } }
+        t.received += more
+    }
+    let out = t.input.view_range(0, count).to_vec()
+    t.input.consume(count)
+    out
+}
+
+priv fn Tls.seal(mut t: Tls, kind: u8, content: [u8], mut out: Vec<u8>) fails { blood_tls.Failed } {
+    let .Some(keys) = std.mem.take(mut t.writing) else { fail blood_tls.Failed { why: "no keys to write with" } }
+    let body = content.to_vec()
+    body.push(kind)
+    let header: Vec<u8> = [DATA, 3, 3]
+    header.push_u16_be((body.len() + 16).to_u16())
+    let tag = keys.seal(header, mut body)
+    out.push_bytes(header)
+    out.push_bytes(body)
+    out.push_bytes(tag)
+    t.writing = .Some(keys)
+}
+
+priv fn alert(content: [u8]) -> blood_tls.Failed {
+    if content.len() != 2 { return blood_tls.Failed { why: "malformed alert" } }
+    blood_tls.Failed { why: "server sent alert ${content[1]}" }
+}
+
+fn unpack_certificates(message: [u8]) -> Vec<u8> fails { blood_tls.Failed } {
+    let reader = blood_tls.reader.Reader.new(message, 4)
+    if reader.number(2)? != 2 { fail blood_tls.Failed { why: "wrong certificate compression" } }
+    let length = reader.number(3)?
+    let packed = reader.list(3)?
+    if length > MAX_MESSAGE || reader.left() > 0 { fail blood_tls.Failed { why: "wrong certificate length" } }
+    let body = blood_tls.brotli.unpack(packed, length)?
+    if body.len() != length { fail blood_tls.Failed { why: "wrong certificate length" } }
+    let out: Vec<u8> = [11]
+    out.push_bytes(blood_tls.prefixed(3, body))
+    out
+}
+
+fn authenticate(certificates: [u8], proof: [u8], seen: [u8], host: str, trust: blood_tls.x509.Trust) fails { blood_tls.Failed } {
+    let outer = blood_tls.reader.Reader.new(certificates, 4)
+    if outer.number(1)? != 0 { fail blood_tls.Failed { why: "wrong certificate context" } }
+    let entries = outer.list(3)?
+    if outer.left() > 0 { fail blood_tls.Failed { why: "wrong certificate list length" } }
+    let reader = blood_tls.reader.Reader.new(entries, 0)
+    let chain: Vec<Vec<u8>> = Vec.new()
+    while reader.left() > 0 {
+        chain.push(reader.list(3)?)
+        let _ = reader.list(2)?
+    }
+    let key = blood_tls.x509.verify_chain(chain, trust, host)?
+
+    let last = blood_tls.reader.Reader.new(proof, 4)
+    let scheme = last.number(2)?
+    let signature = last.list(2)?
+    if last.left() > 0 { fail blood_tls.Failed { why: "bytes after CertificateVerify" } }
+    let signed: Vec<u8> = Vec.filled(64, 32)
+    signed.push_str("TLS 1.3, server CertificateVerify")
+    signed.push(0)
+    signed.push_bytes(seen)
+    let is_proven = match key {
+        .Ec { key: ec } => {
+            if scheme == 0x0403 && ec.curve() == .P256 {
+                ec.verify(.Sha256, signed, signature)
+            } else {
+                scheme == 0x0503 && ec.curve() == .P384 && ec.verify(.Sha384, signed, signature)
+            }
+        }
+        .Rsa { key: rsa } => match scheme {
+            0x0804 => rsa.verify_pss(.Sha256, signed, signature)
+            0x0805 => rsa.verify_pss(.Sha384, signed, signature)
+            0x0806 => rsa.verify_pss(.Sha512, signed, signature)
+            _ => false
+        }
+    }
+    if !is_proven { fail blood_tls.Failed { why: "server does not own its certificate" } }
+}
+
+fn read_protocol(message: [u8]) -> (bool, bool) fails { blood_tls.Failed } {
+    let outer = blood_tls.reader.Reader.new(message, 4)
+    let list = outer.list(2)?
+    if outer.left() > 0 { fail blood_tls.Failed { why: "wrong extensions length" } }
+    let reader = blood_tls.reader.Reader.new(list, 0)
+    let speaks_http2 = false
+    let has_settings = false
+    while reader.left() > 0 {
+        let kind = reader.number(2)?
+        let body = reader.list(2)?
+        if kind == 16 {
+            speaks_http2 = body == b"\x00\x03\x02h2"
+            if !speaks_http2 && body != b"\x00\x09\x08http/1.1" {
+                fail blood_tls.Failed { why: "server chose an unknown protocol" }
+            }
+        } else if kind == SETTINGS {
+            has_settings = true
+        }
+    }
+    (speaks_http2, has_settings)
+}
