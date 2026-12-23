@@ -1,0 +1,96 @@
+namespace blood_tls
+
+priv const BUFFER: u64 = 17408
+
+pub shareable extern service Host {
+    @indirect fn open(fp: u64, context: u64, host: [u8], port: u32) -> i64
+    @indirect fn close(fp: u64, context: u64, connection: i64)
+    @indirect fn send(fp: u64, context: u64, connection: i64, bytes: [u8]) -> i64
+    @indirect fn receive(fp: u64, context: u64, connection: i64, mut into: [u8]) -> i64
+    @indirect fn is_ready(fp: u64, context: u64, connection: i64, patience: u64) -> i64
+    @indirect fn arrived(fp: u64, context: u64, status: u32, url: [u8], headers: [u8], body: [u8])
+    @indirect fn failed(fp: u64, context: u64, why: [u8])
+}
+
+@derive(Copy)
+struct Calls { context: u64, close: u64, send: u64, receive: u64, is_ready: u64, arrived: u64 }
+
+layer Through(calls: Calls, connection: i64): blood_tls.tls.Wire needs { Host } {
+    fn send(bytes: [u8]) fails { blood_tls.Failed } {
+        if Host.send(calls.send, calls.context, connection, bytes) < 0 { fail blood_tls.Failed { why: "send: refused by the host" } }
+    }
+
+    fn receive(_from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
+        let part: Vec<u8> = Vec.filled(BUFFER, 0)
+        let count = Host.receive(calls.receive, calls.context, connection, mut part)
+        if count < 0 || count.to_u64() > BUFFER { fail blood_tls.Failed { why: "receive: refused by the host" } }
+        into.push_bytes(part[0..count.to_u64()])
+        count.to_u64()
+    }
+
+    fn is_ready(_from: u64, patience: u64) -> bool fails { blood_tls.Failed } {
+        Host.is_ready(calls.is_ready, calls.context, connection, patience) > 0
+    }
+}
+
+layer Reporter(calls: Calls): blood_tls.trip.Guide needs { Host, std.sys.Clock } {
+    fn check(links: Vec<blood_tls.x509.Link>, staple: Option<Vec<u8>>) fails { blood_tls.Failed } {
+        blood_tls.revocation.check_staple(links, staple, blood_tls.roots.now())?
+    }
+
+    fn arrived(url: str, _steps: Vec<u64>, response: blood_tls.http.Response) fails { blood_tls.Failed } {
+        let headers = ""
+        for (name, value) in response.headers { headers.push("${name}: ${value}\r\n") }
+        Host.arrived(calls.arrived, calls.context, response.status.to_u32(), url, headers, response.body)
+    }
+}
+
+@export("blood_tls_fetch")
+pub fn blood_tls_fetch(context: u64, open: u64, close: u64, send: u64, receive: u64, is_ready: u64, arrived: u64, failed: u64, browser: u32, limit: u32, url: [u8], headers: [u8], roots: [u8]) -> i32 {
+    let calls = Calls { context, close, send, receive, is_ready, arrived }
+    provide { std.Unsafe } { provide { Host, std.sys.Clock.Live, std.sys.Random.Live } {
+        try {
+            let trip = prepare(browser, limit.to_u64(), url, headers, roots)?
+            while trip.hops < trip.limit {
+                let target = blood_tls.http.split_url(trip.url)?
+                let steps: Vec<u64> = [std.sys.Clock.now(), std.sys.Clock.now()]
+                let connection = Host.open(open, context, target.host, target.port.to_u32())
+                if connection < 0 { fail Failed { why: "connect: refused by the host" } }
+                defer Host.close(close, context, connection)
+                steps.push(std.sys.Clock.now())
+                let last = provide { Through(calls, connection), Reporter(calls) } { trip.ride(move target, move steps)? }
+                if last is .Some(_) { return 1 }
+            }
+            fail Failed { why: "too many redirects" }
+        } catch {
+            Failed { why } => {
+                Host.failed(failed, context, why)
+                0
+            }
+        }
+    } }
+}
+
+priv fn prepare(browser: u32, limit: u64, url: [u8], headers: [u8], roots: [u8]) -> blood_tls.trip.Trip needs { std.sys.Clock } fails { Failed } {
+    let kind: blood_tls.hello.Browser = match browser {
+        0 => .Chrome
+        1 => .Safari
+        _ => fail Failed { why: "unknown browser" }
+    }
+    let trust = blood_tls.x509.Trust { roots: blood_tls.roots.read_pem(text(roots)?), now: blood_tls.roots.now() }
+    blood_tls.trip.Trip.new(kind, move trust, text(url)?, limit, read_headers(text(headers)?)?)?
+}
+
+priv fn text(bytes: [u8]) -> str fails { Failed } {
+    try { std.text.from_utf8_slice(bytes)? } catch { _ => fail Failed { why: "input is not text" } }
+}
+
+fn read_headers(text: str) -> Vec<(str, str)> fails { Failed } {
+    let out: Vec<(str, str)> = Vec.new()
+    for line in std.text.split(text, "\r\n") {
+        if line == "" { continue }
+        let pair = try { std.text.split_once(line, ":")? } catch { _ => fail Failed { why: "malformed request header" } }
+        out.push((pair.before.clone(), pair.after.trim()))
+    }
+    out
+}

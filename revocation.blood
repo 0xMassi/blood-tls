@@ -19,6 +19,13 @@ pub fn check(links: Vec<blood_tls.x509.Link>, staple: Option<Vec<u8>>, now: i64)
     }
 }
 
+pub fn check_staple(links: Vec<blood_tls.x509.Link>, staple: Option<Vec<u8>>, now: i64) fails { blood_tls.Failed } {
+    let .Some(answer) = staple else { return }
+    if links.is_empty() { return }
+    let status: Status = try { judge(answer, true, links[links.len() - 1], now)? } catch { blood_tls.Failed { .. } => return }
+    if status == .Revoked { fail blood_tls.Failed { why: "certificate was revoked" } }
+}
+
 priv fn status(link: blood_tls.x509.Link, staple: Option<Vec<u8>>, now: i64) -> Status needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { blood_tls.Failed } {
     let failure = "no source named"
     if staple is .Some(answer) {

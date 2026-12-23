@@ -1,8 +1,8 @@
 # blood-tls
 
-> **Experimental research project.** This is a from-scratch TLS 1.3 + HTTP/2 client written in [Blood](https://github.com/anomalyco/blood). Nobody has audited it, it skips checks listed below, and Blood itself is pre-alpha. **Do not use it in production.**
+> **Experimental research project.** This is a from-scratch TLS 1.3, TLS 1.2 and HTTP/2 client written in [Blood](https://github.com/anomalyco/blood). Nobody has audited it, it skips checks listed below, and Blood itself is pre-alpha. **Do not use it in production.**
 
-A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMassi/rattle-tls). It ports the rattle-tls client to Blood module by module, so the two programs run the same algorithms and a benchmark compares the languages.
+A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMassi/rattle-tls). It began as a module-by-module port of the rattle-tls client, so a benchmark can compare the languages on the same algorithms. TLS 1.2, plain `http://`, P-384 and the library came later and exist only here.
 
 **Answer (2026-12-23):** on real sites you cannot tell them apart. On one machine, with the network out of the way, Blood finishes a handshake in 1.11 ms against 1.39 ms for Rust, and downloads at 141 MB/s against 193 MB/s with AES.
 
@@ -17,15 +17,38 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 86 tests, which use published vectors for the cryptography and scripted servers for the protocol.
+runs the 99 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
-    PATH_TO_RATTLE_TLS/client/test_certificates.sh ./blood-tls
+    ./test_servers.sh ./blood-tls
 
-runs 57 more cases against real OpenSSL servers: bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 57.
+runs 96 more cases against real OpenSSL servers: TLS 1.2 and 1.3, bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 96.
+
+## Use it from Rust
+
+    blood build . --emit cdylib -o libblood_tls.dylib
+    rustc --edition 2024 -O examples/host.rs -L . -C link-arg=-Wl,-rpath,@loader_path
+    ./host https://example.com/ https://www.cloudflare.com/
+
+On Linux the library is called `libblood_tls.so` and the path is `$ORIGIN`. I have only run it on macOS.
+
+The library exports one function, `blood_tls_fetch`. It never opens a socket. It asks the program that loaded it to open, read, write and close each connection, so DNS, private addresses, proxies and time limits stay in one place on the Rust side. `examples/host.rs` does all of that with nothing but Rust's standard library: it refuses private addresses on every redirect, stops at a total time limit, goes through an HTTP proxy, and runs 24 threads.
+
+The caller passes the trusted authorities as PEM text, the redirect limit, and any extra request headers. `Authorization` and cookies are dropped when a redirect leaves the site. Other extra headers go along.
+
+If Blood code fails one of its own checks, the call returns 0 with a reason and the Rust process carries on. A Rust thread must call `blood_thread_leave` before it ends, or it leaves 1 MB behind.
+
+    ./test_library.py
+
+builds both halves and runs 25 cases against local servers in about 3 seconds.
+
+As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
 ## What it does
 
-- TLS 1.3 with AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305, over X25519MLKEM768, X25519 and P-256
+- TLS 1.3 with AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305, over X25519MLKEM768, X25519, P-256 and P-384
+- TLS 1.2 with the same three ciphers over X25519, P-256 and P-384
+- Servers that ask for a client certificate, which get an empty answer as Chrome gives
+- Plain `http://`, with `Secure` cookies held back
 - Certificate chains up to a trusted root: signatures, dates, usage and the site's name
 - Revocation, for every certificate below the root: the answer the server staples, then the authority's list, then a question to its OCSP responder. If none of them settles it, the connection fails, unless the certificate names no source and lives a week or less.
 - HTTP/2 with HPACK, HTTP/1.1, and brotli
@@ -38,20 +61,22 @@ Sockets, DNS, gzip, deflate and zstd come from Blood's standard library. The res
 
 ## What it leaves out
 
-The same things as rattle-tls:
-
 - Certificate Transparency. Browsers refuse a certificate that no public log has seen, and this client does not look.
 - The list of shared domains. A site under `co.uk` can set a cookie for all of `co.uk`, for the length of one run.
-- Redirects to plain `http://`, which end in an error.
+- Older TLS 1.2 ciphers (CBC and RSA key exchange), which it refuses.
+- TLS 1.2 session tickets, which Chrome uses.
+- POST. It sends only GET.
+- Connections kept open from one fetch to the next. Each fetch starts with a new handshake.
+- Profiles other than Chrome and Safari.
 - Authorities limited to certain names, which it refuses rather than checks.
 
-I have not checked the cryptography for timing leaks.
+I have not checked the cryptography for timing leaks. The P-384 key exchange certainly takes a time that depends on its secret, which lasts for one connection.
 
 ## Benchmark against Rust (2026-12-23, Apple M4 Pro, Blood 0.0.20, rustc 1.94.0)
 
     bench/compare.py PATH_TO_RATTLE_TLS
 
-builds both clients, runs everything below in about a minute, and writes each measurement to `bench/results.csv`. Values are medians. I ran it five times while the client grew, and the handshake and download numbers moved by 5% or less.
+builds both clients, runs everything below in about a minute, and writes each measurement to `bench/results.csv`. Values are medians. I ran it five times while the client grew, and the handshake and download numbers moved by 5% or less. A sixth run, after TLS 1.2 and the library went in, gave 1.12 ms, 142 MB/s and 246 MB/s, and a binary of 1235 KB.
 
 Blood checks integer overflow in release builds. Rust with `-O` does not, so the second Rust column adds `-C overflow-checks=on`, the setting Blood's own guide recommends for comparisons.
 
@@ -112,6 +137,20 @@ Treat the gaps as network noise. The widest, GitHub's first byte, went away when
     python3 compare.py chrome-158 seen
 
 plays the visits rattle-tls recorded from Chrome 158: a plain page, a key retry, redirects to the same site and to another, resumed sessions, changed header tables and a 20 MB download. All 33 checks come out the same. They cover the hello with its extensions sorted (Chrome shuffles them), the number, size and order of the records, the requests after decryption, and the nine reports of what the client has read. How the bytes arrive decides those reports, so on another machine or network they can differ by a few thousand bytes.
+
+## A survey of 965 sites (2026-12-23, home connection)
+
+I asked for one page from each site in webclaw's `targets_1000.txt`, 24 at a time.
+
+| | answered | no answer |
+|---|---|---|
+| before TLS 1.2, P-384, client certificate requests and `http://` | 904 | 61 |
+| command line now | 958 | 7 |
+| library called from Rust now | 958 | 7 |
+
+Four of the seven have no DNS record. Two gave up on the request and one closed the connection.
+
+An answer is not always the page: 66 were 403 and 39 were 404. I compared the refusals with webclaw's current client. Four sites opened for it and not for this one as Chrome: Docker Hub, Gartner, Wikiloc and Apartment Therapy. As Safari this client opened three of them, all but Gartner. A headless Chrome 158 on the same machine ended on a block page at three as well, all but Wikiloc. webclaw's client presents itself as Chrome 145, and those sites let that through.
 
 ## Sites that judge the client (2026-12-23, home connection)
 

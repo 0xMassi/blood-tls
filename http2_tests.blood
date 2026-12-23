@@ -35,8 +35,14 @@ priv fn sent_by(browser: blood_tls.hello.Browser, authority: str, path: str, coo
     exchange.request(authority, path, cookies, is_redirected, 0)?
 }
 
+priv fn bare(move found: Option<blood_tls.http.Response>) -> Option<blood_tls.http.Response> {
+    let .Some(response) = found else { return .None }
+    response.headers = []
+    .Some(response)
+}
+
 priv fn attempt(mut exchange: Exchange, input: [u8], mut reply: Vec<u8>) -> Option<Option<blood_tls.http.Response>> {
-    try { .Some(exchange.take(input, false, 0, mut reply)?) } catch { blood_tls.Failed { .. } => .None }
+    try { .Some(bare(exchange.take(input, false, 0, mut reply)?)) } catch { blood_tls.Failed { .. } => .None }
 }
 
 priv fn whole(input: [u8]) -> Option<Option<blood_tls.http.Response>> {

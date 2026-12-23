@@ -1,7 +1,11 @@
 namespace blood_tls.http
 
 priv fn attempt(text: [u8], is_closed: bool) -> Option<Option<Response>> {
-    try { .Some(parse(text, is_closed)?) } catch { blood_tls.Failed { .. } => .None }
+    try {
+        let .Some(response) = parse(text, is_closed)? else { return .Some(.None) }
+        response.headers = []
+        .Some(.Some(response))
+    } catch { blood_tls.Failed { .. } => .None }
 }
 
 priv fn split(url: str) -> Option<Url> {
@@ -119,4 +123,15 @@ test "http connections stay open unless told otherwise" {
     ] {
         assert attempt(text, false) is .Some(.Some(response)) && response.stays_open == stays_open
     }
+}
+
+test "http headers can be read and replaced" {
+    let .Some(response) = parse("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nX-A:  b\r\nContent-Length: 0\r\n\r\n", false)? else { return }
+    assert response.headers == [("content-type", "text/html"), ("x-a", "b"), ("content-length", "0")]
+    let extra: Vec<(str, str)> = [("accept-language", "it"), ("Referer", "https://a.b/")]
+    let ours = headers(.Chrome, false, extra)
+    assert ours.len() == 13
+    assert ours[11] == ("Accept-Language", "it")
+    assert ours[12] == ("Referer", "https://a.b/")
+    assert request(.Chrome, split("https://a.b").get()?, "a=1", false, extra).ends_with("Accept-Language: it\r\nReferer: https://a.b/\r\nCookie: a=1\r\n\r\n")
 }

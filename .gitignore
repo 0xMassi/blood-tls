@@ -8,3 +8,6 @@
 *.obj
 /blood_tls
 /blood-tls
+/host
+*.dylib
+*.so

@@ -2,18 +2,20 @@ namespace blood_tls
 
 priv const MAX_HOPS: u64 = 20
 priv const PATIENCE: u64 = 20000000000
-priv const LINGER: u64 = 2000000
-priv const PAUSE: u64 = 1000000
 
-struct Kept { host: str, port: u16, born: u64, ticket: blood_tls.hello.Ticket }
+priv layer Printer: blood_tls.trip.Guide needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+    fn check(links: Vec<blood_tls.x509.Link>, staple: Option<Vec<u8>>) fails { Failed } {
+        blood_tls.revocation.check(links, staple, blood_tls.roots.now())?
+    }
 
-struct Trip {
-    browser: blood_tls.hello.Browser,
-    trust: blood_tls.x509.Trust,
-    jar: blood_tls.cookies.Jar,
-    tickets: Vec<Kept>,
-    url: str,
-    hops: u64,
+    fn arrived(url: str, steps: Vec<u64>, response: blood_tls.http.Response) fails { Failed } {
+        let line = url.clone()
+        for (from, to) in [(0u64, 1u64), (1u64, 2u64), (2u64, 3u64), (3u64, 4u64), (4u64, 5u64), (0u64, 6u64)] {
+            line.push(",")
+            line.push_f64_trimmed((steps[to] - steps[from]).to_f64() / 1000000.0, 3)
+        }
+        try { std.sys.Stdio.write_out("${line},${response.status}\n")? } catch { _ => fail Failed { why: "cannot print" } }
+    }
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
@@ -33,7 +35,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
             return 1
         }
     }
-    let trip = Trip { browser, trust, jar: blood_tls.cookies.Jar.new(), tickets: [], url: args[0].clone(), hops: 0 }
+    let trip = try { blood_tls.trip.Trip.new(browser, move trust, args[0], MAX_HOPS, [])? } catch {
+        blood_tls.Failed { why } => {
+            std.sys.Stdio.write_out("${args[0]},,,,,,,000\n")?
+            std.sys.Stdio.eprintln("${args[0]}: ${why}")
+            return 1
+        }
+    }
     while trip.hops < MAX_HOPS {
         let arrived = try { travel(mut trip)? } catch {
             blood_tls.Failed { why } => {
@@ -41,7 +49,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
                 std.sys.Stdio.eprintln("${trip.url}: ${why}")
                 return 1
             }
-            _ => ?
         }
         if arrived is .Some(response) {
             if args.len() == 2 { std.sys.Fs.write(args[1], response.body)? }
@@ -52,141 +59,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
     1
 }
 
-priv fn report(url: str, steps: Vec<u64>, status: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let line = url.clone()
-    for (from, to) in [(0u64, 1u64), (1u64, 2u64), (2u64, 3u64), (3u64, 4u64), (4u64, 5u64), (0u64, 6u64)] {
-        line.push(",")
-        line.push_f64_trimmed((steps[to] - steps[from]).to_f64() / 1000000.0, 3)
-    }
-    std.sys.Stdio.write_out("${line},${status}\n")?
-}
-
-priv fn travel(mut trip: Trip) -> Option<blood_tls.http.Response> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Failed, std.sys.IoError } {
+priv fn travel(mut trip: blood_tls.trip.Trip) -> Option<blood_tls.http.Response> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Failed } {
     let target = blood_tls.http.split_url(trip.url)?
-    let entropy = blood_tls.hello.Entropy {
-        random: random(32)?,
-        session: random(32)?,
-        secret: random(32)?,
-        late_secret: random(48)?,
-        grease: random(32)?,
-        kem: random(32)?,
-        kem_reject: random(32)?,
-        kem_point: random(32)?,
-    }
-    let offer = trip.take_ticket(target, std.sys.Clock.now())
     let steps: Vec<u64> = [std.sys.Clock.now()]
     let addresses = blood_tls.http.resolve(target)?
     steps.push(std.sys.Clock.now())
     let fd = blood_tls.http.dial(addresses)?
     defer std.sys.Net.close_quiet(move fd)
     steps.push(std.sys.Clock.now())
-    provide { blood_tls.tls.Socket(fd, PATIENCE) } {
-        let tls = if target.is_secure {
-            blood_tls.tls.Tls.connect(trip.browser, target.host, entropy, trip.trust, offer)?
-        } else {
-            blood_tls.tls.Tls.plain()
-        }
-        steps.push(std.sys.Clock.now())
-        blood_tls.revocation.check(tls.links, tls.staple, blood_tls.roots.now())?
-        steps.push(std.sys.Clock.now())
-        let exchange = blood_tls.http2.Exchange.new(trip.browser)
-        let is_reused = false
-        loop {
-            let response = try { ask(trip, mut tls, mut exchange, target, mut steps)? } catch {
-                blood_tls.Failed { why } => {
-                    if is_reused { return .None }
-                    fail Failed { why }
-                }
-            }
-            steps.push(std.sys.Clock.now())
-            for line in response.cookies { trip.jar.keep(line, target.host, target.path, trip.trust.now, target.is_secure) }
-            trip.keep_tickets(mut tls, target)
-            trip.hops += 1
-            report(trip.url, steps, response.status)?
-            let .Some(location) = response.location else { return .Some(response) }
-            if !blood_tls.http.is_move(response.status) { return .Some(response) }
-            trip.url = blood_tls.http.follow(trip.url, location)
-            let stays_open = if tls.speaks_http2 { !exchange.is_closing } else { response.stays_open }
-            if !stays_open || trip.browser != .Chrome || trip.hops == MAX_HOPS { return .None }
-            let next = try { blood_tls.http.split_url(trip.url)? } catch { blood_tls.Failed { .. } => return .None }
-            let is_open = is_alive(mut tls, mut exchange)
-            trip.keep_tickets(mut tls, target)
-            if !is_open || next.is_secure != target.is_secure || next.host != target.host || next.port != target.port { return .None }
-            target = next
-            is_reused = true
-            steps = Vec.filled(5, std.sys.Clock.now())
-        }
-    }
-}
-
-priv fn Trip.keep_tickets(mut t: Trip, mut tls: blood_tls.tls.Tls, target: blood_tls.http.Url) needs { std.sys.Clock } {
-    while tls.tickets.try_remove(0) is .Some(ticket) {
-        t.tickets.push(Kept { host: target.host.clone(), port: target.port, born: std.sys.Clock.now(), ticket })
-    }
-}
-
-priv fn Trip.take_ticket(mut t: Trip, target: blood_tls.http.Url, now: u64) -> Option<blood_tls.hello.Ticket> {
-    let i = t.tickets.len()
-    while i > 0 {
-        i -= 1
-        if t.tickets[i].host != target.host || t.tickets[i].port != target.port { continue }
-        let .Some(kept) = t.tickets.try_remove(i) else { break }
-        let ticket = kept.ticket
-        ticket.age = (now - kept.born) / 1000000
-        if ticket.age / 1000 < ticket.life { return .Some(ticket) }
-    }
-    .None
-}
-
-priv fn ask(trip: Trip, mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http2.Exchange, target: blood_tls.http.Url, mut steps: Vec<u64>) -> blood_tls.http.Response needs { blood_tls.tls.Wire, std.sys.Clock } fails { Failed } {
-    let cookies = trip.jar.header(target.host, target.path, target.is_secure)
-    let is_redirected = trip.hops > 0
-    if !tls.speaks_http2 {
-        tls.write([std.bytes.of_str(blood_tls.http.request(trip.browser, target, cookies, is_redirected))])?
-        let received: Vec<u8> = Vec.new()
-        loop {
-            let part = tls.read()?
-            if steps.len() == 5 { steps.push(std.sys.Clock.now()) }
-            if part is .Some(bytes) { received.push_bytes(bytes) }
-            if blood_tls.http.parse(received, part is .None)? is .Some(response) { return response }
-        }
-    }
-    tls.write(exchange.request(target.authority(), target.path, cookies, is_redirected, std.sys.Clock.now())?)?
-    loop {
-        let .Some(part) = tls.read()? else { fail Failed { why: "response cut short" } }
-        let now = std.sys.Clock.now()
-        let reply: Vec<u8> = Vec.new()
-        let response = exchange.take(part, tls.has_more(), now, mut reply)?
-        if response is .None && tls.is_quiet(0)? {
-            exchange.settle(now, mut reply)
-            if exchange.is_holding() && tls.is_quiet(PAUSE)? { exchange.idle(std.sys.Clock.now(), mut reply) }
-        }
-        if exchange.status != 0 && steps.len() == 5 { steps.push(now) }
-        if reply.len() > 0 { tls.write([reply])? }
-        if response is .Some(done) { return done }
-    }
-}
-
-priv fn is_alive(mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http2.Exchange) -> bool needs { blood_tls.tls.Wire, std.sys.Clock } {
-    try {
-        while tls.is_waiting(LINGER)? {
-            let part: Vec<u8> = match tls.read_record()? {
-                .Quiet => continue
-                .Closed => return false
-                .Data { bytes } => bytes
-            }
-            if !tls.speaks_http2 { return false }
-            let reply: Vec<u8> = Vec.new()
-            let _ = exchange.take(part, tls.has_more(), std.sys.Clock.now(), mut reply)?
-            if exchange.is_closing { return false }
-            if reply.len() > 0 { tls.write([reply])? }
-        }
-        let parting = std.mem.take(mut exchange.parting)
-        if parting.len() > 0 { tls.write([parting])? }
-        true
-    } catch { blood_tls.Failed { .. } => false }
-}
-
-priv fn random(count: u64) -> Vec<u8> needs { std.sys.Random } fails { Failed } {
-    try { std.sys.Random.bytes(count)? } catch { _ => fail Failed { why: "random: unavailable" } }
+    provide { blood_tls.tls.Socket(fd, PATIENCE), Printer } { trip.ride(move target, move steps)? }
 }

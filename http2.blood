@@ -60,6 +60,7 @@ pub struct Exchange {
     encoding: str,
     location: Option<str>,
     cookies: Vec<str>,
+    fields: Vec<(str, str)>,
     is_dropped: bool,
     head: Vec<u8>,
     ahead: u64,
@@ -102,6 +103,7 @@ pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
         encoding: "",
         location: .None,
         cookies: [],
+        fields: [],
         is_dropped: false,
         head: [],
         ahead: 0,
@@ -120,7 +122,7 @@ pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
     }
 }
 
-pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str, is_redirected: bool, now: u64) -> Vec<Vec<u8>> fails { blood_tls.Failed } {
+pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str, is_redirected: bool, now: u64, extra: Vec<(str, str)> = []) -> Vec<Vec<u8>> fails { blood_tls.Failed } {
     let is_chrome = e.browser == .Chrome
     let start: Vec<u8> = Vec.new()
     if e.stream == 0 {
@@ -154,7 +156,7 @@ pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str
     e.encoder.encode(":scheme", "https", mut block)
     if !is_chrome { e.encoder.encode(":authority", authority, mut block) }
     e.encoder.encode(":path", path, mut block)
-    for (name, value) in blood_tls.http.headers(e.browser, is_redirected) {
+    for (name, value) in blood_tls.http.headers(e.browser, is_redirected, extra) {
         e.encoder.encode(std.text.ascii_lower_str(name), value, mut block)
     }
     if is_chrome {
@@ -165,7 +167,7 @@ pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str
     } else if cookies != "" {
         e.encoder.encode("cookie", cookies, mut block)
     }
-    if block.len() > MAX_FRAME { fail blood_tls.Failed { why: "URL too long" } }
+    if block.len() > MAX_FRAME { fail blood_tls.Failed { why: "request too long" } }
     let frame: Vec<u8> = Vec.new()
     write_frame(HEADERS, END_STREAM | END_HEADERS | PRIORITY, e.stream, block, mut frame)
     let out: Vec<Vec<u8>> = Vec.new()
@@ -410,9 +412,12 @@ priv fn Exchange.headers(mut e: Exchange, block: Vec<u8>, flags: u8, is_last: bo
     let encoding = ""
     let location: Option<str> = .None
     let cookies: Vec<str> = Vec.new()
+    let fields: Vec<(str, str)> = Vec.new()
     for header in headers {
+        let name = std.text.from_utf8_lossy(header.name)
         let value = std.text.from_utf8_lossy(header.value)
-        match std.text.from_utf8_lossy(header.name) {
+        if !name.starts_with(":") { fields.push((name.clone(), value.clone())) }
+        match name {
             ":status" => {
                 if status != 0 { fail blood_tls.Failed { why: "malformed status" } }
                 status = read_status(header.value)?
@@ -433,6 +438,7 @@ priv fn Exchange.headers(mut e: Exchange, block: Vec<u8>, flags: u8, is_last: bo
     e.status = status
     e.location = location
     e.cookies = cookies
+    e.fields = fields
     if is_moving && !is_last {
         write_frame(RESET, 0, e.stream, [0, 0, 0, 8], mut e.parting)
         e.is_dropped = true
@@ -458,7 +464,7 @@ priv fn Exchange.finish(mut e: Exchange) -> blood_tls.http.Response fails { bloo
         fail blood_tls.Failed { why: "response cut short" }
     }
     let body = std.mem.take(mut e.body)
-    blood_tls.http.Response { status: e.status, location: e.location.clone(), cookies: e.cookies.clone(), body: blood_tls.http.unpack(e.encoding, move body)? }
+    blood_tls.http.Response { status: e.status, headers: std.mem.take(mut e.fields), location: e.location.clone(), cookies: e.cookies.clone(), body: blood_tls.http.unpack(e.encoding, move body)? }
 }
 
 priv fn without_padding(flags: u8, body: [u8]) -> [u8] from { body } fails { blood_tls.Failed } {

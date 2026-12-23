@@ -34,7 +34,21 @@ pub fn is_move(status: u64) -> bool {
     status == 301 || status == 302 || status == 303 || status == 307 || status == 308
 }
 
-pub fn headers(browser: blood_tls.hello.Browser, is_redirected: bool) -> Vec<(str, str)> {
+pub fn headers(browser: blood_tls.hello.Browser, is_redirected: bool, extra: Vec<(str, str)> = []) -> Vec<(str, str)> {
+    let out = standard_headers(browser, is_redirected)
+    for (name, value) in extra {
+        let is_known = false
+        for i in 0..out.len() {
+            if std.text.ascii_lower_str(out[i].0) != std.text.ascii_lower_str(name) { continue }
+            out[i] = (out[i].0.clone(), value.clone())
+            is_known = true
+        }
+        if !is_known { out.push((name.clone(), value.clone())) }
+    }
+    out
+}
+
+priv fn standard_headers(browser: blood_tls.hello.Browser, is_redirected: bool) -> Vec<(str, str)> {
     if browser == .Safari { return SAFARI.to_vec() }
     let first: u64 = if is_redirected { 3 } else { 0 }
     let out: Vec<(str, str)> = Vec.new()
@@ -45,7 +59,7 @@ pub fn headers(browser: blood_tls.hello.Browser, is_redirected: bool) -> Vec<(st
 }
 
 @derive(Eq)
-pub struct Response { pub status: u64, pub location: Option<str>, pub cookies: Vec<str> = [], pub body: Vec<u8>, pub stays_open: bool = false }
+pub struct Response { pub status: u64, pub headers: Vec<(str, str)> = [], pub location: Option<str>, pub cookies: Vec<str> = [], pub body: Vec<u8>, pub stays_open: bool = false }
 
 @derive(Eq)
 pub struct Url { pub is_secure: bool = true, pub host: str, pub port: u16, pub path: str }
@@ -158,10 +172,10 @@ pub fn follow(url: str, location: str) -> str {
     "${before(full, "?")}/?${after(full, "?")}"
 }
 
-pub fn request(browser: blood_tls.hello.Browser, target: Url, cookies: str, is_redirected: bool) -> str {
+pub fn request(browser: blood_tls.hello.Browser, target: Url, cookies: str, is_redirected: bool, extra: Vec<(str, str)> = []) -> str {
     let out = "GET ${target.path} HTTP/1.1\r\nHost: ${target.authority()}\r\n"
     if browser == .Chrome { out.push("Connection: keep-alive\r\n") }
-    for (name, value) in headers(browser, is_redirected) {
+    for (name, value) in headers(browser, is_redirected, extra) {
         if name == "Priority" || !target.is_secure && std.text.ascii_lower_str(name).starts_with("sec-") { continue }
         let value = if name == "Accept-Encoding" && !target.is_secure { "gzip, deflate" } else { value.clone() }
         out.push("${name}: ${value}\r\n")
@@ -192,12 +206,14 @@ pub fn parse(received: [u8], is_closed: bool) -> Option<Response> fails { blood_
     let encoding = ""
     let location: Option<str> = .None
     let cookies: Vec<str> = Vec.new()
+    let headers: Vec<(str, str)> = Vec.new()
     for i in 1..lines.len() {
         let .Some(pair) = cut(lines[i], ":") else {
             fail blood_tls.Failed { why: "malformed header" }
         }
         let name = std.text.ascii_lower_str(pair.before)
         let value = pair.after.trim()
+        headers.push((name.clone(), value.clone()))
         if name == "content-length" {
             length = .Some(read_length(value)?)
         } else if name == "transfer-encoding" {
@@ -231,7 +247,7 @@ pub fn parse(received: [u8], is_closed: bool) -> Option<Response> fails { blood_
         }
         if is_whole { body = received[start..end].to_vec() }
     }
-    if is_whole { return .Some(Response { status, location, cookies, body: unpack(encoding, move body)?, stays_open }) }
+    if is_whole { return .Some(Response { status, headers, location, cookies, body: unpack(encoding, move body)?, stays_open }) }
     if is_closed { fail blood_tls.Failed { why: "response cut short" } }
     if received.len() > 2 * MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
     .None
