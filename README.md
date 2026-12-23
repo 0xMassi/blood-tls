@@ -11,11 +11,11 @@ A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMas
     blood build -o blood-tls
     ./blood-tls https://example.com/ body.html
 
-It prints `url,dns,connect,tls,ttfb,total,status`, times in milliseconds. On failure the status is `000`, the reason goes to stderr and the exit code is 1. `SSL_CERT_FILE` replaces the system's trusted authorities.
+It prints `url,dns,connect,tls,ttfb,total,status`, times in milliseconds. It follows up to 20 redirects and prints one line for each address. On failure the status is `000`, the reason goes to stderr and the exit code is 1. `SSL_CERT_FILE` replaces the system's trusted authorities.
 
     blood test
 
-runs the 61 tests, which use published vectors for the cryptography and scripted servers for the protocol.
+runs the 62 tests, which use published vectors for the cryptography and scripted servers for the protocol.
 
 ## What it does
 
@@ -31,10 +31,10 @@ Sockets, DNS, gzip, deflate and zstd come from Blood's standard library. The res
 rattle-tls has these and blood-tls does not:
 
 - **Revocation.** It accepts a revoked certificate.
-- Session resumption, redirects, cookies and connection reuse
+- Session resumption, cookies and connection reuse. Each redirect opens a new connection, and one to plain `http://` ends in an error.
 - The Safari profile, and Chrome's timing of read reports on large downloads
 
-I have not compared its ClientHello with a real Chrome capture, and I have not checked the cryptography for timing leaks.
+I have not checked the cryptography for timing leaks.
 
 ## Benchmark against Rust (2026-12-23, Apple M4 Pro, Blood 0.0.20, rustc 1.94.0)
 
@@ -93,6 +93,16 @@ One known difference in the source: Rust multiplies big numbers through `u128`, 
 | httpbin.org | 114.3 / 114.8 | 125.6 / 124.4 | 114.2 / 114.4 |
 
 The gaps change sign from site to site and between runs, so treat them as network noise. The Rust client's revocation step falls outside these three columns.
+
+## Sites that judge the client (2026-12-23, home connection)
+
+    bench/hard.py PATH_TO_RATTLE_TLS
+
+asks the 18 sites from rattle-tls's `bench/hard.txt` twice with curl, the Rust client and this one, and writes `bench/hard.csv`.
+
+Blood gets the page from the same 12 sites as Rust. Both get only a JavaScript challenge from adidas and amazon, and a refusal from etsy, g2, glassdoor and reuters. leboncoin refused each client once in this run, after many visits in the same hour.
+
+tls.peet.ws reports the same JA4 (`t13d1517h2_8daaf6152771_cb7bf5808d99`), peetprint and HTTP/2 fingerprint for both clients. rattle-tls recorded the same three from a real Chrome 158.
 
 ## Notes on Blood 0.0.20
 

@@ -35,7 +35,7 @@ priv fn whole(input: [u8]) -> Option<Option<blood_tls.http.Response>> {
 }
 
 priv fn page(body: [u8]) -> Option<Option<blood_tls.http.Response>> {
-    .Some(.Some(blood_tls.http.Response { status: 200, body: body.to_vec() }))
+    .Some(.Some(blood_tls.http.Response { status: 200, location: .None, body: body.to_vec() }))
 }
 
 priv fn accepted() -> Vec<(Vec<u8>, str)> {
@@ -169,7 +169,7 @@ test "http2 damaged responses never crash" {
 }
 
 test "http2 request is chromes" {
-    let sent = request("localhost:18450", "/some/path?q=1")?
+    let sent = request("localhost:18450", "/some/path?q=1", false)?
     assert sent.len() == 2
     assert sent[0].len() == 70
     let all = sent[0].clone()
@@ -177,7 +177,7 @@ test "http2 request is chromes" {
     assert blood_tls.testing.hex(all) == "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a00001804000000000000010001000000020000000000040060000000060004000000000408000000000000ef00010001dd01250000000180000000ff82418ba0e41d139d09b8179a6c1f87048b6107a4ac5634cffe76803f40874148b1275ad1ffb8fe6f4f61e935b4ff3f7de0fe42dbdfcfd29fce93a57858bb60ea93f9fbef07f226bf9fa53f9c473cd4154bd3d87a4bfcfdf783f90b6f7f3f408b4148b1275ad1ad49e33505023f30408d4148b1275ad1ad5d034ca7b29f07226d61634f53224092b6b9ac1c8558d520a4b6c2ad617b5a54251f01317ad9d07f66a281b0dae053fad0321aa49d13fda992a49685340c8a6adca7e28104416e277fb521aeba0bc8b1e632586d975765c53facd8f7e8cff4a506ea5531149d4ffda97a7b0f49580b6f2e05c0b814dc394761986d975765cf53ec497ca589d34d1f43aeba0c41a4c7a98f33a69a3fdf9a68fa1d75d0620d263d4c79a68fbed00177fe8d48e62b1d3cd1f46a4731581f734bf46a473158f058ebfa352398ac0ebaa6faf963e7efb4005defa1d75d0620d263d4c20d35459162f924e3aa62fdf782367efb4005dd408a4148b4a549275906497f83a8f517408a4148b4a549275a93c85f86a87dcd30d25f408a4148b4a549275ad416cf023f31408a4148b4a549275a42a13f8690e4b692d49f50929bd9abfa5242cb40d25fa523b3e94f684c9f518b2d4b70ddf45abefb4005df4086aec31ec327d785b6007d286f"
     let long = std.bytes.to_str(blood_tls.testing.repeated(33, MAX_FRAME))?
     let is_refused = try {
-        let _ = request("a.b", long)?
+        let _ = request("a.b", long, false)?
         false
     } catch { blood_tls.Failed { .. } => true }
     assert is_refused

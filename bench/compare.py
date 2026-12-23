@@ -58,7 +58,7 @@ def primitives():
 def fetch(client, url, trust=None):
     extra = {"SSL_CERT_FILE": str(trust)} if trust else {}
     done = subprocess.run([work / client, url, os.devnull], capture_output=True, text=True, env={**environment, **extra})
-    cells = done.stdout.strip().split(",")
+    cells = (done.stdout.strip().splitlines() or ["000"])[-1].split(",")
     if cells[-1] == "000":
         return None, done.stderr.strip()
     names = ["dns", "connect", "tls", "ttfb", "total"]

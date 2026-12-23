@@ -2,7 +2,7 @@ namespace blood_tls.http
 
 pub const MAX_BODY: u64 = 67108864
 
-pub const HEADERS: [(str, str); 12] = [
+priv const HEADERS: [(str, str); 12] = [
     ("sec-ch-ua", "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\""),
     ("sec-ch-ua-mobile", "?0"),
     ("sec-ch-ua-platform", "\"macOS\""),
@@ -17,8 +17,21 @@ pub const HEADERS: [(str, str); 12] = [
     ("Accept-Language", "en-US,en;q=0.9"),
 ]
 
+pub fn is_move(status: u64) -> bool {
+    status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+}
+
+pub fn headers(is_redirected: bool) -> Vec<(str, str)> {
+    let first: u64 = if is_redirected { 3 } else { 0 }
+    let out: Vec<(str, str)> = Vec.new()
+    for i in first..10 { out.push(HEADERS[i].clone()) }
+    for i in 0..first { out.push(HEADERS[i].clone()) }
+    for i in 10..12 { out.push(HEADERS[i].clone()) }
+    out
+}
+
 @derive(Eq)
-pub struct Response { pub status: u64, pub body: Vec<u8> }
+pub struct Response { pub status: u64, pub location: Option<str>, pub body: Vec<u8> }
 
 @derive(Eq)
 pub struct Url { pub host: str, pub port: u16, pub path: str }
@@ -47,9 +60,42 @@ pub fn split_url(url: str) -> Url fails { blood_tls.Failed } {
     Url { host: host.clone(), port: port.to_u16(), path: path.clone() }
 }
 
-pub fn request(authority: str, path: str) -> str {
+pub fn follow(url: str, location: str) -> str {
+    let digits = "0123456789ABCDEF"
+    let target = ""
+    for byte in std.bytes.of_str(before(location, "#").trim()) {
+        if byte > 32 && byte < 127 {
+            target.push_byte(byte)
+        } else {
+            target.push_byte(37)
+            target.push_byte(digits.byte((byte >> 4).to_u64()))
+            target.push_byte(digits.byte((byte & 15).to_u64()))
+        }
+    }
+    let site = before(before(after(url, "://"), "/"), "?")
+    let path = before(after(url, site), "?")
+    let scheme = before(target, "://")
+    let full = if scheme != target && !scheme.contains("/") && !scheme.contains("?") {
+        target.clone()
+    } else if target.starts_with("//") {
+        "https:${target}"
+    } else if target.starts_with("/") {
+        "https://${site}${target}"
+    } else if target == "" || target.starts_with("?") {
+        "https://${site}${path}${target}"
+    } else {
+        let folder = path.len()
+        while folder > 0 && path.byte(folder - 1) != 47 { folder -= 1 }
+        "https://${site}${if folder == 0 { "/" } else { std.text.from_utf8_lossy(path[0..folder]) }}${target}"
+    }
+    let host = before(after(full, "://"), "/")
+    if !host.contains("?") { return full }
+    "${before(full, "?")}/?${after(full, "?")}"
+}
+
+pub fn request(authority: str, path: str, is_redirected: bool) -> str {
     let out = "GET ${path} HTTP/1.1\r\nHost: ${authority}\r\nConnection: keep-alive\r\n"
-    for (name, value) in HEADERS { out.push("${name}: ${value}\r\n") }
+    for (name, value) in headers(is_redirected) { out.push("${name}: ${value}\r\n") }
     out.push("\r\n")
     out
 }
@@ -71,6 +117,7 @@ pub fn parse(received: [u8], is_closed: bool) -> Option<Response> fails { blood_
     let length: Option<u64> = .None
     let is_chunked = false
     let encoding = ""
+    let location: Option<str> = .None
     for i in 1..lines.len() {
         let .Some(pair) = cut(lines[i], ":") else {
             fail blood_tls.Failed { why: "malformed header" }
@@ -83,6 +130,8 @@ pub fn parse(received: [u8], is_closed: bool) -> Option<Response> fails { blood_
             is_chunked = std.text.ascii_lower_str(value) == "chunked"
         } else if name == "content-encoding" {
             encoding = std.text.ascii_lower_str(value)
+        } else if name == "location" && location is .None {
+            location = .Some(value)
         }
     }
     if status == 204 || status == 304 {
@@ -102,7 +151,7 @@ pub fn parse(received: [u8], is_closed: bool) -> Option<Response> fails { blood_
         }
         if is_whole { body = received[start..end].to_vec() }
     }
-    if is_whole { return .Some(Response { status, body: unpack(encoding, move body)? }) }
+    if is_whole { return .Some(Response { status, location, body: unpack(encoding, move body)? }) }
     if is_closed { fail blood_tls.Failed { why: "response cut short" } }
     if received.len() > 2 * MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
     .None
@@ -142,6 +191,14 @@ pub fn unpack(encoding: str, move body: Vec<u8>) -> Vec<u8> fails { blood_tls.Fa
 
 priv fn cut(text: str, at: str) -> Option<std.text.Pair> {
     try { .Some(std.text.split_once(text, at)?) } catch { std.NotFound {} => .None }
+}
+
+priv fn before(text: str, at: str) -> str {
+    if cut(text, at) is .Some(pair) { pair.before } else { text.clone() }
+}
+
+priv fn after(text: str, at: str) -> str {
+    if cut(text, at) is .Some(pair) { pair.after } else { "" }
 }
 
 priv fn read_status(line: str) -> u64 fails { blood_tls.Failed } {
