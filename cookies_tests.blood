@@ -30,6 +30,18 @@ test "cookies go back where they belong" {
     assert jar.header("www.shop.com", "/a") == "long=1"
 }
 
+test "cookies marked secure stay off plain connections" {
+    let jar = Jar.new()
+    jar.keep("both=1", "a.b", "/", NOW, false)
+    jar.keep("never=1; Secure", "a.b", "/", NOW, false)
+    jar.keep("safe=1; Secure", "a.b", "/", NOW)
+    assert jar.header("a.b", "/", false) == "both=1"
+    assert jar.header("a.b", "/") == "both=1; safe=1"
+    jar.keep("safe=stolen", "a.b", "/", NOW, false)
+    jar.keep("safe=; Max-Age=0", "a.b", "/", NOW, false)
+    assert jar.header("a.b", "/") == "both=1; safe=1"
+}
+
 test "cookies expire on their date" {
     for (date, is_kept) in [
         ("Thu, 17 Dec 2026 00:00:00 GMT", false),

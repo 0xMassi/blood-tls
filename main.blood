@@ -24,7 +24,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
         let _ = args.try_remove(0)
     }
     if args.len() < 1 || args.len() > 2 {
-        std.sys.Stdio.eprintln("usage: blood_tls [--safari] https://host[:port]/path [file for the body]")
+        std.sys.Stdio.eprintln("usage: blood_tls [--safari] http[s]://host[:port]/path [file for the body]")
         return 2
     }
     let trust = try { blood_tls.roots.load()? } catch {
@@ -62,7 +62,7 @@ priv fn report(url: str, steps: Vec<u64>, status: u64) needs { std.sys.Stdio } f
 }
 
 priv fn travel(mut trip: Trip) -> Option<blood_tls.http.Response> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Failed, std.sys.IoError } {
-    let target = blood_tls.http.split_url(trip.url, "https://", 443)?
+    let target = blood_tls.http.split_url(trip.url)?
     let entropy = blood_tls.hello.Entropy {
         random: random(32)?,
         session: random(32)?,
@@ -81,7 +81,11 @@ priv fn travel(mut trip: Trip) -> Option<blood_tls.http.Response> needs { std.sy
     defer std.sys.Net.close_quiet(move fd)
     steps.push(std.sys.Clock.now())
     provide { blood_tls.tls.Socket(fd, PATIENCE) } {
-        let tls = blood_tls.tls.Tls.connect(trip.browser, target.host, entropy, trip.trust, offer)?
+        let tls = if target.is_secure {
+            blood_tls.tls.Tls.connect(trip.browser, target.host, entropy, trip.trust, offer)?
+        } else {
+            blood_tls.tls.Tls.plain()
+        }
         steps.push(std.sys.Clock.now())
         blood_tls.revocation.check(tls.links, tls.staple, blood_tls.roots.now())?
         steps.push(std.sys.Clock.now())
@@ -95,7 +99,7 @@ priv fn travel(mut trip: Trip) -> Option<blood_tls.http.Response> needs { std.sy
                 }
             }
             steps.push(std.sys.Clock.now())
-            for line in response.cookies { trip.jar.keep(line, target.host, target.path, trip.trust.now) }
+            for line in response.cookies { trip.jar.keep(line, target.host, target.path, trip.trust.now, target.is_secure) }
             trip.keep_tickets(mut tls, target)
             trip.hops += 1
             report(trip.url, steps, response.status)?
@@ -104,10 +108,10 @@ priv fn travel(mut trip: Trip) -> Option<blood_tls.http.Response> needs { std.sy
             trip.url = blood_tls.http.follow(trip.url, location)
             let stays_open = if tls.speaks_http2 { !exchange.is_closing } else { response.stays_open }
             if !stays_open || trip.browser != .Chrome || trip.hops == MAX_HOPS { return .None }
-            let next = try { blood_tls.http.split_url(trip.url, "https://", 443)? } catch { blood_tls.Failed { .. } => return .None }
+            let next = try { blood_tls.http.split_url(trip.url)? } catch { blood_tls.Failed { .. } => return .None }
             let is_open = is_alive(mut tls, mut exchange)
             trip.keep_tickets(mut tls, target)
-            if !is_open || next.host != target.host || next.port != target.port { return .None }
+            if !is_open || next.is_secure != target.is_secure || next.host != target.host || next.port != target.port { return .None }
             target = next
             is_reused = true
             steps = Vec.filled(5, std.sys.Clock.now())
@@ -135,10 +139,10 @@ priv fn Trip.take_ticket(mut t: Trip, target: blood_tls.http.Url, now: u64) -> O
 }
 
 priv fn ask(trip: Trip, mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http2.Exchange, target: blood_tls.http.Url, mut steps: Vec<u64>) -> blood_tls.http.Response needs { blood_tls.tls.Wire, std.sys.Clock } fails { Failed } {
-    let cookies = trip.jar.header(target.host, target.path)
+    let cookies = trip.jar.header(target.host, target.path, target.is_secure)
     let is_redirected = trip.hops > 0
     if !tls.speaks_http2 {
-        tls.write([std.bytes.of_str(blood_tls.http.request(trip.browser, target.authority(), target.path, cookies, is_redirected))])?
+        tls.write([std.bytes.of_str(blood_tls.http.request(trip.browser, target, cookies, is_redirected))])?
         let received: Vec<u8> = Vec.new()
         loop {
             let part = tls.read()?

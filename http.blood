@@ -48,15 +48,21 @@ pub fn headers(browser: blood_tls.hello.Browser, is_redirected: bool) -> Vec<(st
 pub struct Response { pub status: u64, pub location: Option<str>, pub cookies: Vec<str> = [], pub body: Vec<u8>, pub stays_open: bool = false }
 
 @derive(Eq)
-pub struct Url { pub host: str, pub port: u16, pub path: str }
+pub struct Url { pub is_secure: bool = true, pub host: str, pub port: u16, pub path: str }
 
-pub fn Url.authority(u: Url) -> str { if u.port == 443 { u.host.clone() } else { "${u.host}:${u.port}" } }
+pub fn Url.authority(u: Url) -> str {
+    if u.port == standard_port(u.is_secure) { u.host.clone() } else { "${u.host}:${u.port}" }
+}
 
-pub fn split_url(url: str, scheme: str, standard: u64) -> Url fails { blood_tls.Failed } {
-    let bad = blood_tls.Failed { why: "not a plain ${scheme} URL" }
+priv fn standard_port(is_secure: bool) -> u64 { if is_secure { 443 } else { 80 } }
+
+pub fn split_url(url: str) -> Url fails { blood_tls.Failed } {
+    let bad = blood_tls.Failed { why: "not a plain https:// or http:// URL" }
     for i in 0..url.len() {
         if url.byte(i) <= 32 || url.byte(i) >= 127 { fail bad }
     }
+    let is_secure = url.starts_with("https://")
+    let scheme = if is_secure { "https://" } else { "http://" }
     if !url.starts_with(scheme) { fail bad }
     let rest = std.text.from_utf8_lossy(url[scheme.len()..url.len()])
     let host = rest.clone()
@@ -65,13 +71,13 @@ pub fn split_url(url: str, scheme: str, standard: u64) -> Url fails { blood_tls.
         host = pair.before
         path = "/${pair.after}"
     }
-    let port: u64 = standard
+    let port: u64 = standard_port(is_secure)
     if cut(host, ":") is .Some(pair) {
         host = pair.before
         port = try { std.text.parse_u64(pair.after)? } catch { _ => fail bad }
     }
     if host == "" || host.contains("@") || port > 65535 { fail bad }
-    Url { host: host.clone(), port: port.to_u16(), path: path.clone() }
+    Url { is_secure, host: std.text.ascii_lower_str(host), port: port.to_u16(), path: path.clone() }
 }
 
 pub fn resolve(target: Url) -> Vec<std.sys.SocketAddr> needs { std.sys.Dns } fails { blood_tls.Failed } {
@@ -94,7 +100,8 @@ pub fn dial(addresses: Vec<std.sys.SocketAddr>) -> std.os.Fd needs { std.sys.Net
 }
 
 pub fn download(url: str, question: Option<Vec<u8>>) -> Vec<u8> needs { std.sys.Net, std.sys.Dns, std.sys.Poll } fails { blood_tls.Failed } {
-    let target = split_url(url, "http://", 80)?
+    let target = split_url(url)?
+    if target.is_secure { fail blood_tls.Failed { why: "not a plain http:// URL" } }
     let fd = dial(resolve(target)?)?
     defer std.sys.Net.close_quiet(move fd)
     let message: Vec<u8> = Vec.new()
@@ -129,32 +136,35 @@ pub fn follow(url: str, location: str) -> str {
             target.push_byte(digits.byte((byte & 15).to_u64()))
         }
     }
+    let base = before(url, "://")
     let site = before(before(after(url, "://"), "/"), "?")
     let path = before(after(url, site), "?")
     let scheme = before(target, "://")
     let full = if scheme != target && !scheme.contains("/") && !scheme.contains("?") {
         target.clone()
     } else if target.starts_with("//") {
-        "https:${target}"
+        "${base}:${target}"
     } else if target.starts_with("/") {
-        "https://${site}${target}"
+        "${base}://${site}${target}"
     } else if target == "" || target.starts_with("?") {
-        "https://${site}${path}${target}"
+        "${base}://${site}${path}${target}"
     } else {
         let folder = path.len()
         while folder > 0 && path.byte(folder - 1) != 47 { folder -= 1 }
-        "https://${site}${if folder == 0 { "/" } else { std.text.from_utf8_lossy(path[0..folder]) }}${target}"
+        "${base}://${site}${if folder == 0 { "/" } else { std.text.from_utf8_lossy(path[0..folder]) }}${target}"
     }
     let host = before(after(full, "://"), "/")
     if !host.contains("?") { return full }
     "${before(full, "?")}/?${after(full, "?")}"
 }
 
-pub fn request(browser: blood_tls.hello.Browser, authority: str, path: str, cookies: str, is_redirected: bool) -> str {
-    let out = "GET ${path} HTTP/1.1\r\nHost: ${authority}\r\n"
+pub fn request(browser: blood_tls.hello.Browser, target: Url, cookies: str, is_redirected: bool) -> str {
+    let out = "GET ${target.path} HTTP/1.1\r\nHost: ${target.authority()}\r\n"
     if browser == .Chrome { out.push("Connection: keep-alive\r\n") }
     for (name, value) in headers(browser, is_redirected) {
-        if name != "Priority" { out.push("${name}: ${value}\r\n") }
+        if name == "Priority" || !target.is_secure && std.text.ascii_lower_str(name).starts_with("sec-") { continue }
+        let value = if name == "Accept-Encoding" && !target.is_secure { "gzip, deflate" } else { value.clone() }
+        out.push("${name}: ${value}\r\n")
     }
     if cookies != "" { out.push("Cookie: ${cookies}\r\n") }
     if browser == .Safari { out.push("Connection: keep-alive\r\n") }

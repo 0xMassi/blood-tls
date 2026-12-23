@@ -4,18 +4,18 @@ priv const MONTHS: [str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul",
 priv const MAX_COOKIES: u64 = 200
 priv const MAX_COOKIE: u64 = 4096
 
-struct Cookie { name: str, value: str, domain: str, path: str, is_shared: bool }
+struct Cookie { name: str, value: str, domain: str, path: str, is_shared: bool, is_secure: bool }
 
 pub struct Jar { cookies: Vec<Cookie> }
 
 pub fn Jar.new() -> Jar { Jar { cookies: [] } }
 
-pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64) {
+pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64, is_secure: bool = true) {
     let parts = std.text.split(line, ";")
     let (name, value) = halves(parts[0])
     if name == "" || !parts[0].contains("=") || line.len() > MAX_COOKIE || !is_printable(line) { return }
     let host = std.text.ascii_lower_str(host)
-    let cookie = Cookie { name, value, domain: host.clone(), path: folder(path), is_shared: false }
+    let cookie = Cookie { name, value, domain: host.clone(), path: folder(path), is_shared: false, is_secure: false }
     let is_expired = false
     let has_age = false
     for i in 1..parts.len() {
@@ -30,6 +30,7 @@ pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64) {
                 cookie.domain = domain
                 cookie.is_shared = true
             }
+            "secure" => cookie.is_secure = true
             "path" => { if value.starts_with("/") { cookie.path = value } }
             "max-age" => {
                 let age: Option<i64> = try { .Some(std.num.parse_i64(value)?) } catch { _ => .None }
@@ -42,9 +43,11 @@ pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64) {
             _ => {}
         }
     }
+    if cookie.is_secure && !is_secure { return }
     for i in 0..j.cookies.len() {
         let old = j.cookies[i]
         if old.name == cookie.name && old.domain == cookie.domain && old.path == cookie.path {
+            if old.is_secure && !is_secure { return }
             let _ = j.cookies.try_remove(i)
             break
         }
@@ -52,11 +55,12 @@ pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64) {
     if !is_expired && j.cookies.len() < MAX_COOKIES { j.cookies.push(cookie) }
 }
 
-pub fn Jar.header(j: Jar, host: str, path: str) -> str {
+pub fn Jar.header(j: Jar, host: str, path: str, is_secure: bool = true) -> str {
     let host = std.text.ascii_lower_str(host)
     let path = std.text.split(path, "?")[0].clone()
     let chosen: Vec<(u64, str)> = Vec.new()
     for cookie in j.cookies {
+        if cookie.is_secure && !is_secure { continue }
         let is_for_host = host == cookie.domain || cookie.is_shared && is_within(host, cookie.domain)
         if is_for_host && is_below(path, cookie.path) { chosen.push((cookie.path.len(), "${cookie.name}=${cookie.value}")) }
     }
