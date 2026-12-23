@@ -1,6 +1,7 @@
 namespace blood_tls
 
 priv const MAX_HOPS: u64 = 20
+priv const PATIENCE: u64 = 20000000000
 
 struct Visit { response: blood_tls.http.Response, steps: Vec<u64> }
 
@@ -19,7 +20,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
     for hop in 0..MAX_HOPS {
         let visit = try { fetch(browser, url, hop > 0)? } catch {
             blood_tls.Failed { why } => {
-                std.sys.Stdio.write_out("${url},,,,,,000\n")?
+                std.sys.Stdio.write_out("${url},,,,,,,000\n")?
                 std.sys.Stdio.eprintln("${url}: ${why}")
                 return 1
             }
@@ -38,7 +39,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
 
 priv fn report(url: str, visit: Visit) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let line = url.clone()
-    for (from, to) in [(0u64, 1u64), (1u64, 2u64), (2u64, 3u64), (3u64, 4u64), (0u64, 5u64)] {
+    for (from, to) in [(0u64, 1u64), (1u64, 2u64), (2u64, 3u64), (3u64, 4u64), (4u64, 5u64), (0u64, 6u64)] {
         line.push(",")
         line.push_f64_trimmed((visit.steps[to] - visit.steps[from]).to_f64() / 1000000.0, 3)
     }
@@ -46,7 +47,7 @@ priv fn report(url: str, visit: Visit) needs { std.sys.Stdio } fails { std.sys.I
 }
 
 priv fn fetch(browser: blood_tls.hello.Browser, url: str, is_redirected: bool) -> Visit needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Failed } {
-    let target = blood_tls.http.split_url(url)?
+    let target = blood_tls.http.split_url(url, "https://", 443)?
     let trust = blood_tls.roots.load()?
     let entropy = blood_tls.hello.Entropy {
         random: random()?,
@@ -59,15 +60,15 @@ priv fn fetch(browser: blood_tls.hello.Browser, url: str, is_redirected: bool) -
         kem_point: random()?,
     }
     let steps: Vec<u64> = [std.sys.Clock.now()]
-    let addresses = try { std.sys.SocketAddr.from_dns(std.sys.Dns.resolve(target.host)?, target.port)? } catch {
-        _ => fail Failed { why: "DNS: no address" }
-    }
+    let addresses = blood_tls.http.resolve(target)?
     steps.push(std.sys.Clock.now())
-    let fd = dial(addresses)?
+    let fd = blood_tls.http.dial(addresses)?
     defer std.sys.Net.close_quiet(move fd)
     steps.push(std.sys.Clock.now())
-    provide { blood_tls.tls.Socket(fd) } {
+    provide { blood_tls.tls.Socket(fd, PATIENCE) } {
         let tls = blood_tls.tls.Tls.connect(browser, target.host, entropy, trust)?
+        steps.push(std.sys.Clock.now())
+        blood_tls.revocation.check(tls.links, tls.staple, blood_tls.roots.now())?
         steps.push(std.sys.Clock.now())
         let response = ask(browser, mut tls, target, is_redirected, mut steps)?
         steps.push(std.sys.Clock.now())
@@ -81,7 +82,7 @@ priv fn ask(browser: blood_tls.hello.Browser, mut tls: blood_tls.tls.Tls, target
         let received: Vec<u8> = Vec.new()
         loop {
             let part = tls.read()?
-            if steps.len() == 4 { steps.push(std.sys.Clock.now()) }
+            if steps.len() == 5 { steps.push(std.sys.Clock.now()) }
             if part is .Some(bytes) { received.push_bytes(bytes) }
             if blood_tls.http.parse(received, part is .None)? is .Some(response) { return response }
         }
@@ -93,23 +94,10 @@ priv fn ask(browser: blood_tls.hello.Browser, mut tls: blood_tls.tls.Tls, target
         let now = std.sys.Clock.now()
         let reply: Vec<u8> = Vec.new()
         let response = exchange.take(part, mut reply)?
-        if exchange.status != 0 && steps.len() == 4 { steps.push(now) }
+        if exchange.status != 0 && steps.len() == 5 { steps.push(now) }
         if response is .Some(done) { return done }
         if reply.len() > 0 { tls.write([reply])? }
     }
-}
-
-priv fn dial(addresses: Vec<std.sys.SocketAddr>) -> std.os.Fd needs { std.sys.Net } fails { Failed } {
-    let why = "no address"
-    for address in addresses {
-        return try { std.sys.Net.connect(address, .Some(std.os.Timespec { sec: 5, nsec: 0 }))? } catch {
-            std.sys.IoError { kind, .. } => {
-                why = "${kind}"
-                continue
-            }
-        }
-    }
-    fail Failed { why: "connect: ${why}" }
 }
 
 priv fn random() -> Vec<u8> needs { std.sys.Random } fails { Failed } {

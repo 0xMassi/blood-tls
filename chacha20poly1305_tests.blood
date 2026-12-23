@@ -6,14 +6,14 @@ test "chacha20poly1305 rfc 8439" {
     let extra = blood_tls.testing.unhex("50515253c0c1c2c3c4c5c6c7")
     let data = blood_tls.testing.bytes("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
     let tag = seal(key, nonce, extra, mut data)
-    assert blood_tls.testing.hex(data) == "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116"
-    assert blood_tls.testing.hex(tag) == "1ae10b594f09e26a7e902ecbd0600691"
+    assert blood_tls.hex(data) == "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116"
+    assert blood_tls.hex(tag) == "1ae10b594f09e26a7e902ecbd0600691"
     let wrong = tag
     wrong[15] ^= 1
     assert !open(key, nonce, extra, mut data, wrong)
-    assert blood_tls.testing.hex(data) == "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116"
+    assert blood_tls.hex(data) == "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116"
     assert open(key, nonce, extra, mut data, tag)
-    assert blood_tls.testing.hex(data) == blood_tls.testing.hex("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
+    assert blood_tls.hex(data) == blood_tls.hex("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
 }
 
 test "chacha20poly1305 every length to 200" {
@@ -24,5 +24,5 @@ test "chacha20poly1305 every length to 200" {
         all.push_bytes(data)
         all.push_bytes(tag)
     }
-    assert blood_tls.testing.hex(blood_tls.sha256.digest(all.view_of())) == "202493592ae773193e350d130d6f0dc1b0e9a3b139eefb39ed41ed3544a9dc2b"
+    assert blood_tls.hex(blood_tls.sha256.digest(all.view_of())) == "202493592ae773193e350d130d6f0dc1b0e9a3b139eefb39ed41ed3544a9dc2b"
 }

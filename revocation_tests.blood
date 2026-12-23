@@ -1,0 +1,63 @@
+namespace blood_tls.revocation
+
+priv const KEY: str = "301306072a8648ce3d020106082a8648ce3d03010703420004b3100b4c93a2ae9e4b1795a4fd396b5647bd081bde68e9372fd242bae8706685c421af366da1a38b9d4be69515ed541d8f21e6ed5f678ec4d06609af30b84421"
+priv const ANSWER: str = "3081fb0a0100a081f53081f206092b06010505073001010481e43081e1308187a10e300c310a300806035504030c0161180f32303236313231383231353735335a30643062303a300906052b0e03021a050004148f126d039e5e8e8760faa22ee0ea0404962969a5041492b7106359f8bb8c2a003350ae6b52004b437b2e0201058000180f32303236313231383231353735335aa011180f32303236313232333231353735335a300a06082a8648ce3d040302034900304602210085796479f3e54110913796a75efa8f82810a068f09b892a9777bb624e6da4039022100a8e9a8651170f4137978e7ae241f0c9959c839c876748d1c197607d94a9b7bf2"
+priv const LIST: str = "3081b83061020101300a06082a8648ce3d040302300c310a300806035504030c0161170d3236313231383231353735335a170d3236313232333231353735335a30143012020106170d3230303130313030303030305aa00e300c300a0603551d140403020101300a06082a8648ce3d040302034700304402201452fcb01a6d16ead2641ebaa6c24819078758d250d16bf37cd1d53f336936070220365d8d2104e3dbed518579e54196e01803aacd14db1c7d69438fffb596ae0d61"
+priv const NOW: i64 = 1797631073
+
+priv fn link(serial: u8, name: u8) -> blood_tls.x509.Link {
+    let issuer = blood_tls.testing.unhex("300c310a300806035504030c01")
+    issuer.push(name)
+    blood_tls.x509.Link {
+        serial: [serial],
+        is_ca: false,
+        lifetime: 0,
+        lists: [],
+        responders: [],
+        issuer,
+        key: blood_tls.testing.unhex(KEY),
+        signs_lists: true,
+    }
+}
+
+priv fn verdict(bytes: [u8], is_answer: bool, link: blood_tls.x509.Link, now: i64) -> Option<Status> {
+    try { .Some(judge(bytes, is_answer, link, now)?) } catch { blood_tls.Failed { .. } => .None }
+}
+
+test "revocation answers count only for their certificate" {
+    let answer = blood_tls.testing.unhex(ANSWER)
+    assert verdict(answer, true, link(5, 97), NOW) == .Some(.Good)
+    assert verdict(answer, true, link(6, 97), NOW) == .None
+    assert verdict(answer, true, link(5, 98), NOW) == .None
+    assert verdict(answer, true, link(5, 97), NOW - 86400) == .None
+    assert verdict(answer, true, link(5, 97), NOW + 6 * 86400) == .None
+}
+
+test "revocation lists count only for their authority" {
+    let list = blood_tls.testing.unhex(LIST)
+    assert verdict(list, false, link(5, 97), NOW) == .Some(.Good)
+    assert verdict(list, false, link(6, 97), NOW) == .Some(.Revoked)
+    assert verdict(list, false, link(5, 98), NOW) == .None
+    let mute = link(5, 97)
+    mute.signs_lists = false
+    assert verdict(list, false, mute, NOW) == .None
+}
+
+test "revocation evidence that is damaged is refused" {
+    for (text, is_answer) in [(ANSWER, true), (LIST, false)] {
+        let good = blood_tls.testing.unhex(text)
+        for i in 0..good.len() {
+            assert verdict(good[0..i], is_answer, link(5, 97), NOW) == .None
+            let damaged = good.clone()
+            damaged[i] ^= 1
+            assert verdict(damaged, is_answer, link(5, 97), NOW) == .None
+        }
+    }
+}
+
+test "revocation questions are kept apart" {
+    let five = question(link(5, 97))
+    assert blood_tls.hex(five[five.len() - 3..five.len()]) == "020105"
+    assert file_name("http://a/", .Some(five)) != file_name("http://a/", .Some(question(link(6, 97))))
+    assert file_name("http://a/", .None) != file_name("http://b/", .None)
+}

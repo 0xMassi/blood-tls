@@ -13,16 +13,21 @@ A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMas
 
 `--safari` as the first argument sends Safari 18.4's handshake and headers in place of Chrome's.
 
-It prints `url,dns,connect,tls,ttfb,total,status`, times in milliseconds. It follows up to 20 redirects and prints one line for each address. On failure the status is `000`, the reason goes to stderr and the exit code is 1. `SSL_CERT_FILE` replaces the system's trusted authorities.
+It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseconds. It follows up to 20 redirects and prints one line for each address. On failure the status is `000`, the reason goes to stderr and the exit code is 1. Revocation evidence is kept in `~/.cache/blood-tls` and used for an hour before the client asks again. `SSL_CERT_FILE` replaces the system's trusted authorities.
 
     blood test
 
-runs the 68 tests, which use published vectors for the cryptography and scripted servers for the protocol.
+runs the 74 tests, which use published vectors for the cryptography and scripted servers for the protocol.
+
+    PATH_TO_RATTLE_TLS/client/test_certificates.sh ./blood-tls
+
+runs 57 more cases against real OpenSSL servers: bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 57.
 
 ## What it does
 
 - TLS 1.3 with AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305, over X25519MLKEM768, X25519 and P-256
 - Certificate chains up to a trusted root: signatures, dates, usage and the site's name
+- Revocation, for every certificate below the root: the answer the server staples, then the authority's list, then a question to its OCSP responder. If none of them settles it, the connection fails, unless the certificate names no source and lives a week or less.
 - HTTP/2 with HPACK, HTTP/1.1, and brotli
 - The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser, or of Safari 18.4, tested against recordings of another client that replays it
 
@@ -32,7 +37,6 @@ Sockets, DNS, gzip, deflate and zstd come from Blood's standard library. The res
 
 rattle-tls has these and blood-tls does not:
 
-- **Revocation.** It accepts a revoked certificate.
 - Session resumption, cookies and connection reuse. Each redirect opens a new connection, and one to plain `http://` ends in an error.
 - Chrome's timing of read reports on large downloads
 
@@ -96,7 +100,7 @@ One known difference in the source: Rust multiplies big numbers through `u128`, 
 | rust-lang.org | 14.7 / 15.0 | 21.6 / 21.0 | 16.1 / 16.6 |
 | httpbin.org | 114.3 / 114.8 | 125.6 / 124.4 | 114.2 / 114.4 |
 
-The gaps change sign from site to site and between runs, so treat them as network noise. The Rust client's revocation step falls outside these three columns.
+The gaps change sign from site to site and between runs, so treat them as network noise. I measured before Blood checked revocation; that step falls outside these three columns in both clients. The first visit to a site pays 75 to 310 ms for it on my connection, and later visits 2 to 8 ms.
 
 ## Sites that judge the client (2026-12-23, home connection)
 

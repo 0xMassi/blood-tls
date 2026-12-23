@@ -2,10 +2,10 @@ namespace blood_tls.hkdf
 
 test "hkdf rfc 5869 vectors" {
     let first = extract(.Sha256, blood_tls.testing.counting(0, 13), blood_tls.testing.repeated(0x0b, 22))
-    assert blood_tls.testing.hex(first) == "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"
-    assert blood_tls.testing.hex(expand(.Sha256, first, blood_tls.testing.counting(0xf0, 10), 42)) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+    assert blood_tls.hex(first) == "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"
+    assert blood_tls.hex(expand(.Sha256, first, blood_tls.testing.counting(0xf0, 10), 42)) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
     let second = extract(.Sha256, blood_tls.testing.counting(0x60, 80), blood_tls.testing.counting(0, 80))
-    assert blood_tls.testing.hex(second) == "06a6b88c5853361a06104c9ceb35b45cef760014904671014a193f40c15fc244"
-    assert blood_tls.testing.hex(expand(.Sha256, second, blood_tls.testing.counting(0xb0, 80), 82)) == "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87"
-    assert blood_tls.testing.hex(blood_tls.sha256.digest(expand(.Sha256, blood_tls.testing.repeated(7, 32), "info", 8160))) == "bbb5f84edaeaac97025da57168f1a3b2bd44fd81febd64ebf3f2b0ad54284b72"
+    assert blood_tls.hex(second) == "06a6b88c5853361a06104c9ceb35b45cef760014904671014a193f40c15fc244"
+    assert blood_tls.hex(expand(.Sha256, second, blood_tls.testing.counting(0xb0, 80), 82)) == "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87"
+    assert blood_tls.hex(blood_tls.sha256.digest(expand(.Sha256, blood_tls.testing.repeated(7, 32), "info", 8160))) == "bbb5f84edaeaac97025da57168f1a3b2bd44fd81febd64ebf3f2b0ad54284b72"
 }

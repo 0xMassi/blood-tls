@@ -1,9 +1,9 @@
 namespace blood_tls.sha256
 
 test "sha256 nist vectors" {
-    assert blood_tls.testing.hex(digest("")) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    assert blood_tls.testing.hex(digest("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    assert blood_tls.testing.hex(digest(blood_tls.testing.repeated(97, 1000000))) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+    assert blood_tls.hex(digest("")) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert blood_tls.hex(digest("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert blood_tls.hex(digest(blood_tls.testing.repeated(97, 1000000))) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
 }
 
 test "sha256 every length to 256" {
@@ -13,5 +13,5 @@ test "sha256 every length to 256" {
         for i in 0..n { message.push(((i * 7 + n) % 256).to_u8()) }
         all.update(digest(message))
     }
-    assert blood_tls.testing.hex(all.finish()) == "8c87921c70e710c77b598f6aed63e551969111a288541684ba32dc1203143503"
+    assert blood_tls.hex(all.finish()) == "8c87921c70e710c77b598f6aed63e551969111a288541684ba32dc1203143503"
 }

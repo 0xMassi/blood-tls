@@ -1,0 +1,312 @@
+namespace blood_tls.revocation
+
+priv const SHA1: [u8; 5] = [0x2b, 14, 3, 2, 0x1a]
+priv const SHA256: [u8; 9] = [0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, 1]
+priv const BASIC_ANSWER: [u8; 9] = [0x2b, 6, 1, 5, 5, 7, 0x30, 1, 1]
+priv const LIST_SCOPE: [u8; 3] = [0x55, 0x1d, 28]
+priv const SHORT_LIFE: i64 = 604800
+priv const REFRESH: u64 = 3600
+
+@derive(Copy, Eq, Show)
+pub enum Status { Good, Revoked }
+
+pub fn check(links: Vec<blood_tls.x509.Link>, staple: Option<Vec<u8>>, now: i64) needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { blood_tls.Failed } {
+    for i in 0..links.len() {
+        let ours: Option<Vec<u8>> = if i + 1 == links.len() { staple.clone() } else { .None }
+        if status(links[i], ours, now)? == .Good { continue }
+        if links[i].is_ca { fail blood_tls.Failed { why: "an authority in the chain was revoked" } }
+        fail blood_tls.Failed { why: "certificate was revoked" }
+    }
+}
+
+priv fn status(link: blood_tls.x509.Link, staple: Option<Vec<u8>>, now: i64) -> Status needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { blood_tls.Failed } {
+    let failure = "no source named"
+    if staple is .Some(answer) {
+        return try { judge(answer, true, link, now)? } catch {
+            blood_tls.Failed { why } => {
+                failure = "stapled answer: ${why}"
+                return ask(link, now, failure)?
+            }
+        }
+    }
+    ask(link, now, failure)?
+}
+
+priv fn ask(link: blood_tls.x509.Link, now: i64, earlier: str) -> Status needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { blood_tls.Failed } {
+    let failure = earlier.clone()
+    for url in link.lists {
+        return try { obtain(url, .None, link, now)? } catch {
+            blood_tls.Failed { why } => {
+                failure = "${url}: ${why}"
+                continue
+            }
+        }
+    }
+    for url in link.responders {
+        return try { obtain(url, .Some(question(link)), link, now)? } catch {
+            blood_tls.Failed { why } => {
+                failure = "${url}: ${why}"
+                continue
+            }
+        }
+    }
+    if link.lists.is_empty() && link.responders.is_empty() && link.lifetime <= SHORT_LIFE { return .Good }
+    fail blood_tls.Failed { why: "cannot tell if it was revoked: ${failure}" }
+}
+
+priv fn obtain(url: str, question: Option<Vec<u8>>, link: blood_tls.x509.Link, now: i64) -> Status needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { blood_tls.Failed } {
+    let is_answer = question.is_some()
+    let folder: Option<str> = if std.sys.Env.var("HOME") is .Some(home) { .Some("${home}/.cache/blood-tls") } else { .None }
+    let name = file_name(url, question)
+    let kept: Option<Status> = .None
+    if folder is .Some(place) {
+        let old: Vec<u8> = try { std.sys.Fs.read("${place}/${name}")? } catch { _ => [] }
+        if old.len() > 8 {
+            kept = try { .Some(judge(old[8..old.len()], is_answer, link, now)?) } catch { blood_tls.Failed { .. } => .None }
+            let born = blood_tls.number(old[0..8])
+            if kept is .Some(status) && born <= now.to_u64() && now.to_u64() - born < REFRESH { return status }
+        }
+    }
+    try {
+        let bytes = try { blood_tls.http.download(url, question)? } catch {
+            blood_tls.Failed { .. } => blood_tls.http.download(url, question)?
+        }
+        let now = blood_tls.roots.now()
+        let status = judge(bytes, is_answer, link, now)?
+        if folder is .Some(place) { save(place, name, now, bytes) }
+        status
+    } catch {
+        blood_tls.Failed { why } => {
+            if kept is .Some(status) { return status }
+            fail blood_tls.Failed { why }
+        }
+    }
+}
+
+priv fn save(folder: str, name: str, now: i64, bytes: [u8]) needs { std.sys.Fs } {
+    let all: Vec<u8> = Vec.new()
+    all.push_u64_be(now.to_u64())
+    all.push_bytes(bytes)
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write("${folder}/${name}", all)?
+    } catch { _ => () }
+}
+
+fn file_name(url: str, question: Option<Vec<u8>>) -> str {
+    let key = std.bytes.of_str(url)
+    key.push(0)
+    if question is .Some(bytes) { key.push_bytes(bytes) }
+    blood_tls.hex(blood_tls.sha256.digest(key))
+}
+
+fn judge(bytes: [u8], is_answer: bool, link: blood_tls.x509.Link, now: i64) -> Status fails { blood_tls.Failed } {
+    try { if is_answer { read_answer(bytes, link, now)? } else { read_list(bytes, link, now)? } } catch {
+        blood_tls.der.Malformed {} => fail blood_tls.Failed { why: "malformed revocation data" }
+        blood_tls.Failed { why } => fail blood_tls.Failed { why }
+    }
+}
+
+priv fn read_list(src: [u8], link: blood_tls.x509.Link, now: i64) -> Status fails { blood_tls.Failed, blood_tls.der.Malformed } {
+    let outer = blood_tls.der.Der.new(blood_tls.der.Span.all(src))
+    let parts = outer.inside(src, blood_tls.der.SEQUENCE)?
+    outer.finish()?
+    let signed = blood_tls.x509.read_signed(mut parts, src)?
+    parts.finish()?
+
+    let body = blood_tls.der.Der.new(signed.content)
+    let has_version = body.has(src, blood_tls.der.INTEGER)
+    if has_version {
+        let version = body.expect(src, blood_tls.der.INTEGER)?
+        if version.of(src) != [1] { fail blood_tls.der.Malformed {} }
+    }
+    let again = body.expect(src, blood_tls.der.SEQUENCE)?
+    if again.of(src) != signed.algorithm.of(src) { fail blood_tls.der.Malformed {} }
+    let issuer = body.whole(src, blood_tls.der.SEQUENCE)?
+    let from = blood_tls.x509.read_time(mut body, src)?
+    let until: Option<i64> = .None
+    if body.has(src, 0x17) || body.has(src, 0x18) { until = .Some(blood_tls.x509.read_time(mut body, src)?) }
+    let nothing = blood_tls.der.Span { from: 0, to: 0 }
+    let entries = if body.has(src, blood_tls.der.SEQUENCE) { body.expect(src, blood_tls.der.SEQUENCE)? } else { nothing }
+    let extensions = nothing
+    if has_version && body.has(src, 0xa0) {
+        let wrapper = body.inside(src, 0xa0)?
+        extensions = wrapper.expect(src, blood_tls.der.SEQUENCE)?
+        wrapper.finish()?
+    }
+    body.finish()?
+
+    if issuer.of(src) != link.issuer { fail blood_tls.Failed { why: "list is from another authority" } }
+    check_dates(from, until, now)?
+    if !has_usable_scope(extensions, src, link)? { fail blood_tls.Failed { why: "list does not cover this certificate" } }
+    if !link.signs_lists || !signed.is_by(src, link.key) {
+        fail blood_tls.Failed { why: "list is not signed by the authority" }
+    }
+    find_serial(entries, src, link.serial)?
+}
+
+priv fn has_usable_scope(extensions: blood_tls.der.Span, src: [u8], link: blood_tls.x509.Link) -> bool fails { blood_tls.der.Malformed } {
+    let list = blood_tls.der.Der.new(extensions)
+    let is_usable = true
+    while !list.is_empty() {
+        let extension = blood_tls.x509.read_extension(mut list, src)?
+        if extension.object.of(src) != LIST_SCOPE {
+            if extension.is_critical { is_usable = false }
+            continue
+        }
+        let wrapper = blood_tls.der.Der.new(extension.value)
+        let scope = wrapper.inside(src, blood_tls.der.SEQUENCE)?
+        wrapper.finish()?
+        if scope.has(src, 0xa0) {
+            let names: Vec<str> = Vec.new()
+            blood_tls.x509.read_uris(scope.expect(src, 0xa0)?, src, mut names)?
+            let is_named = false
+            for name in names {
+                if link.lists.contains(name) { is_named = true }
+            }
+            if !is_named { is_usable = false }
+        }
+        while !scope.is_empty() {
+            let limit = scope.next(src)?
+            let is_harmless = match limit.tag {
+                0x81 => !link.is_ca
+                0x82 => link.is_ca
+                _ => false
+            }
+            if limit.content.of(src) != [0] && !is_harmless { is_usable = false }
+        }
+    }
+    is_usable
+}
+
+priv fn find_serial(entries: blood_tls.der.Span, src: [u8], serial: [u8]) -> Status fails { blood_tls.der.Malformed } {
+    let list = blood_tls.der.Der.new(entries)
+    let status: Status = .Good
+    while !list.is_empty() {
+        let entry = list.inside(src, blood_tls.der.SEQUENCE)?
+        let number = entry.expect(src, blood_tls.der.INTEGER)?
+        if number.of(src) == serial { status = .Revoked }
+        let _ = entry.next(src)?
+        if !entry.is_empty() {
+            refuse_critical(entry.inside(src, blood_tls.der.SEQUENCE)?, src)?
+            entry.finish()?
+        }
+    }
+    status
+}
+
+priv fn refuse_critical(extensions: blood_tls.der.Der, src: [u8]) fails { blood_tls.der.Malformed } {
+    let list = extensions
+    while !list.is_empty() {
+        let extension = blood_tls.x509.read_extension(mut list, src)?
+        if extension.is_critical { fail blood_tls.der.Malformed {} }
+    }
+}
+
+priv fn check_dates(from: i64, until: Option<i64>, now: i64) fails { blood_tls.Failed } {
+    if until is .Some(last) && from <= now && now <= last { return }
+    fail blood_tls.Failed { why: "revocation data is out of date" }
+}
+
+fn question(link: blood_tls.x509.Link) -> Vec<u8> {
+    let hash = blood_tls.der.wrap(blood_tls.der.OBJECT, SHA1)
+    hash.push_bytes([5, 0])
+    let body = blood_tls.der.wrap(blood_tls.der.SEQUENCE, hash)
+    let key: Vec<u8> = try { blood_tls.x509.key_bits(link.key)?.to_vec() } catch { blood_tls.der.Malformed {} => [] }
+    body.push_bytes(blood_tls.der.wrap(blood_tls.der.OCTET_STRING, blood_tls.sha1.digest(link.issuer)))
+    body.push_bytes(blood_tls.der.wrap(blood_tls.der.OCTET_STRING, blood_tls.sha1.digest(key)))
+    body.push_bytes(blood_tls.der.wrap(blood_tls.der.INTEGER, link.serial))
+    for _ in 0..5 { body = blood_tls.der.wrap(blood_tls.der.SEQUENCE, body) }
+    body
+}
+
+priv fn read_answer(src: [u8], link: blood_tls.x509.Link, now: i64) -> Status fails { blood_tls.Failed, blood_tls.der.Malformed } {
+    let parts = try { unwrap_answer(src)? } catch {
+        blood_tls.der.Malformed {} => fail blood_tls.Failed { why: "the authority gave no answer" }
+    }
+    let signed = blood_tls.x509.read_signed(mut parts, src)?
+    if !signed.is_by(src, link.key) && !is_by_delegate(signed, parts, src, link, now)? {
+        fail blood_tls.Failed { why: "answer is not signed by the authority" }
+    }
+    let body = blood_tls.der.Der.new(signed.content)
+    if body.has(src, 0xa0) { let _ = body.next(src)? }
+    let _ = body.next(src)?
+    let _ = blood_tls.x509.read_time(mut body, src)?
+    let answers = body.inside(src, blood_tls.der.SEQUENCE)?
+    if !body.is_empty() {
+        let wrapper = body.inside(src, 0xa1)?
+        refuse_critical(wrapper.inside(src, blood_tls.der.SEQUENCE)?, src)?
+        body.finish()?
+    }
+    while !answers.is_empty() {
+        let answer = answers.inside(src, blood_tls.der.SEQUENCE)?
+        let is_ours = names_link(answer.inside(src, blood_tls.der.SEQUENCE)?, src, link)?
+        let verdict = answer.next(src)?
+        let from = blood_tls.x509.read_time(mut answer, src)?
+        let until: Option<i64> = .None
+        if answer.has(src, 0xa0) {
+            let wrapper = answer.inside(src, 0xa0)?
+            until = .Some(blood_tls.x509.read_time(mut wrapper, src)?)
+        }
+        if !answer.is_empty() {
+            let wrapper = answer.inside(src, 0xa1)?
+            refuse_critical(wrapper.inside(src, blood_tls.der.SEQUENCE)?, src)?
+            answer.finish()?
+        }
+        if !is_ours { continue }
+        check_dates(from, until, now)?
+        return match verdict.tag {
+            0x80 => .Good
+            0xa1 => .Revoked
+            _ => fail blood_tls.Failed { why: "the authority does not know this certificate" }
+        }
+    }
+    fail blood_tls.Failed { why: "answer is about another certificate" }
+}
+
+priv fn unwrap_answer(src: [u8]) -> blood_tls.der.Der fails { blood_tls.der.Malformed } {
+    let outer = blood_tls.der.Der.new(blood_tls.der.Span.all(src))
+    let response = outer.inside(src, blood_tls.der.SEQUENCE)?
+    outer.finish()?
+    let result = response.expect(src, 0x0a)?
+    if result.of(src) != [0] { fail blood_tls.der.Malformed {} }
+    let wrapper = response.inside(src, 0xa0)?
+    let typed = wrapper.inside(src, blood_tls.der.SEQUENCE)?
+    let kind = typed.expect(src, blood_tls.der.OBJECT)?
+    if kind.of(src) != BASIC_ANSWER { fail blood_tls.der.Malformed {} }
+    let basic = typed.inside(src, blood_tls.der.OCTET_STRING)?
+    let parts = basic.inside(src, blood_tls.der.SEQUENCE)?
+    basic.finish()?
+    parts
+}
+
+priv fn is_by_delegate(signed: blood_tls.x509.Signed, parts: blood_tls.der.Der, src: [u8], link: blood_tls.x509.Link, now: i64) -> bool fails { blood_tls.der.Malformed } {
+    let rest = parts
+    if rest.is_empty() { return false }
+    let wrapper = rest.inside(src, 0xa0)?
+    let certificates = wrapper.inside(src, blood_tls.der.SEQUENCE)?
+    while !certificates.is_empty() {
+        let place = certificates.whole(src, blood_tls.der.SEQUENCE)?
+        let delegate = try { blood_tls.x509.parse(place.of(src))? } catch { blood_tls.der.Malformed {} => continue }
+        if delegate.issuer.of(delegate.bytes) == link.issuer && delegate.extensions.can_answer
+            && delegate.extensions.can_sign && !delegate.extensions.has_unsupported && delegate.is_current(now)
+            && delegate.signed.is_by(delegate.bytes, link.key)
+            && signed.is_by(src, delegate.key.of(delegate.bytes)) { return true }
+    }
+    false
+}
+
+priv fn names_link(fields: blood_tls.der.Der, src: [u8], link: blood_tls.x509.Link) -> bool fails { blood_tls.der.Malformed } {
+    let id = fields
+    let algorithm = id.inside(src, blood_tls.der.SEQUENCE)?
+    let hash = algorithm.expect(src, blood_tls.der.OBJECT)?
+    let name = id.expect(src, blood_tls.der.OCTET_STRING)?
+    let key = id.expect(src, blood_tls.der.OCTET_STRING)?
+    let serial = id.expect(src, blood_tls.der.INTEGER)?
+    let bits = blood_tls.x509.key_bits(link.key)?
+    if serial.of(src) != link.serial { return false }
+    if hash.of(src) == SHA1 {
+        return name.of(src) == blood_tls.sha1.digest(link.issuer) && key.of(src) == blood_tls.sha1.digest(bits)
+    }
+    hash.of(src) == SHA256 && name.of(src) == blood_tls.sha256.digest(link.issuer) && key.of(src) == blood_tls.sha256.digest(bits)
+}

@@ -3,14 +3,14 @@ namespace blood_tls.poly1305
 priv fn tag(r: str, pad: str, message: str) -> str {
     let mac = Poly1305.new(blood_tls.testing.unhex("${r}${pad}"))
     mac.update(blood_tls.testing.unhex(message))
-    blood_tls.testing.hex(mac.finish())
+    blood_tls.hex(mac.finish())
 }
 
 test "poly1305 rfc 8439" {
     let mac = Poly1305.new(blood_tls.testing.unhex("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b"))
     mac.update("Cryptographic Forum ")
     mac.update("Research Group")
-    assert blood_tls.testing.hex(mac.finish()) == "a8061dc1305136c6c22b8baf0c0127a9"
+    assert blood_tls.hex(mac.finish()) == "a8061dc1305136c6c22b8baf0c0127a9"
 
     let zero = "00000000000000000000000000000000"
     let one = "01000000000000000000000000000000"
@@ -30,5 +30,5 @@ test "poly1305 largest key and message" {
         mac.update(blood_tls.testing.repeated(255, n))
         all.push_bytes(mac.finish())
     }
-    assert blood_tls.testing.hex(blood_tls.sha256.digest(all.view_of())) == "40517a25ffaed5763c3f2fd89936c732e07cb094249626c435e557750c7ccb57"
+    assert blood_tls.hex(blood_tls.sha256.digest(all.view_of())) == "40517a25ffaed5763c3f2fd89936c732e07cb094249626c435e557750c7ccb57"
 }

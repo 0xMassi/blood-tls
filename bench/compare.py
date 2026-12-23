@@ -61,9 +61,7 @@ def fetch(client, url, trust=None):
     cells = (done.stdout.strip().splitlines() or ["000"])[-1].split(",")
     if cells[-1] == "000":
         return None, done.stderr.strip()
-    names = ["dns", "connect", "tls", "ttfb", "total"]
-    if client != "blood":
-        names.insert(3, "revocation")
+    names = ["dns", "connect", "tls", "revocation", "ttfb", "total"]
     return dict(zip(names, map(float, cells[1:-1]))), cells[-1]
 
 

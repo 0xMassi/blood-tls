@@ -1,0 +1,51 @@
+namespace blood_tls.sha1
+
+pub fn digest(data: [u8]) -> [u8; 20] {
+    let message = data.to_vec()
+    message.push(0x80)
+    while message.len() % 64 != 56 { message.push(0) }
+    message.push_u64_be(data.len() * 8)
+    let state: [u32; 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
+    let at: u64 = 0
+    while at < message.len() {
+        state = compress(state, message[at..at + 64])
+        at += 64
+    }
+    let out: [u8; 20] = [0; 20]
+    for i in 0..20 { out[i] = (state[i / 4] >> (24 - 8 * (i % 4)).to_u32()).to_u8() }
+    out
+}
+
+priv fn compress(state: [u32; 5], block: [u8]) -> [u32; 5] {
+    let w: [u32; 80] = [0; 80]
+    for t in 0..16 { w[t] = std.bytes.load_u32_be(block, t * 4) }
+    for t in 16..80 { w[t] = (w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16]).rotate_left(1) }
+    let a = state[0]
+    let b = state[1]
+    let c = state[2]
+    let d = state[3]
+    let e = state[4]
+    for t in 0..80 {
+        let mixed = b ^ c ^ d
+        let constant: u32 = 0x6ed9eba1
+        if t < 20 {
+            mixed = (b & c) | (~b & d)
+            constant = 0x5a827999
+        } else if t >= 60 {
+            constant = 0xca62c1d6
+        } else if t >= 40 {
+            mixed = (b & c) | (b & d) | (c & d)
+            constant = 0x8f1bbcdc
+        }
+        let next = a.rotate_left(5).wrapping_add(mixed).wrapping_add(e).wrapping_add(constant).wrapping_add(w[t])
+        e = d
+        d = c
+        c = b.rotate_left(30)
+        b = a
+        a = next
+    }
+    [
+        state[0].wrapping_add(a), state[1].wrapping_add(b), state[2].wrapping_add(c),
+        state[3].wrapping_add(d), state[4].wrapping_add(e),
+    ]
+}

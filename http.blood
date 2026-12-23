@@ -1,6 +1,8 @@
 namespace blood_tls.http
 
 pub const MAX_BODY: u64 = 67108864
+priv const MAX_DOWNLOAD: u64 = 16777216
+priv const PATIENCE: u64 = 5000000000
 
 priv const CHROME: [(str, str); 12] = [
     ("sec-ch-ua", "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\""),
@@ -50,26 +52,69 @@ pub struct Url { pub host: str, pub port: u16, pub path: str }
 
 pub fn Url.authority(u: Url) -> str { if u.port == 443 { u.host.clone() } else { "${u.host}:${u.port}" } }
 
-pub fn split_url(url: str) -> Url fails { blood_tls.Failed } {
-    let bad = blood_tls.Failed { why: "not a plain https URL" }
+pub fn split_url(url: str, scheme: str, standard: u64) -> Url fails { blood_tls.Failed } {
+    let bad = blood_tls.Failed { why: "not a plain ${scheme} URL" }
     for i in 0..url.len() {
         if url.byte(i) <= 32 || url.byte(i) >= 127 { fail bad }
     }
-    if !url.starts_with("https://") { fail bad }
-    let rest = std.text.from_utf8_lossy(url[8..url.len()])
+    if !url.starts_with(scheme) { fail bad }
+    let rest = std.text.from_utf8_lossy(url[scheme.len()..url.len()])
     let host = rest.clone()
     let path = "/"
     if cut(rest, "/") is .Some(pair) {
         host = pair.before
         path = "/${pair.after}"
     }
-    let port: u64 = 443
+    let port: u64 = standard
     if cut(host, ":") is .Some(pair) {
         host = pair.before
         port = try { std.text.parse_u64(pair.after)? } catch { _ => fail bad }
     }
     if host == "" || host.contains("@") || port > 65535 { fail bad }
     Url { host: host.clone(), port: port.to_u16(), path: path.clone() }
+}
+
+pub fn resolve(target: Url) -> Vec<std.sys.SocketAddr> needs { std.sys.Dns } fails { blood_tls.Failed } {
+    try { std.sys.SocketAddr.from_dns(std.sys.Dns.resolve(target.host)?, target.port)? } catch {
+        _ => fail blood_tls.Failed { why: "DNS: no address" }
+    }
+}
+
+pub fn dial(addresses: Vec<std.sys.SocketAddr>) -> std.os.Fd needs { std.sys.Net } fails { blood_tls.Failed } {
+    let why = "no address"
+    for address in addresses {
+        return try { std.sys.Net.connect(address, .Some(std.os.Timespec { sec: 5, nsec: 0 }))? } catch {
+            std.sys.IoError { kind, .. } => {
+                why = "${kind}"
+                continue
+            }
+        }
+    }
+    fail blood_tls.Failed { why: "connect: ${why}" }
+}
+
+pub fn download(url: str, question: Option<Vec<u8>>) -> Vec<u8> needs { std.sys.Net, std.sys.Dns, std.sys.Poll } fails { blood_tls.Failed } {
+    let target = split_url(url, "http://", 80)?
+    let fd = dial(resolve(target)?)?
+    defer std.sys.Net.close_quiet(move fd)
+    let message: Vec<u8> = Vec.new()
+    if question is .Some(body) {
+        message.push_str("POST ${target.path} HTTP/1.1\r\nHost: ${target.host}\r\nContent-Type: application/ocsp-request\r\n")
+        message.push_str("Content-Length: ${body.len()}\r\nConnection: close\r\n\r\n")
+        message.push_bytes(body)
+    } else {
+        message.push_str("GET ${target.path} HTTP/1.1\r\nHost: ${target.host}\r\nConnection: close\r\n\r\n")
+    }
+    let received = std.bytes.Bytes.new()
+    provide { blood_tls.tls.Socket(fd, PATIENCE) } {
+        blood_tls.tls.Wire.send(message)?
+        while blood_tls.tls.Wire.receive(received.len(), mut received)? > 0 {
+            if received.len() > MAX_DOWNLOAD { fail blood_tls.Failed { why: "download too long" } }
+        }
+    }
+    let .Some(response) = parse(received.view_of(), true)? else { fail blood_tls.Failed { why: "no response" } }
+    if response.status != 200 { fail blood_tls.Failed { why: "status ${response.status}" } }
+    response.body.clone()
 }
 
 pub fn follow(url: str, location: str) -> str {

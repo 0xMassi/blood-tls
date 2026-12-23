@@ -1,12 +1,12 @@
 namespace blood_tls.hmac
 
 test "hmac rfc 4231 vectors" {
-    assert blood_tls.testing.hex(hmac(.Sha256, blood_tls.testing.repeated(0x0b, 20), "Hi There")) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
-    assert blood_tls.testing.hex(hmac(.Sha256, "Jefe", "what do ya want for nothing?")) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
-    assert blood_tls.testing.hex(hmac(.Sha256, blood_tls.testing.repeated(0xaa, 20), blood_tls.testing.repeated(0xdd, 50))) == "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe"
-    assert blood_tls.testing.hex(hmac(.Sha256, blood_tls.testing.counting(1, 25), blood_tls.testing.repeated(0xcd, 50))) == "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b"
+    assert blood_tls.hex(hmac(.Sha256, blood_tls.testing.repeated(0x0b, 20), "Hi There")) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+    assert blood_tls.hex(hmac(.Sha256, "Jefe", "what do ya want for nothing?")) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    assert blood_tls.hex(hmac(.Sha256, blood_tls.testing.repeated(0xaa, 20), blood_tls.testing.repeated(0xdd, 50))) == "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe"
+    assert blood_tls.hex(hmac(.Sha256, blood_tls.testing.counting(1, 25), blood_tls.testing.repeated(0xcd, 50))) == "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b"
     let title = "Test Using Larger Than Block-Size Key - Hash Key First"
-    assert blood_tls.testing.hex(hmac(.Sha256, blood_tls.testing.repeated(0xaa, 131), title)) == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
-    assert blood_tls.testing.hex(hmac(.Sha384, "Jefe", "what do ya want for nothing?")) == "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"
-    assert blood_tls.testing.hex(hmac(.Sha384, blood_tls.testing.repeated(0xaa, 131), title)) == "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952"
+    assert blood_tls.hex(hmac(.Sha256, blood_tls.testing.repeated(0xaa, 131), title)) == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+    assert blood_tls.hex(hmac(.Sha384, "Jefe", "what do ya want for nothing?")) == "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"
+    assert blood_tls.hex(hmac(.Sha384, blood_tls.testing.repeated(0xaa, 131), title)) == "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952"
 }

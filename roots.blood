@@ -1,7 +1,9 @@
 namespace blood_tls.roots
 
+pub fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000000 }
+
 pub fn load() -> blood_tls.x509.Trust needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { blood_tls.Failed } {
-    let now = std.sys.Clock.wall().ns / 1000000000
+    let now = now()
     let paths = ["/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem"]
     if std.sys.Env.var("SSL_CERT_FILE") is .Some(path) {
         return blood_tls.x509.Trust { roots: read_pem(read(path)?), now }

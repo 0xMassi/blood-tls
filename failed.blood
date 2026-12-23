@@ -15,3 +15,13 @@ pub fn number(bytes: [u8]) -> u64 {
     for byte in bytes { out = (out << 8) | byte.to_u64() }
     out
 }
+
+pub fn hex(data: [u8]) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    for byte in data {
+        out.push_byte(digits.byte((byte >> 4).to_u64()))
+        out.push_byte(digits.byte((byte & 15).to_u64()))
+    }
+    out
+}
