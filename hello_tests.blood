@@ -12,13 +12,15 @@ pub fn fixed() -> Entropy {
         random: blood_tls.testing.repeated(1, 32),
         session: blood_tls.testing.repeated(2, 32),
         secret: blood_tls.testing.repeated(3, 32),
-        p256_secret: blood_tls.testing.repeated(6, 32),
+        late_secret: blood_tls.testing.repeated(6, 48),
         grease,
         kem: blood_tls.testing.counting(1, 32),
         kem_reject: blood_tls.testing.counting(101, 32),
         kem_point: blood_tls.testing.repeated(5, 32),
     }
 }
+
+fn again_with(group: u64, cookie: str) -> Option<Retry> { .Some(Retry { group, cookie: std.bytes.of_str(cookie) }) }
 
 pub fn answer(suite: u8, group: u64, share: [u8]) -> Vec<u8> {
     let entry: Vec<u8> = Vec.new()
@@ -108,7 +110,7 @@ priv fn holds(data: [u8], part: [u8]) -> bool {
 
 test "hello is chromes" {
     let ours = client_hello(.Chrome, "localhost", fixed(), .None)
-    let again = client_hello(.Chrome, "localhost", fixed(), .Some([]))
+    let again = client_hello(.Chrome, "localhost", fixed(), again_with(P256, ""))
     assert ours[4..71] == again[4..71]
     let recorded = shape(blood_tls.testing.unhex(FIRST))?
     let first = shape(ours)?
@@ -125,7 +127,7 @@ test "hello is chromes" {
     let shuffled = shape(client_hello(.Chrome, "localhost", other, .None))?
     assert shuffled.order != first.order
     assert shuffled.list == first.list
-    let with_cookie = client_hello(.Chrome, "localhost", fixed(), .Some(std.bytes.of_str("crumbs")))
+    let with_cookie = client_hello(.Chrome, "localhost", fixed(), again_with(P256, "crumbs"))
     assert holds(with_cookie, b"\x00\x2c\x00\x08\x00\x06crumbs")
     assert with_cookie.len() == again.len() + 12
 }
@@ -190,9 +192,9 @@ test "hello is safaris" {
     entropy.session = second[39..71].to_vec()
     for (i, byte) in [(0u64, 0xc0u8), (1u64, 0xdfu8), (2u64, 0x71u8), (3u64, 0xb2u8), (4u64, 0xa3u8)] { entropy.grease[i] = byte }
     at = second.len() - 98
-    let point = blood_tls.p256.public_key(entropy.p256_secret)
+    let point = blood_tls.p256.public_key(entropy.late_secret[0..32])
     for i in 0..65 { second[at + i] = point[i] }
-    assert blood_tls.hex(client_hello(.Safari, "example.com", entropy, .Some([]))) == blood_tls.hex(second)
+    assert blood_tls.hex(client_hello(.Safari, "example.com", entropy, again_with(P256, ""))) == blood_tls.hex(second)
 }
 
 test "hello of safari is padded and never repeats grease" {
@@ -202,7 +204,7 @@ test "hello of safari is padded and never repeats grease" {
         assert client_hello(.Safari, host, entropy, .None).len() == wanted
     }
     entropy.grease = blood_tls.testing.repeated(0x55, 32)
-    let hello = client_hello(.Safari, "a", entropy, .Some(std.bytes.of_str("crumbs")))
+    let hello = client_hello(.Safari, "a", entropy, again_with(P256, "crumbs"))
     assert hello[hello.len() - 5..hello.len()] == [0x4a, 0x4a, 0, 1, 0]
     assert holds(hello, b"\x00\x2c\x00\x08\x00\x06crumbs\x00\x1b")
 }

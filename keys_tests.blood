@@ -21,3 +21,31 @@ test "keys nonces follow the sequence" {
     first[11] ^= 1
     assert keys.next_nonce() == first
 }
+
+test "keys tls12 published prf output" {
+    let secret = blood_tls.testing.unhex("9bbe436ba940f017b17652849a71db35")
+    let seed = blood_tls.testing.unhex("a0ba9f936cda311827a6f796ffd5198c")
+    let wanted = "e3f229ba727be17b8d122620557cd453c2aab21d07c3d495329b52d4e61edb5a6b301791e90d35c9c9a46b4e14baf9af0fa022f7077def17abfd3797c0564bab4fbc91666e9def9b97fce34f796789baa48082d122ee42c5a72e5a5110fff70187347b66"
+    assert blood_tls.hex(prf(.Sha256, secret, "test label", seed, 100)) == wanted
+}
+
+test "keys tls12 records open once and unchanged" {
+    for suite in [Suite.Aes128Gcm, Suite.Aes256Gcm, Suite.ChaCha20Poly1305] {
+        let seed = blood_tls.testing.repeated(2, 64)
+        let (ours, _) = old_keys(suite, blood_tls.testing.repeated(1, 48), seed)
+        let (theirs, _) = old_keys(suite, blood_tls.testing.repeated(1, 48), seed)
+        let first = ours.seal_old(23, "one")
+        assert first != ours.seal_old(23, "one")
+        for i in 0..first.len() {
+            let (fresh, _) = old_keys(suite, blood_tls.testing.repeated(1, 48), seed)
+            let changed = first.clone()
+            changed[i] ^= 1
+            assert fresh.open_old(23, changed) is .None
+        }
+        assert theirs.open_old(23, first) == .Some(std.bytes.of_str("one"))
+        assert theirs.open_old(23, first) is .None
+        let (late, _) = old_keys(suite, blood_tls.testing.repeated(1, 48), seed)
+        assert late.open_old(22, first) is .None
+        assert late.open_old(23, first[0..15]) is .None
+    }
+}

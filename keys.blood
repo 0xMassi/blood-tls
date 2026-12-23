@@ -14,30 +14,39 @@ pub struct Keys { suite: Suite, key: Vec<u8>, iv: Vec<u8>, sequence: u64 }
 
 pub fn Keys.new(suite: Suite, secret: [u8]) -> Keys {
     let hash = suite.hash()
-    let size: u64 = if suite == .Aes128Gcm { 16 } else { 32 }
     Keys {
         suite,
-        key: expand_label(hash, secret, "key", [], size),
+        key: expand_label(hash, secret, "key", [], suite.key_size()),
         iv: expand_label(hash, secret, "iv", [], 12),
         sequence: 0,
     }
 }
 
+priv fn Suite.key_size(s: Suite) -> u64 { if s == .Aes128Gcm { 16 } else { 32 } }
+
 pub fn Keys.seal(mut k: Keys, extra: [u8], mut data: [u8]) -> [u8; 16] {
     let nonce = k.next_nonce()
-    if k.suite == .ChaCha20Poly1305 {
-        blood_tls.chacha20poly1305.seal(k.key, nonce, extra, mut data)
-    } else {
-        blood_tls.aesgcm.seal(k.key, nonce, extra, mut data)
-    }
+    k.suite.seal(k.key, nonce, extra, mut data)
 }
 
 pub fn Keys.open(mut k: Keys, extra: [u8], mut data: [u8], tag: [u8]) -> bool {
     let nonce = k.next_nonce()
-    if k.suite == .ChaCha20Poly1305 {
-        blood_tls.chacha20poly1305.open(k.key, nonce, extra, mut data, tag)
+    k.suite.open(k.key, nonce, extra, mut data, tag)
+}
+
+priv fn Suite.seal(s: Suite, key: [u8], nonce: [u8], extra: [u8], mut data: [u8]) -> [u8; 16] {
+    if s == .ChaCha20Poly1305 {
+        blood_tls.chacha20poly1305.seal(key, nonce, extra, mut data)
     } else {
-        blood_tls.aesgcm.open(k.key, nonce, extra, mut data, tag)
+        blood_tls.aesgcm.seal(key, nonce, extra, mut data)
+    }
+}
+
+priv fn Suite.open(s: Suite, key: [u8], nonce: [u8], extra: [u8], mut data: [u8], tag: [u8]) -> bool {
+    if s == .ChaCha20Poly1305 {
+        blood_tls.chacha20poly1305.open(key, nonce, extra, mut data, tag)
+    } else {
+        blood_tls.aesgcm.open(key, nonce, extra, mut data, tag)
     }
 }
 
@@ -46,6 +55,65 @@ fn Keys.next_nonce(mut k: Keys) -> Vec<u8> {
     for i in 0..8 { nonce[4 + i] ^= ((k.sequence >> (56 - 8 * i)) & 0xff).to_u8() }
     k.sequence += 1
     nonce
+}
+
+pub fn old_keys(suite: Suite, master: [u8], seed: [u8]) -> (Keys, Keys) {
+    let key = suite.key_size()
+    let iv = if suite == .ChaCha20Poly1305 { 12u64 } else { 4u64 }
+    let block = prf(suite.hash(), master, "key expansion", seed, 2 * (key + iv))
+    let ivs = block[2 * key..block.len()]
+    (old_half(suite, block[0..key], ivs[0..iv]), old_half(suite, block[key..2 * key], ivs[iv..2 * iv]))
+}
+
+priv fn old_half(suite: Suite, key: [u8], salt: [u8]) -> Keys {
+    let iv = salt.to_vec()
+    while iv.len() < 12 { iv.push(0) }
+    Keys { suite, key: key.to_vec(), iv, sequence: 0 }
+}
+
+pub fn Keys.seal_old(mut k: Keys, kind: u8, content: [u8]) -> Vec<u8> {
+    let extra = k.old_extra(kind, content.len())
+    let nonce = k.next_nonce()
+    let body = content.to_vec()
+    let tag = k.suite.seal(k.key, nonce, extra, mut body)
+    let out: Vec<u8> = if k.suite == .ChaCha20Poly1305 { [] } else { nonce[4..12].to_vec() }
+    out.push_bytes(body)
+    out.push_bytes(tag)
+    out
+}
+
+pub fn Keys.open_old(mut k: Keys, kind: u8, sealed: [u8]) -> Option<Vec<u8>> {
+    let start: u64 = if k.suite == .ChaCha20Poly1305 { 0 } else { 8 }
+    if sealed.len() < start + 16 { return .None }
+    let end = sealed.len() - 16
+    let extra = k.old_extra(kind, end - start)
+    let nonce = k.next_nonce()
+    for i in 0..start { nonce[4 + i] = sealed[i] }
+    let body = sealed[start..end].to_vec()
+    if k.suite.open(k.key, nonce, extra, mut body, sealed[end..sealed.len()]) { .Some(body) } else { .None }
+}
+
+priv fn Keys.old_extra(k: Keys, kind: u8, length: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    out.push_u64_be(k.sequence)
+    out.push_bytes([kind, 3, 3])
+    out.push_u16_be(length.to_u16())
+    out
+}
+
+pub fn prf(hash: blood_tls.hash.Hash, secret: [u8], label: str, seed: [u8], length: u64) -> Vec<u8> {
+    let start = std.bytes.of_str(label)
+    start.push_bytes(seed)
+    let out: Vec<u8> = Vec.new()
+    let chain = blood_tls.hmac.hmac(hash, secret, start)
+    while out.len() < length {
+        let input = chain.clone()
+        input.push_bytes(start)
+        out.push_bytes(blood_tls.hmac.hmac(hash, secret, input))
+        chain = blood_tls.hmac.hmac(hash, secret, chain)
+    }
+    out.truncate(length)
+    out
 }
 
 fn expand_label(hash: blood_tls.hash.Hash, secret: [u8], label: str, context: [u8], length: u64) -> Vec<u8> {

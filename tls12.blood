@@ -1,0 +1,159 @@
+namespace blood_tls.tls
+
+struct OldHello {
+    suite: blood_tls.keys.Suite,
+    is_ecdsa: bool,
+    random: Vec<u8>,
+    is_bound: bool,
+    speaks_http2: bool,
+}
+
+fn old_hello(message: [u8], session: [u8]) -> OldHello fails { blood_tls.Failed } {
+    let reader = blood_tls.reader.Reader.new(message, 4)
+    if reader.number(2)? != 0x0303 { fail blood_tls.Failed { why: "server speaks no TLS 1.2 or 1.3" } }
+    let random = reader.take(32)?
+    if random[24..31] == b"DOWNGRD" { fail blood_tls.Failed { why: "someone forced the server down to TLS 1.2" } }
+    if reader.list(1)? == session { fail blood_tls.Failed { why: "server resumed what we did not offer" } }
+    let (suite, is_ecdsa): (blood_tls.keys.Suite, bool) = match reader.number(2)? {
+        0xc02b => (.Aes128Gcm, true)
+        0xc02f => (.Aes128Gcm, false)
+        0xc02c => (.Aes256Gcm, true)
+        0xc030 => (.Aes256Gcm, false)
+        0xcca9 => (.ChaCha20Poly1305, true)
+        0xcca8 => (.ChaCha20Poly1305, false)
+        _ => fail blood_tls.Failed { why: "server wants an outdated cipher" }
+    }
+    if reader.number(1)? != 0 { fail blood_tls.Failed { why: "wrong compression" } }
+    let list: Vec<u8> = Vec.new()
+    if reader.left() > 0 { list = reader.list(2)? }
+    if reader.left() > 0 { fail blood_tls.Failed { why: "bytes after ServerHello" } }
+    let hello = OldHello { suite, is_ecdsa, random, is_bound: false, speaks_http2: false }
+    let extensions = blood_tls.reader.Reader.new(list, 0)
+    while extensions.left() > 0 {
+        let kind = extensions.number(2)?
+        let body = extensions.list(2)?
+        match kind {
+            23 => {
+                if body.len() > 0 { fail blood_tls.Failed { why: "malformed extension" } }
+                hello.is_bound = true
+            }
+            16 => hello.speaks_http2 = chose_http2(body)?
+            0xff01 => { if body != [0] { fail blood_tls.Failed { why: "malformed extension" } } }
+            _ => {}
+        }
+    }
+    hello
+}
+
+fn Tls.finish_old(mut t: Tls, move transcript: Vec<u8>, answer: [u8], entropy: blood_tls.hello.Entropy, host: str, trust: blood_tls.x509.Trust) needs { Wire } fails { blood_tls.Failed } {
+    let hello = old_hello(answer, entropy.session)?
+    let hash = hello.suite.hash()
+    t.version = .Old
+    t.speaks_http2 = hello.speaks_http2
+    transcript.push_bytes(answer)
+
+    let certificates = t.message([11])?
+    transcript.push_bytes(certificates)
+    let next = t.message([22, 12])?
+    transcript.push_bytes(next)
+    let staple: Option<Vec<u8>> = .None
+    if next[0] == 22 {
+        let status = blood_tls.reader.Reader.new(next, 4)
+        if status.number(1)? != 1 { fail blood_tls.Failed { why: "malformed stapled answer" } }
+        staple = .Some(status.list(3)?)
+        next = t.message([12])?
+        transcript.push_bytes(next)
+    }
+    let last = t.message([13, 14])?
+    transcript.push_bytes(last)
+    let wants_certificate = last[0] == 13
+    if wants_certificate {
+        last = t.message([14])?
+        transcript.push_bytes(last)
+    }
+    if last.len() != 4 { fail blood_tls.Failed { why: "malformed end of the server's turn" } }
+    t.at_record_boundary()?
+
+    let outer = blood_tls.reader.Reader.new(certificates, 4)
+    let entries = outer.list(3)?
+    if outer.left() > 0 { fail blood_tls.Failed { why: "wrong certificate list length" } }
+    let reader = blood_tls.reader.Reader.new(entries, 0)
+    let chain: Vec<Vec<u8>> = Vec.new()
+    while reader.left() > 0 { chain.push(reader.list(3)?) }
+    let (key, links) = blood_tls.x509.verify_chain(chain, trust, host)?
+    t.links = links
+    t.staple = staple
+
+    let randoms = entropy.random.clone()
+    randoms.push_bytes(hello.random)
+    let (group, theirs) = read_exchange(next, randoms, key, hello.is_ecdsa)?
+    let .Some(ours) = blood_tls.hello.public_key(group, entropy.late_secret) else {
+        fail blood_tls.Failed { why: "server took a key we cannot make" }
+    }
+    let .Some(shared) = blood_tls.hello.shared_secret(group, entropy.late_secret, theirs) else {
+        fail blood_tls.Failed { why: "wrong key share" }
+    }
+
+    let flight: Vec<u8> = Vec.new()
+    if wants_certificate {
+        let nothing = b"\x0b\x00\x00\x03\x00\x00\x00"
+        transcript.push_bytes(nothing)
+        write_record(HANDSHAKE, nothing, mut flight)
+    }
+    let exchange: Vec<u8> = [16]
+    exchange.push_bytes(blood_tls.prefixed(3, blood_tls.prefixed(1, ours)))
+    transcript.push_bytes(exchange)
+    write_record(HANDSHAKE, exchange, mut flight)
+    let master = if hello.is_bound {
+        blood_tls.keys.prf(hash, shared, "extended master secret", hash.digest(transcript), 48)
+    } else {
+        blood_tls.keys.prf(hash, shared, "master secret", randoms, 48)
+    }
+    let seed = hello.random.clone()
+    seed.push_bytes(entropy.random)
+    let (writing, reading) = blood_tls.keys.old_keys(hello.suite, master, seed)
+    t.writing = .Some(writing)
+    t.next = .Some(reading)
+    let finish: Vec<u8> = [20]
+    finish.push_bytes(blood_tls.prefixed(3, blood_tls.keys.prf(hash, master, "client finished", hash.digest(transcript), 12)))
+    transcript.push_bytes(finish)
+    write_record(CHANGE, [1], mut flight)
+    t.seal(HANDSHAKE, finish, mut flight)?
+    Wire.send(flight)?
+
+    let reply = t.message([4, 20])?
+    if reply[0] == 4 {
+        transcript.push_bytes(reply)
+        reply = t.message([20])?
+    }
+    let expected = blood_tls.keys.prf(hash, master, "server finished", hash.digest(transcript), 12)
+    if t.reading is .None || !blood_tls.poly1305.equal(reply[4..reply.len()], expected) {
+        fail blood_tls.Failed { why: "wrong server Finished" }
+    }
+    t.at_record_boundary()?
+}
+
+fn read_exchange(message: [u8], randoms: [u8], key: blood_tls.x509.PublicKey, is_ecdsa: bool) -> (u64, Vec<u8>) fails { blood_tls.Failed } {
+    let reader = blood_tls.reader.Reader.new(message, 4)
+    if reader.number(1)? != 3 { fail blood_tls.Failed { why: "server wants an outdated key exchange" } }
+    let group = reader.number(2)?
+    let theirs = reader.list(1)?
+    let signed = randoms.to_vec()
+    signed.push_bytes(message[4..8 + theirs.len()])
+    let scheme = reader.number(2)?
+    let signature = reader.list(2)?
+    if reader.left() > 0 { fail blood_tls.Failed { why: "bytes after the server's key" } }
+    let is_right_kind = match key {
+        .Ec { .. } => is_ecdsa
+        .Rsa { .. } => !is_ecdsa
+    }
+    if !is_right_kind || !is_signed(key, scheme, signed, signature, true) {
+        fail blood_tls.Failed { why: "server does not own its certificate" }
+    }
+    (group, theirs)
+}
+
+fn write_record(kind: u8, content: [u8], mut out: Vec<u8>) {
+    out.push_bytes([kind, 3, 3])
+    out.push_bytes(blood_tls.prefixed(2, content))
+}

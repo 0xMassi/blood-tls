@@ -26,3 +26,24 @@ test "ecdsa openssl signatures" {
     check(.P384, .Sha384, "04b787a5433f8e7cf45cb0dd4499deddfe6d6e73286ca765ab16bed563e4eeb2b6c46a8a8c71be4657b77025838d474567aa1680faed29fa18d33baf2630822230181931cf6d6c96063f7e105d99162b74da9dd128274c600e053dbf70ae012519", "3064023033ea0964c67f59e69b546187607e08e006751568fbb4861a6dd809a1e5b1c90d2b8511e3d158f2af9916e359e0485d42023057ed559645ae8db3509bd48388a11ac84280a503819346bd591759ed085ade9f7880deb16e70d3cb602f8a08e373ded5")?
     check(.P384, .Sha256, "04b787a5433f8e7cf45cb0dd4499deddfe6d6e73286ca765ab16bed563e4eeb2b6c46a8a8c71be4657b77025838d474567aa1680faed29fa18d33baf2630822230181931cf6d6c96063f7e105d99162b74da9dd128274c600e053dbf70ae012519", "3066023100ce06a2b9eecd784b2145713f7ce25357c51eb457e68dfa1ec3f01a22dbb3136171e5a95afdd62a1aea554f9579e22c16023100dd4bfbbea4185e3a25933fab791745a4eae9660efcffcf2e47018d1298fdd318b5efcaec36e8a6e803b309b388b2a005")?
 }
+
+test "ecdsa rfc 5903 exchange on p384" {
+    let ours = blood_tls.testing.unhex("099f3c7034d4a2c699884d73a375a67f7624ef7c6b3c0f160647b67414dce655e35b538041e649ee3faef896783ab194")
+    let theirs = blood_tls.testing.unhex("41cb0779b4bdb85d47846725fbec3c9430fab46cc8dc5060855cc9bda0aa2942e0308312916b8ed2960e4bd55a7448fc")
+    let our_point = public_key(.P384, ours).get()?
+    let their_point = public_key(.P384, theirs).get()?
+    assert blood_tls.hex(our_point) == "04667842d7d180ac2cde6f74f37551f55755c7645c20ef73e31634fe72b4c55ee6de3ac808acb4bdb4c88732aee95f41aa9482ed1fc0eeb9cafc4984625ccfc23f65032149e0e144ada024181535a0f38eeb9fcff3c2c947dae69b4c634573a81c"
+    let wanted = "11187331c279962d93d604243fd592cb9d0a926f422e47187521287e7156c5c4d603135569b9e9d09cf5d4a270f59746"
+    let first = shared_secret(.P384, ours, their_point).get()?
+    let second = shared_secret(.P384, theirs, our_point).get()?
+    assert blood_tls.hex(first) == wanted
+    assert blood_tls.hex(second) == wanted
+    let order = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973"
+    assert shared_secret(.P384, blood_tls.testing.unhex(order), our_point) is .None
+    for i in 0..97 {
+        let changed = our_point.clone()
+        changed[i] ^= 1
+        assert shared_secret(.P384, ours, changed) is .None
+    }
+    assert shared_secret(.P384, ours, our_point[0..96]) is .None
+}

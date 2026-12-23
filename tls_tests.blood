@@ -81,7 +81,12 @@ test "tls retries happen once and as agreed" {
     assert failure(records([retry.clone(), retry.clone()])) == "server changed its mind"
     assert failure(records([retry.clone(), plain.clone()])) == "server changed its mind"
     assert failure(records([retry.clone(), other.clone()])) == "server changed its mind"
-    for group in [24u8, 25, 29, 0] {
+    let point = blood_tls.hello.public_key(24, blood_tls.testing.repeated(7, 48)).get()?
+    let wide = blood_tls.hello.answer(3, 24, point)
+    assert failure(records([blood_tls.hello.retry(24, "x"), wide.clone()])) == went_on
+    assert failure(records([blood_tls.hello.retry(24, "x"), p256.clone()])) == "server changed its mind"
+    assert failure(records([wide.clone()])) == "server took a key we did not send"
+    for group in [25u8, 29, 0] {
         assert failure(records([blood_tls.hello.retry(group, "x"), p256.clone()])) == "server wants a key we cannot make"
     }
 }

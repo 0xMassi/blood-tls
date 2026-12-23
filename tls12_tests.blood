@@ -1,0 +1,135 @@
+namespace blood_tls.tls
+
+priv const OLD_ROOT: str = "3082014c3081f2a003020102021402a4ff62e6fd30613ce8dec48ba7a4a166cee0db300a06082a8648ce3d040302300c310a300806035504030c0172301e170d3236303130313030303030305a170d3336303130313030303030305a300c310a300806035504030c01723059301306072a8648ce3d020106082a8648ce3d030107034200046ee59546960bb946fd3d96ea6f5d3d20a597b9475b59acd81ee9026e6235de24b4f2a4fd1d765025c681e6789fc7089dc40d102d11f1cefc28ea4021498da97ba3323030300f0603551d130101ff040530030101ff301d0603551d0e041604149ccf3b1328233860469ac187bc3b79870035c280300a06082a8648ce3d0403020349003046022100e62b6f47a4d4e102c3de30c1bbb4b643d3a1bbde43e34e98a47b7e407d354183022100ad5e3d18ff6eeefb713d0ca91829a57651495987dd1470e593b2f1cd4920ceb1"
+priv const TURN: str = "160303003f0200003b0303d24774e7bb88d417ab783a534553b60c5242cadb409b63d0aee2832488f021da00c02b000013ff01000100000b00020100002300000017000016030301820b00017e00017b000178308201743082011aa00302010202142217430828c5b36bfbf896a0282147f02e4c1817300a06082a8648ce3d040302300c310a300806035504030c0172301e170d3236303130313030303030305a170d3336303130313030303030305a300c310a300806035504030c01733059301306072a8648ce3d020106082a8648ce3d03010703420004e4e7870f9316997145e05ccb94db1b4062c9cb2e2f03337203c9f3bfddf4ceaf26fd262fc031ae39545cc12b4ac9678ad795c2efeaa8190176ed21d2db5b9d09a35a305830160603551d11040f300d820b6578616d706c652e636f6d301d0603551d0e04160414f5a10808f353672fac65b7a23551ad2ff406e8ba301f0603551d230418301680149ccf3b1328233860469ac187bc3b79870035c280300a06082a8648ce3d040302034800304502207fd912e5a9325ff0fba33d5fcb4a21cf90d1eb3dc0798334d89a27532d19905c022100e759e6cc884d3cb6f07482d0ab00e81ebd376b86f4a2828d06a3f40b3f891cad16030300720c00006e03001d208a15e7afbe586d67bd19849985bbfd4f2ac3b785c75f8f8afc58c0334aa6e376040300463044022003d04713e345383b5f4a0f102d21ea8f7174ad247ed74a77d752d3df325c27fb022045f627e15005c9916f54374e0a3727c84f7dcfaf28e523a66f15e031f220071416030300340d000030030102400028040305030603080708080809080a080b080408050806040105010601030303010302040205020602000016030300040e000000"
+priv const FINISH: str = "16030300ba040000b600001c2000b0c11310ada53b59ec23142f2895e3ee323bfcdb2a5125eff6eb8074ac9be221fe67642806e3b2fa404649718a44a11867012dd22f40c77aaa7a40f6c19762b4eb5dcac3584fcff4f05306b6bcf734805f6ba5ccf2a2e53729507e3e30aa3c4fd07014dec1537a7c0fd6ffdd7e6519bb8276b037f3e6afc1c66570e4c6a83027c57ae502782cd6242a209b0690e3e7bed4d86b6b0b03ced5738c8ceecab07a7e776cc138307698dc9cb0a72f5061e1f9fe14030300010116030300289c64dc011a6863eb081590b14fb6c79b68ea8c80c5d380c3772ad134febfd52d4898069debabe262"
+priv const PAGE: str = "170303004b9c64dc011a6863ecf18dd022f544f7aeca53a08f16a7094a88ce719dd3cd7dab138a44a4a78b3917084c02b9cb31f2f743bef0f6e31b23be3cc186a949f00b14befdb369ae28aab2a3f10a150303001a9c64dc011a6863edf3d4581fd799e3d70011ab0b51b0e5bde049"
+priv const REPLY: str = "16030300070b00000300000016030300251000002120f5b2d6e60f9477e310c2982daaa6c9136c108a1777c5947e448fa37d681745571403030001011603030028000000000000000035b64732375fc7d270c3bb9c8be5f4040ffdd686723e6a321f0628d385aaf6f9"
+
+layer Recorded(move input: Vec<u8>): Wire {
+    fn send(bytes: [u8]) fails { blood_tls.Failed } {
+        if bytes[0] == DATA || bytes[5] == 1 || bytes == blood_tls.testing.unhex(REPLY) { return }
+        fail blood_tls.Failed { why: "sent something else" }
+    }
+
+    fn receive(from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
+        into.push_bytes(input[from..input.len()])
+        input.len() - from
+    }
+
+    fn is_ready(from: u64, _patience: u64) -> bool fails { blood_tls.Failed } { from < input.len() }
+}
+
+priv fn visit(move input: Vec<u8>) -> str {
+    let trust = blood_tls.x509.Trust { roots: [blood_tls.testing.unhex(OLD_ROOT)], now: 1797627600 }
+    provide { Recorded(move input) } {
+        try {
+            let tls = Tls.connect(.Chrome, "example.com", blood_tls.hello.fixed(), trust)?
+            tls.write([std.bytes.of_str("GET /hi HTTP/1.0\r\n\r\n")])?
+            let .Some(part) = tls.read()? else { return "nothing to read" }
+            std.text.from_utf8_lossy(part)
+        } catch { blood_tls.Failed { why } => why }
+    }
+}
+
+priv fn session(text: str) -> Vec<u8> { blood_tls.testing.unhex(text) }
+
+test "tls12 recorded session opens" {
+    assert visit(session("${TURN}${FINISH}${PAGE}")).ends_with("hello\n")
+    assert visit(session("${TURN}${FINISH}")) == "receive: UnexpectedEof"
+    let changed = session("${TURN}${FINISH}${PAGE}")
+    changed[session("${TURN}${FINISH}").len() + 20] ^= 1
+    assert visit(changed) == "record fails authentication"
+}
+
+test "tls12 one wrong byte ends the handshake" {
+    let good = session("${TURN}${FINISH}")
+    let at: u64 = 0
+    while at < good.len() {
+        let end = at + 5 + blood_tls.number(good[at + 3..at + 5])
+        for i in at..end {
+            if i == at + 1 || i == at + 2 { continue }
+            let changed = good.clone()
+            changed[i] ^= 1
+            changed.push_bytes(blood_tls.testing.unhex(PAGE))
+            assert !visit(changed).contains("hello")
+        }
+        at = end
+    }
+}
+
+test "tls12 key change comes once and in turn" {
+    let change = "140303000101"
+    let hello = std.text.from_utf8_lossy(TURN[0..2 * 68])
+    let rest = std.text.from_utf8_lossy(TURN[2 * 68..TURN.len()])
+    assert visit(session("${hello}${change}${rest}${FINISH}")) == "key change out of turn"
+    assert visit(session("${TURN}${FINISH}${change}${PAGE}")) == "key change out of turn"
+    let at = 2 * 191
+    assert std.text.from_utf8_lossy(FINISH[at..at + 12]) == change
+    let ticket = std.text.from_utf8_lossy(FINISH[0..at])
+    let sealed = std.text.from_utf8_lossy(FINISH[at + 12..FINISH.len()])
+    assert visit(session("${TURN}${ticket}${sealed}")) == "handshake message too long"
+    assert visit(session("${TURN}${change}${ticket}${sealed}")) == "record fails authentication"
+}
+
+test "tls12 server cannot start over" {
+    assert visit(session("${TURN}${FINISH}${FINISH}")) == "record fails authentication"
+    assert visit(session("${TURN}${TURN}")) == "unexpected handshake message"
+    assert visit(session("${FINISH}")) == "unexpected handshake message"
+}
+
+priv fn hello(version: u8, tail: str, session: u8, cipher: u8, compression: u8, extensions: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [2, 0, 0, 0, 3, version]
+    out.push_bytes(blood_tls.testing.repeated(9, 32 - tail.len()))
+    out.push_str(tail)
+    out.push_bytes(blood_tls.prefixed(1, blood_tls.testing.repeated(session, 32)))
+    out.push_bytes([0xc0, cipher, compression])
+    out.push_bytes(blood_tls.prefixed(2, extensions))
+    out
+}
+
+priv fn why(message: [u8]) -> str {
+    try {
+        let read = old_hello(message, blood_tls.testing.repeated(2, 32))?
+        "${read.suite == .Aes128Gcm} ${read.is_ecdsa} ${read.is_bound} ${read.speaks_http2}"
+    } catch { blood_tls.Failed { why } => why }
+}
+
+test "tls12 hello is read or refused" {
+    let bound = b"\x00\x17\x00\x00\xff\x01\x00\x01\x00\x00\x10\x00\x05\x00\x03\x02h2"
+    assert why(hello(3, "", 5, 0x2b, 0, bound)) == "true true true true"
+    assert why(hello(3, "", 5, 0x30, 0, [])) == "false false false false"
+    assert why(hello(2, "", 5, 0x2b, 0, [])) == "server speaks no TLS 1.2 or 1.3"
+    assert why(hello(3, "DOWNGRD\x01", 5, 0x2b, 0, [])) == "someone forced the server down to TLS 1.2"
+    assert why(hello(3, "DOWNGRD\x00", 5, 0x2b, 0, [])) == "someone forced the server down to TLS 1.2"
+    assert why(hello(3, "", 2, 0x2b, 0, [])) == "server resumed what we did not offer"
+    assert why(hello(3, "", 5, 0x13, 0, [])) == "server wants an outdated cipher"
+    assert why(hello(3, "", 5, 0x2b, 1, [])) == "wrong compression"
+    assert why(hello(3, "", 5, 0x2b, 0, [0, 23, 0, 1, 0])) == "malformed extension"
+    assert why(hello(3, "", 5, 0x2b, 0, [255, 1, 0, 1, 1])) == "malformed extension"
+    assert why(hello(3, "", 5, 0x2b, 0, b"\x00\x10\x00\x05\x00\x03\x02h3")) == "server chose an unknown protocol"
+    let whole = hello(3, "", 5, 0x2b, 0, bound)
+    for length in 4..whole.len() {
+        if length != whole.len() - bound.len() - 2 { assert !why(whole[0..length]).starts_with("true") }
+    }
+}
+
+test "tls12 warnings are heard a few times" {
+    let warning = "15030300020170"
+    let calm = session("${warning}${warning}${warning}${warning}${TURN}${FINISH}${PAGE}")
+    assert visit(calm).ends_with("hello\n")
+    assert visit(session("${warning}${warning}${warning}${warning}${warning}${TURN}")) == "server sent alert 112"
+    assert visit(session("15030300020228${TURN}")) == "server sent alert 40"
+    assert visit(session("15030300020100${TURN}")) == "server sent alert 0"
+}
+
+test "tls plain connections carry bytes as they are" {
+    provide { Recorded(std.bytes.of_str("HTTP/1.1 200 OK")) } {
+        let tls = Tls.plain()
+        tls.write([[DATA, 1], [2]])?
+        assert tls.is_waiting(0)?
+        assert tls.read()? == .Some(std.bytes.of_str("HTTP/1.1 200 OK"))
+        assert !tls.is_waiting(0)?
+        assert tls.read()? is .None
+    }
+}

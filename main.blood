@@ -64,14 +64,14 @@ priv fn report(url: str, steps: Vec<u64>, status: u64) needs { std.sys.Stdio } f
 priv fn travel(mut trip: Trip) -> Option<blood_tls.http.Response> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Failed, std.sys.IoError } {
     let target = blood_tls.http.split_url(trip.url, "https://", 443)?
     let entropy = blood_tls.hello.Entropy {
-        random: random()?,
-        session: random()?,
-        secret: random()?,
-        p256_secret: random()?,
-        grease: random()?,
-        kem: random()?,
-        kem_reject: random()?,
-        kem_point: random()?,
+        random: random(32)?,
+        session: random(32)?,
+        secret: random(32)?,
+        late_secret: random(48)?,
+        grease: random(32)?,
+        kem: random(32)?,
+        kem_reject: random(32)?,
+        kem_point: random(32)?,
     }
     let offer = trip.take_ticket(target, std.sys.Clock.now())
     let steps: Vec<u64> = [std.sys.Clock.now()]
@@ -183,6 +183,6 @@ priv fn is_alive(mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http2.Excha
     } catch { blood_tls.Failed { .. } => false }
 }
 
-priv fn random() -> Vec<u8> needs { std.sys.Random } fails { Failed } {
-    try { std.sys.Random.bytes(32)? } catch { _ => fail Failed { why: "random: unavailable" } }
+priv fn random(count: u64) -> Vec<u8> needs { std.sys.Random } fails { Failed } {
+    try { std.sys.Random.bytes(count)? } catch { _ => fail Failed { why: "random: unavailable" } }
 }

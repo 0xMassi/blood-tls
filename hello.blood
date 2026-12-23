@@ -2,6 +2,7 @@ namespace blood_tls.hello
 
 pub const X25519: u64 = 29
 pub const P256: u64 = 23
+pub const P384: u64 = 24
 pub const HYBRID: u64 = 0x11ec
 priv const PADDED_HELLO: u64 = 512
 priv const SAFARI_CIPHERS: [u8; 40] = [
@@ -45,7 +46,7 @@ pub struct Entropy {
     pub random: Vec<u8>,
     pub session: Vec<u8>,
     pub secret: Vec<u8>,
-    pub p256_secret: Vec<u8>,
+    pub late_secret: Vec<u8>,
     pub grease: Vec<u8>,
     pub kem: Vec<u8>,
     pub kem_reject: Vec<u8>,
@@ -61,9 +62,36 @@ pub struct Ticket {
     pub age: u64,
 }
 
+pub struct Retry { pub group: u64, pub cookie: Vec<u8> }
+
+pub fn public_key(group: u64, secret: [u8]) -> Option<Vec<u8>> {
+    match group {
+        X25519 => .Some(blood_tls.x25519.public_key(secret[0..32]).to_vec())
+        P256 => .Some(blood_tls.p256.public_key(secret[0..32]).to_vec())
+        P384 => blood_tls.ecdsa.public_key(.P384, secret)
+        _ => .None
+    }
+}
+
+pub fn shared_secret(group: u64, secret: [u8], theirs: [u8]) -> Option<Vec<u8>> {
+    match group {
+        X25519 => {
+            if theirs.len() != 32 { return .None }
+            let .Some(key) = blood_tls.x25519.shared_secret(secret[0..32], theirs) else { return .None }
+            .Some(key.to_vec())
+        }
+        P256 => {
+            let .Some(key) = blood_tls.p256.shared_secret(secret[0..32], theirs) else { return .None }
+            .Some(key.to_vec())
+        }
+        P384 => blood_tls.ecdsa.shared_secret(.P384, secret, theirs)
+        _ => .None
+    }
+}
+
 struct Extension { kind: u64, body: Vec<u8> }
 
-pub fn client_hello(browser: Browser, host: str, entropy: Entropy, retry: Option<Vec<u8>>, offer: Option<Ticket> = .None) -> Vec<u8> {
+pub fn client_hello(browser: Browser, host: str, entropy: Entropy, retry: Option<Retry>, offer: Option<Ticket> = .None) -> Vec<u8> {
     match browser {
         .Chrome => chrome_hello(host, entropy, retry, offer)
         .Safari => safari_hello(host, entropy, retry)
@@ -80,7 +108,7 @@ pub fn Ticket.bind(t: Ticket, mut hello: Vec<u8>, before: [u8]) {
     hello.push_bytes(blood_tls.keys.finished(t.hash, key, t.hash.digest(seen)))
 }
 
-priv fn chrome_hello(host: str, entropy: Entropy, retry: Option<Vec<u8>>, offer: Option<Ticket>) -> Vec<u8> {
+priv fn chrome_hello(host: str, entropy: Entropy, retry: Option<Retry>, offer: Option<Ticket>) -> Vec<u8> {
     let dice = blood_tls.sha3.shake256(entropy.grease)
     let grease = roll(mut dice, 6)
     for i in 0..6 { grease[i] = (grease[i] & 0xf0) | 0x0a }
@@ -96,9 +124,9 @@ priv fn chrome_hello(host: str, entropy: Entropy, retry: Option<Vec<u8>>, offer:
     let share: Vec<u8> = Vec.new()
     let cookie: Vec<u8> = Vec.new()
     if retry is .Some(wanted) {
-        cookie = wanted.clone()
-        share.push_bytes([0, 23])
-        share.push_bytes(blood_tls.prefixed(2, blood_tls.p256.public_key(entropy.p256_secret)))
+        cookie = wanted.cookie.clone()
+        share.push_u16_be(wanted.group.to_u16())
+        share.push_bytes(blood_tls.prefixed(2, public_key(wanted.group, entropy.late_secret) ?? []))
     } else {
         let hybrid = blood_tls.mlkem.Secret.new(entropy.kem, entropy.kem_reject).public.clone()
         hybrid.push_bytes(blood_tls.x25519.public_key(entropy.kem_point))
@@ -154,7 +182,7 @@ priv fn chrome_hello(host: str, entropy: Entropy, retry: Option<Vec<u8>>, offer:
     whole_hello(entropy, ciphers, extensions)
 }
 
-priv fn safari_hello(host: str, entropy: Entropy, retry: Option<Vec<u8>>) -> Vec<u8> {
+priv fn safari_hello(host: str, entropy: Entropy, retry: Option<Retry>) -> Vec<u8> {
     let grease = entropy.grease.clone()
     for i in 0..5 { grease[i] = (grease[i] & 0xf0) | 0x0a }
     let last = grease[3]
@@ -167,9 +195,9 @@ priv fn safari_hello(host: str, entropy: Entropy, retry: Option<Vec<u8>>) -> Vec
     let share: Vec<u8> = Vec.new()
     let cookie: Vec<u8> = Vec.new()
     if retry is .Some(wanted) {
-        cookie = wanted.clone()
-        share.push_bytes([0, 23])
-        share.push_bytes(blood_tls.prefixed(2, blood_tls.p256.public_key(entropy.p256_secret)))
+        cookie = wanted.cookie.clone()
+        share.push_u16_be(wanted.group.to_u16())
+        share.push_bytes(blood_tls.prefixed(2, public_key(wanted.group, entropy.late_secret) ?? []))
     } else {
         share.push_bytes([grease[1], grease[1], 0, 1, 0, 0, 29])
         share.push_bytes(blood_tls.prefixed(2, blood_tls.x25519.public_key(entropy.secret)))
@@ -243,22 +271,35 @@ pub struct ServerHello {
 
 pub fn ServerHello.agree(h: ServerHello, entropy: Entropy) -> Vec<u8> fails { blood_tls.Failed } {
     let out: Vec<u8> = Vec.new()
-    let shared: Option<[u8; 32]> = .None
-    if h.group == P256 {
-        shared = blood_tls.p256.shared_secret(entropy.p256_secret, h.share)
-    } else if h.group == X25519 && h.share.len() == 32 {
-        shared = blood_tls.x25519.shared_secret(entropy.secret, h.share)
-    } else if h.group == HYBRID && h.share.len() == blood_tls.mlkem.CIPHERTEXT + 32 {
+    let shared: Option<Vec<u8>> = .None
+    if h.group == HYBRID && h.share.len() == blood_tls.mlkem.CIPHERTEXT + 32 {
         let secret = blood_tls.mlkem.Secret.new(entropy.kem, entropy.kem_reject)
         let .Some(first) = secret.open(h.share[0..blood_tls.mlkem.CIPHERTEXT]) else {
             fail blood_tls.Failed { why: "wrong key share" }
         }
         out.push_bytes(first)
-        shared = blood_tls.x25519.shared_secret(entropy.kem_point, h.share[blood_tls.mlkem.CIPHERTEXT..h.share.len()])
+        shared = shared_secret(X25519, entropy.kem_point, h.share[blood_tls.mlkem.CIPHERTEXT..h.share.len()])
+    } else {
+        shared = shared_secret(h.group, if h.group == X25519 { entropy.secret } else { entropy.late_secret }, h.share)
     }
     let .Some(key) = shared else { fail blood_tls.Failed { why: "wrong key share" } }
     out.push_bytes(key)
     out
+}
+
+pub fn speaks_tls13(message: [u8]) -> bool fails { blood_tls.Failed } {
+    let reader = blood_tls.reader.Reader.new(message, 38)
+    let _ = reader.list(1)?
+    let _ = reader.number(3)?
+    if reader.left() == 0 { return false }
+    let list = reader.list(2)?
+    let extensions = blood_tls.reader.Reader.new(list, 0)
+    while extensions.left() > 0 {
+        let kind = extensions.number(2)?
+        let body = extensions.list(2)?
+        if kind == 43 { return body == [3, 4] }
+    }
+    false
 }
 
 pub fn server_hello(message: [u8], entropy: Entropy) -> ServerHello fails { blood_tls.Failed } {

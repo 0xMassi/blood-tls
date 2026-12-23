@@ -137,6 +137,41 @@ priv fn EcKey.accepts(k: EcKey, hash: blood_tls.hash.Hash, message: [u8], signat
     k.order.reduce_once(x) == r
 }
 
+pub fn public_key(curve: Curve, secret: [u8]) -> Option<Vec<u8>> {
+    let constants = curve.constants()
+    let base: Vec<u8> = [4]
+    base.push_bytes(constants.x)
+    base.push_bytes(constants.y)
+    let .Some(key) = EcKey.new(curve, base) else { return .None }
+    let .Some(pair) = key.multiply(secret) else { return .None }
+    let out: Vec<u8> = [4]
+    out.push_bytes(pair)
+    .Some(out)
+}
+
+pub fn shared_secret(curve: Curve, secret: [u8], their_public: [u8]) -> Option<Vec<u8>> {
+    let .Some(key) = EcKey.new(curve, their_public) else { return .None }
+    let .Some(pair) = key.multiply(secret) else { return .None }
+    .Some(pair[0..curve.size()].to_vec())
+}
+
+priv fn EcKey.multiply(k: EcKey, secret: [u8]) -> Option<Vec<u8>> {
+    let sum = k.infinity()
+    for i in 0..8 * secret.len() {
+        sum = k.double(sum)
+        let more = k.add(sum, k.point)
+        if (secret[i / 8] >> (7 - i % 8).to_u8()) & 1 == 1 { sum = more }
+    }
+    if blood_tls.bignum.is_zero(sum.z) { return .None }
+    let back = k.field.invert_modulo_prime(sum.z)
+    let square = k.field.multiply(back, back)
+    let x = k.field.leave(k.field.multiply(sum.x, square))
+    let y = k.field.leave(k.field.multiply(sum.y, k.field.multiply(square, back)))
+    let out = blood_tls.bignum.to_bytes(x, k.curve.size())
+    out.push_bytes(blood_tls.bignum.to_bytes(y, k.curve.size()))
+    .Some(out)
+}
+
 priv fn EcKey.combine(k: EcKey, with_base: [u64], with_key: [u64]) -> Option<Point> {
     let constants = k.curve.constants()
     let .Some(x) = k.field.read(constants.x) else { return .None }
