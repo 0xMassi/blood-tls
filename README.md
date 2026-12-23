@@ -17,7 +17,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 79 tests, which use published vectors for the cryptography and scripted servers for the protocol.
+runs the 83 tests, which use published vectors for the cryptography and scripted servers for the protocol.
 
     PATH_TO_RATTLE_TLS/client/test_certificates.sh ./blood-tls
 
@@ -30,6 +30,7 @@ runs 57 more cases against real OpenSSL servers: bad chains, revoked certificate
 - Revocation, for every certificate below the root: the answer the server staples, then the authority's list, then a question to its OCSP responder. If none of them settles it, the connection fails, unless the certificate names no source and lives a week or less.
 - HTTP/2 with HPACK, HTTP/1.1, and brotli
 - Cookies, carried from one redirect to the next and forgotten at exit
+- As Chrome, one connection for all redirects on the same site: from my connection a hop on httpbin.org takes 107 ms, against 360 ms on a new connection
 - The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser, or of Safari 18.4, tested against recordings of another client that replays it
 
 Sockets, DNS, gzip, deflate and zstd come from Blood's standard library. The rest is in this repo, with no third-party dependency.
@@ -38,10 +39,10 @@ Sockets, DNS, gzip, deflate and zstd come from Blood's standard library. The res
 
 rattle-tls has these and blood-tls does not:
 
-- Session resumption and connection reuse. Each redirect opens a new connection, and one to plain `http://` ends in an error.
+- Session resumption
 - Chrome's timing of read reports on large downloads
 
-I have not checked the cryptography for timing leaks.
+Neither client follows a redirect to plain `http://`. I have not checked the cryptography for timing leaks.
 
 ## Benchmark against Rust (2026-12-23, Apple M4 Pro, Blood 0.0.20, rustc 1.94.0)
 

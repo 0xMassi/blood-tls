@@ -29,11 +29,11 @@ test "http bodies end where they should" {
             assert attempt(bytes[0..cut], false) == .Some(.None)
             assert attempt(bytes[0..cut], true) == .None
         }
-        assert attempt(bytes, false) == .Some(.Some(Response { status, location: .None, body: std.bytes.of_str(body) }))
+        assert attempt(bytes, false) == .Some(.Some(Response { status, location: .None, body: std.bytes.of_str(body), stays_open: true }))
     }
     let packed = std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Encoding: Deflate\r\nContent-Length: 7\r\n\r\n")
     packed.push_bytes([1, 2, 0, 0xfd, 0xff, 104, 105])
-    assert attempt(packed, false) == .Some(.Some(Response { status: 200, location: .None, body: [104, 105] }))
+    assert attempt(packed, false) == .Some(.Some(Response { status: 200, location: .None, body: [104, 105], stays_open: true }))
     let open = "HTTP/1.1 200 OK\r\n\r\nhi"
     assert attempt(open, false) == .Some(.None)
     assert attempt(open, true) == .Some(.Some(Response { status: 200, location: .None, body: [104, 105] }))
@@ -78,7 +78,7 @@ test "http redirects lead somewhere" {
         assert follow(from, location) == to
     }
     let moved = "HTTP/1.1 302 Found\r\nLocation: /x\r\nlocation: /y\r\nContent-Length: 0\r\n\r\n"
-    assert attempt(moved, false) == .Some(.Some(Response { status: 302, location: .Some("/x"), body: [] }))
+    assert attempt(moved, false) == .Some(.Some(Response { status: 302, location: .Some("/x"), body: [], stays_open: true }))
 }
 
 test "http request of safari has its own order" {
@@ -92,7 +92,18 @@ test "http request of safari has its own order" {
 test "http cookies travel both ways" {
     let text = "HTTP/1.1 302 Found\r\nLocation: /x\r\nset-cookie: a=1\r\nSet-Cookie: b=2; Path=/\r\nContent-Length: 0\r\n\r\n"
     let cookies = ["a=1", "b=2; Path=/"]
-    assert attempt(text, false) == .Some(.Some(Response { status: 302, location: .Some("/x"), cookies: cookies.to_vec(), body: [] }))
+    assert attempt(text, false) == .Some(.Some(Response { status: 302, location: .Some("/x"), cookies: cookies.to_vec(), body: [], stays_open: true }))
     assert request(.Chrome, "a.b", "/", "a=1; b=2", false).ends_with("Accept-Language: en-US,en;q=0.9\r\nCookie: a=1; b=2\r\n\r\n")
     assert request(.Safari, "a.b", "/", "a=1; b=2", false).ends_with("br\r\nCookie: a=1; b=2\r\nConnection: keep-alive\r\n\r\n")
+}
+
+test "http connections stay open unless told otherwise" {
+    for (text, stays_open) in [
+        ("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", true),
+        ("HTTP/1.1 204 No\r\n\r\n", true),
+        ("HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n", false),
+        ("HTTP/1.1 200 OK\r\nConnection: Close\r\nContent-Length: 0\r\n\r\n", false),
+    ] {
+        assert attempt(text, false) is .Some(.Some(response)) && response.stays_open == stays_open
+    }
 }

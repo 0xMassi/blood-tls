@@ -1,6 +1,7 @@
 namespace blood_tls.hpack
 
 priv const MAX_TABLE: u64 = 65536
+priv const START_TABLE: u64 = 4096
 priv const MAX_HEADERS: u64 = 262144
 
 priv const LENGTHS: [u8; 257] = [
@@ -164,7 +165,28 @@ fn read_number(block: [u8], mut at: u64, width: u64) -> u64 fails { blood_tls.Fa
     }
 }
 
-pub fn encode(name: str, value: str, mut out: Vec<u8>) {
+pub struct Encoder { table: Vec<Header>, size: u64, limit: u64, lowest: u64, announced: u64 }
+
+pub fn Encoder.new() -> Encoder {
+    Encoder { table: [], size: 0, limit: START_TABLE, lowest: START_TABLE, announced: START_TABLE }
+}
+
+pub fn Encoder.resize(mut e: Encoder, limit: u64) {
+    e.limit = limit
+    e.lowest = std.num.min(e.lowest, limit)
+    e.evict()
+}
+
+pub fn Encoder.start(mut e: Encoder, mut out: Vec<u8>) {
+    if e.lowest < e.announced || e.limit != e.announced {
+        if e.lowest < e.limit && e.lowest < e.announced { write_number(0x20, 5, e.lowest, mut out) }
+        write_number(0x20, 5, e.limit, mut out)
+    }
+    e.lowest = e.limit
+    e.announced = e.limit
+}
+
+pub fn Encoder.encode(mut e: Encoder, name: str, value: str, mut out: Vec<u8>) {
     let index: u64 = 0
     for i in 0..STATIC.len() {
         let (known, held) = STATIC[i]
@@ -174,13 +196,36 @@ pub fn encode(name: str, value: str, mut out: Vec<u8>) {
         }
         if index == 0 && known == name { index = i + 1 }
     }
-    if !name.starts_with(":") || name == ":authority" {
+    let entry = Header { name: std.bytes.of_str(name), value: std.bytes.of_str(value) }
+    for i in 0..e.table.len() {
+        let known = e.table[e.table.len() - 1 - i]
+        if known.name != entry.name { continue }
+        if known.value == entry.value {
+            write_number(0x80, 7, STATIC.len() + i + 1, mut out)
+            return
+        }
+        if index == 0 { index = STATIC.len() + i + 1 }
+    }
+    let is_kept = !name.starts_with(":") || name == ":authority"
+    if is_kept {
         write_number(0x40, 6, index, mut out)
     } else {
         write_number(0, 4, index, mut out)
     }
     if index == 0 { write_text(name, mut out) }
     write_text(value, mut out)
+    if is_kept {
+        e.size += entry.cost()
+        e.table.push(entry)
+        e.evict()
+    }
+}
+
+priv fn Encoder.evict(mut e: Encoder) {
+    while e.size > e.limit {
+        let .Some(oldest) = e.table.try_remove(0) else { return }
+        e.size -= oldest.cost()
+    }
 }
 
 priv fn write_text(text: [u8], mut out: Vec<u8>) {

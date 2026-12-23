@@ -11,6 +11,8 @@ layer Scripted(move input: Vec<u8>): Wire {
         into.push_bytes(input[from..input.len()])
         input.len() - from
     }
+
+    fn is_ready(from: u64, _patience: u64) -> bool fails { blood_tls.Failed } { from < input.len() }
 }
 
 priv fn failure(move input: Vec<u8>) -> str { failure_as(.Chrome, move input) }

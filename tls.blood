@@ -10,7 +10,10 @@ priv const SETTINGS: u64 = 0x44cd
 pub service blood_tls.tls.Wire {
     fn send(bytes: [u8]) fails { blood_tls.Failed }
     fn receive(from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed }
+    fn is_ready(from: u64, patience: u64) -> bool fails { blood_tls.Failed }
 }
+
+pub enum Record { Quiet, Closed, Data { bytes: Vec<u8> } }
 
 pub layer blood_tls.tls.Socket(fd: std.os.Fd, patience: u64): Wire needs { std.sys.Net, std.sys.Poll } {
     fn send(bytes: [u8]) fails { blood_tls.Failed } {
@@ -21,16 +24,23 @@ pub layer blood_tls.tls.Socket(fd: std.os.Fd, patience: u64): Wire needs { std.s
 
     fn receive(_from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
         try {
-            if std.sys.Net.readable(fd)? == 0 && !wait(fd, patience)? { fail blood_tls.Failed { why: "receive: TimedOut" } }
+            if !wait(fd, patience)? { fail blood_tls.Failed { why: "receive: TimedOut" } }
             std.sys.Net.recv_upto(fd, mut into, 17408)?
         } catch {
             std.sys.IoError { kind, .. } => fail blood_tls.Failed { why: "receive: ${kind}" }
             blood_tls.Failed { why } => fail blood_tls.Failed { why }
         }
     }
+
+    fn is_ready(_from: u64, patience: u64) -> bool fails { blood_tls.Failed } {
+        try { wait(fd, patience)? } catch {
+            std.sys.IoError { kind, .. } => fail blood_tls.Failed { why: "receive: ${kind}" }
+        }
+    }
 }
 
-priv fn wait(fd: std.os.Fd, patience: u64) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+priv fn wait(fd: std.os.Fd, patience: u64) -> bool needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    if std.sys.Net.readable(fd)? > 0 { return true }
     let poller = std.sys.Poll.open()?
     defer std.sys.Poll.close(mut poller) ?? ()
     std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
@@ -156,18 +166,35 @@ pub fn Tls.write(mut t: Tls, parts: Vec<Vec<u8>>) needs { Wire } fails { blood_t
 
 pub fn Tls.read(mut t: Tls) -> Option<Vec<u8>> needs { Wire } fails { blood_tls.Failed } {
     loop {
-        let (kind, content) = t.receive()?
-        if kind == DATA { return .Some(content) }
-        if kind == ALERT {
-            if content == [1, 0] { return .None }
-            fail alert(content)
-        }
-        if kind != HANDSHAKE { fail blood_tls.Failed { why: "unknown content type" } }
-        t.pending.push_bytes(content)
-        while t.take_message()? is .Some(message) {
-            if message[0] != 4 { fail blood_tls.Failed { why: "unsupported message after handshake" } }
+        match t.read_record()? {
+            .Data { bytes } => return .Some(bytes)
+            .Closed => return .None
+            .Quiet => {}
         }
     }
+}
+
+pub fn Tls.read_record(mut t: Tls) -> Record needs { Wire } fails { blood_tls.Failed } {
+    let (kind, content) = t.receive()?
+    if kind == DATA { return .Data { bytes: content } }
+    if kind == ALERT {
+        if content == [1, 0] { return .Closed }
+        fail alert(content)
+    }
+    if kind != HANDSHAKE { fail blood_tls.Failed { why: "unknown content type" } }
+    t.pending.push_bytes(content)
+    while t.take_message()? is .Some(message) {
+        if message[0] != 4 { fail blood_tls.Failed { why: "unsupported message after handshake" } }
+    }
+    .Quiet
+}
+
+pub fn Tls.is_waiting(mut t: Tls, patience: u64) -> bool needs { Wire } fails { blood_tls.Failed } {
+    while t.input.len() < 5 || t.input.len() - 5 < blood_tls.number(t.input.view_range(3, 5)) {
+        if !Wire.is_ready(t.received, patience)? { return false }
+        t.fill()?
+    }
+    true
 }
 
 priv fn Tls.message(mut t: Tls, kinds: [u8]) -> Vec<u8> needs { Wire } fails { blood_tls.Failed } {
@@ -228,14 +255,16 @@ priv fn open(mut slot: Option<blood_tls.keys.Keys>, header: [u8], mut body: Vec<
 }
 
 priv fn Tls.pull(mut t: Tls, count: u64) -> Vec<u8> needs { Wire } fails { blood_tls.Failed } {
-    while t.input.len() < count {
-        let more = Wire.receive(t.received, mut t.input)?
-        if more == 0 { fail blood_tls.Failed { why: "receive: UnexpectedEof" } }
-        t.received += more
-    }
+    while t.input.len() < count { t.fill()? }
     let out = t.input.view_range(0, count).to_vec()
     t.input.consume(count)
     out
+}
+
+priv fn Tls.fill(mut t: Tls) needs { Wire } fails { blood_tls.Failed } {
+    let more = Wire.receive(t.received, mut t.input)?
+    if more == 0 { fail blood_tls.Failed { why: "receive: UnexpectedEof" } }
+    t.received += more
 }
 
 priv fn Tls.seal(mut t: Tls, kind: u8, content: [u8], mut out: Vec<u8>) fails { blood_tls.Failed } {

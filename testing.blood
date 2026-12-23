@@ -16,4 +16,9 @@ pub fn counting(start: u8, length: u64) -> Vec<u8> {
 
 pub fn repeated(value: u8, length: u64) -> Vec<u8> { Vec.filled(length, value) }
 
+pub fn encode(name: str, value: str, mut out: Vec<u8>) {
+    let encoder = blood_tls.hpack.Encoder.new()
+    encoder.encode(name, value, mut out)
+}
+
 pub fn bytes(text: [u8]) -> Vec<u8> { text.to_vec() }

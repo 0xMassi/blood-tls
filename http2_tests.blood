@@ -14,14 +14,25 @@ priv fn frames(list: Vec<Vec<u8>>) -> Vec<u8> {
 
 priv fn ok(name: str, value: str) -> Vec<u8> {
     let out: Vec<u8> = [0x88]
-    if name != "" { blood_tls.hpack.encode(name, value, mut out) }
+    if name != "" { blood_tls.testing.encode(name, value, mut out) }
     out
 }
 
 priv fn header(name: str, value: str) -> Vec<u8> {
     let out: Vec<u8> = Vec.new()
-    blood_tls.hpack.encode(name, value, mut out)
+    blood_tls.testing.encode(name, value, mut out)
     out
+}
+
+priv fn asked(browser: blood_tls.hello.Browser) -> Exchange {
+    let exchange = Exchange.new(browser)
+    let _ = try { exchange.request("a.b", "/", "", false)? } catch { blood_tls.Failed { .. } => [] }
+    exchange
+}
+
+priv fn sent_by(browser: blood_tls.hello.Browser, authority: str, path: str, cookies: str, is_redirected: bool) -> Vec<Vec<u8>> fails { blood_tls.Failed } {
+    let exchange = Exchange.new(browser)
+    exchange.request(authority, path, cookies, is_redirected)?
 }
 
 priv fn attempt(mut exchange: Exchange, input: [u8], mut reply: Vec<u8>) -> Option<Option<blood_tls.http.Response>> {
@@ -29,7 +40,7 @@ priv fn attempt(mut exchange: Exchange, input: [u8], mut reply: Vec<u8>) -> Opti
 }
 
 priv fn whole(input: [u8]) -> Option<Option<blood_tls.http.Response>> {
-    let exchange = Exchange.new(.Chrome)
+    let exchange = asked(.Chrome)
     let reply: Vec<u8> = Vec.new()
     attempt(mut exchange, input, mut reply)
 }
@@ -41,7 +52,7 @@ priv fn page(body: [u8]) -> Option<Option<blood_tls.http.Response>> {
 priv fn accepted() -> Vec<(Vec<u8>, str)> {
     let sized = ok("content-length", "5")
     let early = header(":status", "103")
-    blood_tls.hpack.encode("link", "</a.css>", mut early)
+    blood_tls.testing.encode("link", "</a.css>", mut early)
     let out: Vec<(Vec<u8>, str)> = Vec.new()
     out.push((frames([frame(1, 5, 1, [0x88])]), ""))
     out.push((frames([frame(1, 4, 1, [0x88]), frame(0, 0, 1, "he"), frame(0, 1, 1, "llo")]), "hello"))
@@ -79,7 +90,7 @@ priv fn accepted() -> Vec<(Vec<u8>, str)> {
 test "http2 responses are put together" {
     for (input, body) in accepted() {
         assert whole(input) == page(body)
-        let exchange = Exchange.new(.Chrome)
+        let exchange = asked(.Chrome)
         let reply: Vec<u8> = Vec.new()
         for i in 0..input.len() {
             let result = attempt(mut exchange, input[i..i + 1], mut reply)
@@ -90,14 +101,14 @@ test "http2 responses are put together" {
 
 test "http2 servers get their replies" {
     let input = frames([frame(6, 0, 0, "12345678"), frame(6, 1, 0, "notagain"), frame(4, 1, 0, [])])
-    let exchange = Exchange.new(.Chrome)
+    let exchange = asked(.Chrome)
     let reply: Vec<u8> = Vec.new()
     assert exchange.take(input, mut reply)? == .None
     assert blood_tls.hex(reply) == "0000000401000000000000080601000000003132333435363738"
 }
 
 test "http2 windows reopen halfway" {
-    let exchange = Exchange.new(.Chrome)
+    let exchange = asked(.Chrome)
     let reply: Vec<u8> = Vec.new()
     assert exchange.take(frames([frame(1, 4, 1, [0x88])]), mut reply)? == .None
     reply.clear()
@@ -169,7 +180,7 @@ test "http2 damaged responses never crash" {
 }
 
 test "http2 request is chromes" {
-    let sent = request(.Chrome, "localhost:18450", "/some/path?q=1", "", false)?
+    let sent = sent_by(.Chrome, "localhost:18450", "/some/path?q=1", "", false)?
     assert sent.len() == 2
     assert sent[0].len() == 70
     let all = sent[0].clone()
@@ -177,20 +188,20 @@ test "http2 request is chromes" {
     assert blood_tls.hex(all) == "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a00001804000000000000010001000000020000000000040060000000060004000000000408000000000000ef00010001dd01250000000180000000ff82418ba0e41d139d09b8179a6c1f87048b6107a4ac5634cffe76803f40874148b1275ad1ffb8fe6f4f61e935b4ff3f7de0fe42dbdfcfd29fce93a57858bb60ea93f9fbef07f226bf9fa53f9c473cd4154bd3d87a4bfcfdf783f90b6f7f3f408b4148b1275ad1ad49e33505023f30408d4148b1275ad1ad5d034ca7b29f07226d61634f53224092b6b9ac1c8558d520a4b6c2ad617b5a54251f01317ad9d07f66a281b0dae053fad0321aa49d13fda992a49685340c8a6adca7e28104416e277fb521aeba0bc8b1e632586d975765c53facd8f7e8cff4a506ea5531149d4ffda97a7b0f49580b6f2e05c0b814dc394761986d975765cf53ec497ca589d34d1f43aeba0c41a4c7a98f33a69a3fdf9a68fa1d75d0620d263d4c79a68fbed00177fe8d48e62b1d3cd1f46a4731581f734bf46a473158f058ebfa352398ac0ebaa6faf963e7efb4005defa1d75d0620d263d4c20d35459162f924e3aa62fdf782367efb4005dd408a4148b4a549275906497f83a8f517408a4148b4a549275a93c85f86a87dcd30d25f408a4148b4a549275ad416cf023f31408a4148b4a549275a42a13f8690e4b692d49f50929bd9abfa5242cb40d25fa523b3e94f684c9f518b2d4b70ddf45abefb4005df4086aec31ec327d785b6007d286f"
     let long = std.bytes.to_str(blood_tls.testing.repeated(33, MAX_FRAME))?
     let is_refused = try {
-        let _ = request(.Chrome, "a.b", long, "", false)?
+        let _ = sent_by(.Chrome, "a.b", long, "", false)?
         false
     } catch { blood_tls.Failed { .. } => true }
     assert is_refused
 }
 
 test "http2 request is safaris" {
-    let sent = request(.Safari, "example.com:36987", "/x?y=1", "", false)?
+    let sent = sent_by(.Safari, "example.com:36987", "/x?y=1", "", false)?
     assert sent.len() == 1
     assert blood_tls.hex(sent[0]) == "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a000018040000000000000200000000000300000064000400200000000900000001000004080000000000009f000100010a01250000000100000000ff8287418d2f91d35d055c87a6e32e3ef3bf04062f783f793d31408a4148b4a549275a42a13f8690e4b692d49f7ad8d07f66a281b0dae053fad0321aa49d13fda992a49685340c8a6adca7e28104416e277fb521aeba0bc8b1e63258700dae15c2da9fd66c7bf467fa5283752a988a4ea7fed4e25b1063d4c05e5da5370e51d8661c036b8570b753b0497ca589d34d1f43aeba0c41a4c7a98f33a69a3fdf9a68fa1d75d0620d263d4c79a68fbed00177febe58f9fbed00177b408a4148b4a549275906497f83a8f517408a4148b4a549275a93c85f86a87dcd30d25f518b2d4b70ddf45abefb4005df4086aec31ec327d785b6007d286f508d9bd9abfa5242cb40d25fa523b3"
 }
 
 test "http2 safari windows reopen halfway" {
-    let exchange = Exchange.new(.Safari)
+    let exchange = asked(.Safari)
     let reply: Vec<u8> = Vec.new()
     assert exchange.take(frames([frame(1, 4, 1, [0x88])]), mut reply)? == .None
     reply.clear()
@@ -202,13 +213,67 @@ test "http2 safari windows reopen halfway" {
 }
 
 test "http2 cookies travel both ways" {
-    let chrome = request(.Chrome, "localhost:18445", "/next?x=1", "first=1; second=two", true)?
+    let chrome = sent_by(.Chrome, "localhost:18445", "/next?x=1", "first=1; second=two", true)?
     assert "${blood_tls.hex(chrome[0])}${blood_tls.hex(chrome[1])}" == "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a00001804000000000000010001000000020000000000040060000000060004000000000408000000000000ef00010001ea01250000000180000000ff82418ba0e41d139d09b8179a69bf87048862a2f94ff9e600ff4092b6b9ac1c8558d520a4b6c2ad617b5a54251f01317ad9d07f66a281b0dae053fad0321aa49d13fda992a49685340c8a6adca7e28104416e277fb521aeba0bc8b1e632586d975765c53facd8f7e8cff4a506ea5531149d4ffda97a7b0f49580b6f2e05c0b814dc394761986d975765cf53ec497ca589d34d1f43aeba0c41a4c7a98f33a69a3fdf9a68fa1d75d0620d263d4c79a68fbed00177fe8d48e62b1d3cd1f46a4731581f734bf46a473158f058ebfa352398ac0ebaa6faf963e7efb4005defa1d75d0620d263d4c20d35459162f924e3aa62fdf782367efb4005dd408a4148b4a549275906497f83a8f517408a4148b4a549275a93c85f86a87dcd30d25f408a4148b4a549275ad416cf023f31408a4148b4a549275a42a13f8690e4b692d49f40874148b1275ad1ffb8fe6f4f61e935b4ff3f7de0fe42dbdfcfd29fce93a57858bb60ea93f9fbef07f226bf9fa53f9c473cd4154bd3d87a4bfcfdf783f90b6f7f3f408b4148b1275ad1ad49e33505023f30408d4148b1275ad1ad5d034ca7b29f07226d61634f532250929bd9abfa5242cb40d25fa523b3e94f684c9f518b2d4b70ddf45abefb4005df608594d6213007608741487aa4813e0f4086aec31ec327d785b6007d286f"
-    let safari = request(.Safari, "example.com:36987", "/x?y=1", "a=1; session=0123456789abcdefghij; b=two", false)?
+    let safari = sent_by(.Safari, "example.com:36987", "/x?y=1", "a=1; session=0123456789abcdefghij; b=two", false)?
     assert blood_tls.hex(safari[0]) == "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a000018040000000000000200000000000300000064000400200000000900000001000004080000000000009f000100012901250000000100000000ff8287418d2f91d35d055c87a6e32e3ef3bf04062f783f793d31408a4148b4a549275a42a13f8690e4b692d49f7ad8d07f66a281b0dae053fad0321aa49d13fda992a49685340c8a6adca7e28104416e277fb521aeba0bc8b1e63258700dae15c2da9fd66c7bf467fa5283752a988a4ea7fed4e25b1063d4c05e5da5370e51d8661c036b8570b753b0497ca589d34d1f43aeba0c41a4c7a98f33a69a3fdf9a68fa1d75d0620d263d4c79a68fbed00177febe58f9fbed00177b408a4148b4a549275906497f83a8f517408a4148b4a549275a93c85f86a87dcd30d25f518b2d4b70ddf45abefb4005df4086aec31ec327d785b6007d286f508d9bd9abfa5242cb40d25fa523b3609d1c01fb5105420c7aa00044cb4db8ebcf8e324859669cdd3ed48e04f83f"
     let head = ok("set-cookie", "a=1")
-    blood_tls.hpack.encode("set-cookie", "b=2", mut head)
+    blood_tls.testing.encode("set-cookie", "b=2", mut head)
     let cookies = ["a=1", "b=2"]
     let expected = blood_tls.http.Response { status: 200, location: .None, cookies: cookies.to_vec(), body: [] }
     assert whole(frames([frame(1, 5, 1, head)])) == .Some(.Some(expected))
+}
+
+priv fn moved() -> Vec<u8> {
+    let head = header(":status", "302")
+    blood_tls.testing.encode("location", "/x", mut head)
+    head
+}
+
+test "http2 connections carry more than one request" {
+    let exchange = Exchange.new(.Chrome)
+    assert exchange.request("localhost:18450", "/start", "", false)?.len() == 2
+    let reply: Vec<u8> = Vec.new()
+    assert attempt(mut exchange, frames([frame(1, 5, 1, [0x88]), frame(3, 0, 1, [0, 0, 0, 0])]), mut reply) == page("")
+    let second = exchange.request("localhost:18450", "/second?x=1", "first=1; second=two", true)?
+    assert second.len() == 1
+    assert blood_tls.hex(second[0]) == "00003001250000000380000000ff82cb870489610521ea93fcf3007fc7c6c5c4c3c2c1cac9c8c0bf608594d6213007608741487aa4813e0fc0"
+    let late: Vec<u8> = Vec.new()
+    for item in [
+        frame(0, 0, 1, "late"), frame(1, 0, 1, [0x88]), frame(9, 4, 1, []), frame(1, 4, 3, moved()), frame(0, 0, 3, "moved"),
+    ] {
+        late.push_bytes(item)
+    }
+    reply.clear()
+    let expected = blood_tls.http.Response { status: 302, location: .Some("/x"), body: [] }
+    assert attempt(mut exchange, late, mut reply) == .Some(.Some(expected))
+    assert blood_tls.hex(exchange.parting) == "00000403000000000300000008"
+    assert reply.len() == 0
+    assert attempt(mut exchange, [], mut reply) == .Some(.None)
+    assert attempt(mut exchange, frame(0, 0, 5, []), mut reply) == .None
+}
+
+test "http2 closing servers are left after the response" {
+    let exchange = asked(.Chrome)
+    let reply: Vec<u8> = Vec.new()
+    let input = frame(4, 0, 0, [0, 1, 0, 1, 0, 0])
+    input.push_bytes(frame(1, 5, 1, [0x88]))
+    input.push_bytes(frame(7, 0, 0, [0, 0, 0, 1, 0, 0, 0, 0]))
+    assert attempt(mut exchange, input, mut reply) == page("")
+    assert !exchange.is_closing
+    assert attempt(mut exchange, [], mut reply) == .Some(.None)
+    assert exchange.is_closing
+    let third = exchange.request("a.b", "/", "", false)?
+    assert blood_tls.hex(third[0][9..18]) == "80000000ff3fe1ff03"
+}
+
+test "http2 data for a dropped stream still counts" {
+    let exchange = asked(.Chrome)
+    let reply: Vec<u8> = Vec.new()
+    let _ = exchange.take(frames([frame(1, 4, 1, moved())]), mut reply)?
+    let _ = exchange.request("a.b", "/x", "", true)?
+    reply.clear()
+    let part = frame(0, 0, 1, blood_tls.testing.repeated(0, MAX_FRAME))
+    for _ in 0..481 { assert exchange.take(part, mut reply)? == .None }
+    assert blood_tls.hex(reply) == "00000408000000000000784000"
 }

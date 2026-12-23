@@ -33,7 +33,7 @@ test "hpack encoded headers come back" {
     }
     for pair in pairs {
         let block: Vec<u8> = Vec.new()
-        encode(std.bytes.to_str(pair.name)?, std.bytes.to_str(pair.value)?, mut block)
+        blood_tls.testing.encode(std.bytes.to_str(pair.name)?, std.bytes.to_str(pair.value)?, mut block)
         let decoder = Decoder.new()
         let headers = decoder.decode(block)?
         assert headers.len() == 1
@@ -49,7 +49,7 @@ test "hpack malformed blocks are refused" {
         assert is_refused(blood_tls.testing.unhex(block))
     }
     let bomb: Vec<u8> = Vec.new()
-    encode("a", std.bytes.to_str(blood_tls.testing.repeated(120, 4000))?, mut bomb)
+    blood_tls.testing.encode("a", std.bytes.to_str(blood_tls.testing.repeated(120, 4000))?, mut bomb)
     for _ in 0..1000 { bomb.push(0xbe) }
     assert is_refused(bomb)
 }
