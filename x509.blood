@@ -454,7 +454,7 @@ pub fn read_time(mut der: blood_tls.der.Der, src: [u8]) -> i64 fails { blood_tls
     out
 }
 
-priv fn seconds(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> Option<i64> {
+pub fn seconds(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> Option<i64> {
     if month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59 { return .None }
     let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
     let february: i64 = if is_leap { 29 } else { 28 }

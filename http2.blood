@@ -35,7 +35,7 @@ fn write_frame(kind: u8, flags: u8, stream: u64, body: [u8], mut out: Vec<u8>) {
     out.push_bytes(body)
 }
 
-pub fn request(browser: blood_tls.hello.Browser, authority: str, path: str, is_redirected: bool) -> Vec<Vec<u8>> fails { blood_tls.Failed } {
+pub fn request(browser: blood_tls.hello.Browser, authority: str, path: str, cookies: str, is_redirected: bool) -> Vec<Vec<u8>> fails { blood_tls.Failed } {
     let start = std.bytes.of_str("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
     let is_chrome = browser == .Chrome
     let (window, growth) = windows(browser)
@@ -56,7 +56,14 @@ pub fn request(browser: blood_tls.hello.Browser, authority: str, path: str, is_r
     for (name, value) in blood_tls.http.headers(browser, is_redirected) {
         blood_tls.hpack.encode(std.text.ascii_lower_str(name), value, mut block)
     }
-    if is_chrome { blood_tls.hpack.encode("priority", "u=0, i", mut block) }
+    if is_chrome {
+        for cookie in std.text.split(cookies, "; ") {
+            if cookie != "" { blood_tls.hpack.encode("cookie", cookie, mut block) }
+        }
+        blood_tls.hpack.encode("priority", "u=0, i", mut block)
+    } else if cookies != "" {
+        blood_tls.hpack.encode("cookie", cookies, mut block)
+    }
     if block.len() > MAX_FRAME { fail blood_tls.Failed { why: "URL too long" } }
     let frame: Vec<u8> = Vec.new()
     write_frame(HEADERS, END_STREAM | END_HEADERS | PRIORITY, 1, block, mut frame)
@@ -84,6 +91,7 @@ pub struct Exchange {
     length: Option<u64>,
     encoding: str,
     location: Option<str>,
+    cookies: Vec<str>,
     unreported: [u64; 2],
     limits: [u64; 2],
 }
@@ -106,6 +114,7 @@ pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
         length: .None,
         encoding: "",
         location: .None,
+        cookies: [],
         unreported: [0, 0],
         limits,
     }
@@ -213,6 +222,7 @@ priv fn Exchange.headers(mut e: Exchange, block: Vec<u8>, flags: u8, is_last: bo
     let length: Option<u64> = .None
     let encoding = ""
     let location: Option<str> = .None
+    let cookies: Vec<str> = Vec.new()
     for header in headers {
         let value = std.text.from_utf8_lossy(header.value)
         match std.text.from_utf8_lossy(header.name) {
@@ -223,6 +233,7 @@ priv fn Exchange.headers(mut e: Exchange, block: Vec<u8>, flags: u8, is_last: bo
             "content-length" => { length = .Some(blood_tls.http.read_length(value)?) }
             "content-encoding" => { encoding = std.text.ascii_lower_str(value) }
             "location" => { if location is .None { location = .Some(value.clone()) } }
+            "set-cookie" => { cookies.push(value) }
             _ => {}
         }
     }
@@ -235,6 +246,7 @@ priv fn Exchange.headers(mut e: Exchange, block: Vec<u8>, flags: u8, is_last: bo
     e.length = length
     e.encoding = encoding
     e.location = location
+    e.cookies = cookies
     is_last
 }
 
@@ -253,7 +265,7 @@ priv fn Exchange.finish(mut e: Exchange) -> blood_tls.http.Response fails { bloo
         fail blood_tls.Failed { why: "response cut short" }
     }
     let body = std.mem.take(mut e.body)
-    blood_tls.http.Response { status: e.status, location: e.location.clone(), body: blood_tls.http.unpack(e.encoding, move body)? }
+    blood_tls.http.Response { status: e.status, location: e.location.clone(), cookies: e.cookies.clone(), body: blood_tls.http.unpack(e.encoding, move body)? }
 }
 
 priv fn without_padding(flags: u8, body: [u8]) -> [u8] from { body } fails { blood_tls.Failed } {

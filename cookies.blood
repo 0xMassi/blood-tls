@@ -1,0 +1,114 @@
+namespace blood_tls.cookies
+
+priv const MONTHS: [str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+priv const MAX_COOKIES: u64 = 200
+priv const MAX_COOKIE: u64 = 4096
+
+struct Cookie { name: str, value: str, domain: str, path: str, is_shared: bool }
+
+pub struct Jar { cookies: Vec<Cookie> }
+
+pub fn Jar.new() -> Jar { Jar { cookies: [] } }
+
+pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64) {
+    let parts = std.text.split(line, ";")
+    let (name, value) = halves(parts[0])
+    if name == "" || !parts[0].contains("=") || line.len() > MAX_COOKIE || !is_printable(line) { return }
+    let host = std.text.ascii_lower_str(host)
+    let cookie = Cookie { name, value, domain: host.clone(), path: folder(path), is_shared: false }
+    let is_expired = false
+    let has_age = false
+    for i in 1..parts.len() {
+        let (key, value) = halves(parts[i])
+        match std.text.ascii_lower_str(key) {
+            "domain" => {
+                if value == "" { continue }
+                let dots: u64 = 0
+                while dots < value.len() && value.byte(dots) == 46 { dots += 1 }
+                let domain = std.text.ascii_lower_str(std.text.from_utf8_lossy(value[dots..value.len()]))
+                if !is_within(host, domain) || domain != host && !domain.contains(".") { return }
+                cookie.domain = domain
+                cookie.is_shared = true
+            }
+            "path" => { if value.starts_with("/") { cookie.path = value } }
+            "max-age" => {
+                let age: Option<i64> = try { .Some(std.num.parse_i64(value)?) } catch { _ => .None }
+                if age is .Some(seconds) {
+                    is_expired = seconds <= 0
+                    has_age = true
+                }
+            }
+            "expires" => { if !has_age { is_expired = read_date(value) is .Some(date) && date <= now } }
+            _ => {}
+        }
+    }
+    for i in 0..j.cookies.len() {
+        let old = j.cookies[i]
+        if old.name == cookie.name && old.domain == cookie.domain && old.path == cookie.path {
+            let _ = j.cookies.try_remove(i)
+            break
+        }
+    }
+    if !is_expired && j.cookies.len() < MAX_COOKIES { j.cookies.push(cookie) }
+}
+
+pub fn Jar.header(j: Jar, host: str, path: str) -> str {
+    let host = std.text.ascii_lower_str(host)
+    let path = std.text.split(path, "?")[0].clone()
+    let chosen: Vec<(u64, str)> = Vec.new()
+    for cookie in j.cookies {
+        let is_for_host = host == cookie.domain || cookie.is_shared && is_within(host, cookie.domain)
+        if is_for_host && is_below(path, cookie.path) { chosen.push((cookie.path.len(), "${cookie.name}=${cookie.value}")) }
+    }
+    chosen.sort_by(|left, right| right.0.cmp(left.0))
+    let out: Vec<str> = Vec.new()
+    for (_, pair) in chosen { out.push(pair.clone()) }
+    std.text.join(out, "; ")
+}
+
+priv fn halves(text: str) -> (str, str) {
+    try {
+        let pair = std.text.split_once(text, "=")?
+        (pair.before.trim(), pair.after.trim())
+    } catch { std.NotFound {} => (text.trim(), "") }
+}
+
+priv fn read_date(text: str) -> Option<i64> {
+    let month: i64 = 0
+    let numbers: Vec<i64> = Vec.new()
+    for word in std.text.split(text.replace(",", " ").replace("-", " ").replace(":", " "), " ") {
+        let number: Option<i64> = try { .Some(std.num.parse_i64(word)?) } catch { _ => .None }
+        if number is .Some(value) { numbers.push(value) }
+        for i in 0..12 {
+            if std.text.ascii_lower_str(word) == MONTHS[i] { month = i.to_i64() + 1 }
+        }
+    }
+    if numbers.len() != 5 || numbers[1] < 0 || numbers[1] > 9999 { return .None }
+    let year = numbers[1]
+    if year < 70 {
+        year += 2000
+    } else if year < 100 {
+        year += 1900
+    }
+    blood_tls.x509.seconds(year, month, numbers[0], numbers[2], numbers[3], numbers[4])
+}
+
+priv fn is_printable(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) < 32 || text.byte(i) > 126 { return false }
+    }
+    true
+}
+
+priv fn is_within(host: str, domain: str) -> bool { host == domain || host.ends_with(".${domain}") }
+
+priv fn is_below(path: str, folder: str) -> bool {
+    path.starts_with(folder) && (path.len() == folder.len() || folder.ends_with("/") || path.byte(folder.len()) == 47)
+}
+
+priv fn folder(path: str) -> str {
+    let path = std.text.split(path, "?")[0].clone()
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) != 47 { end -= 1 }
+    if end < 2 { "/" } else { std.text.from_utf8_lossy(path[0..end - 1]) }
+}

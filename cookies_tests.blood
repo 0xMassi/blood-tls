@@ -1,0 +1,62 @@
+namespace blood_tls.cookies
+
+priv const NOW: i64 = 1797627600
+
+priv fn keep(mut jar: Jar, line: str) { jar.keep(line, "WWW.shop.com", "/a/page?x=/y/z", NOW) }
+
+test "cookies go back where they belong" {
+    let jar = Jar.new()
+    keep(mut jar, "own=1; Secure; HttpOnly")
+    keep(mut jar, "all=2; Domain=.Shop.com; Path=/")
+    keep(mut jar, "deep=3=3; path=/a/b")
+    for (host, path, expected) in [
+        ("www.shop.com", "/a/b/c", "deep=3=3; own=1; all=2"),
+        ("www.shop.com", "/a", "own=1; all=2"),
+        ("www.shop.com", "/a/bc?/a/b/", "own=1; all=2"),
+        ("www.shop.com", "/", "all=2"),
+        ("shop.com", "/a/b", "all=2"),
+        ("x.shop.com", "/a/b", "all=2"),
+        ("x.www.shop.com", "/a/b", "all=2"),
+        ("myshop.com", "/a/b", ""),
+    ] {
+        assert jar.header(host, path) == expected
+    }
+    keep(mut jar, "own=new")
+    assert jar.header("www.shop.com", "/a") == "own=new; all=2"
+    keep(mut jar, "own=; expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    keep(mut jar, "all=x; Max-Age=0; Domain=shop.com; Path=/")
+    assert jar.header("www.shop.com", "/a") == ""
+    keep(mut jar, "long=1; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    assert jar.header("www.shop.com", "/a") == "long=1"
+}
+
+test "cookies expire on their date" {
+    for (date, is_kept) in [
+        ("Thu, 17 Dec 2026 00:00:00 GMT", false),
+        ("Thu, 17-Dec-26 00:00:00 GMT", false),
+        ("Mon, 21 Dec 2026 00:00:00 GMT", true),
+        ("Mon, 21-Dec-26 00:00:00 GMT", true),
+        ("Mon, 01 Jan 70 00:00:00 GMT", false),
+        ("Mon, 01 Jan 9223372036854775807 00:00:00 GMT", true),
+        ("someday", true),
+        ("99 Foo 99 99:99:99", true),
+    ] {
+        let jar = Jar.new()
+        jar.keep("a=1; Expires=${date}", "a.b", "/", NOW)
+        assert (jar.header("a.b", "/") == "a=1") == is_kept
+    }
+}
+
+test "cookies that are foreign or broken are dropped" {
+    let jar = Jar.new()
+    let long = std.bytes.to_str(blood_tls.testing.repeated(97, 5000))?
+    for line in [
+        "a=1; Domain=other.com", "a=1; Domain=com", "a=1; Domain=hop.com", "a=1; Domain=deep.shop.com",
+        "a=1; Domain=.", "no value", "=1", "a=\r\nInjected: yes", "a=\u{e9}", "a=${long}", "",
+    ] {
+        jar.keep(line, "shop.com", "/", NOW)
+    }
+    assert jar.header("shop.com", "/") == ""
+    for i in 0..300 { jar.keep("c${i}=1", "shop.com", "/", NOW) }
+    assert std.text.split(jar.header("shop.com", "/"), "; ").len() == 200
+}
