@@ -60,9 +60,9 @@ pub fn derive(hash: blood_tls.hash.Hash, secret: [u8], label: str, context: [u8]
     expand_label(hash, secret, label, context, hash.size())
 }
 
-pub fn handshake_secret(hash: blood_tls.hash.Hash, shared: [u8]) -> Vec<u8> {
-    let zeros: Vec<u8> = Vec.filled(hash.size(), 0)
-    let early = blood_tls.hkdf.extract(hash, [], zeros)
+pub fn handshake_secret(hash: blood_tls.hash.Hash, session: Option<Vec<u8>>, shared: [u8]) -> Vec<u8> {
+    let key: Vec<u8> = if session is .Some(secret) { secret.clone() } else { Vec.filled(hash.size(), 0) }
+    let early = blood_tls.hkdf.extract(hash, [], key)
     blood_tls.hkdf.extract(hash, derive(hash, early, "derived", hash.digest([])), shared)
 }
 

@@ -17,7 +17,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 83 tests, which use published vectors for the cryptography and scripted servers for the protocol.
+runs the 85 tests, which use published vectors for the cryptography and scripted servers for the protocol.
 
     PATH_TO_RATTLE_TLS/client/test_certificates.sh ./blood-tls
 
@@ -30,6 +30,7 @@ runs 57 more cases against real OpenSSL servers: bad chains, revoked certificate
 - Revocation, for every certificate below the root: the answer the server staples, then the authority's list, then a question to its OCSP responder. If none of them settles it, the connection fails, unless the certificate names no source and lives a week or less.
 - HTTP/2 with HPACK, HTTP/1.1, and brotli
 - Cookies, carried from one redirect to the next and forgotten at exit
+- As Chrome, a shorter handshake when a redirect returns to a site it has just left, with the session ticket that site gave
 - As Chrome, one connection for all redirects on the same site: from my connection a hop on httpbin.org takes 107 ms, against 360 ms on a new connection
 - The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser, or of Safari 18.4, tested against recordings of another client that replays it
 
@@ -37,10 +38,7 @@ Sockets, DNS, gzip, deflate and zstd come from Blood's standard library. The res
 
 ## What it leaves out
 
-rattle-tls has these and blood-tls does not:
-
-- Session resumption
-- Chrome's timing of read reports on large downloads
+rattle-tls matches the moments at which Chrome reports what it has read on large downloads, and blood-tls does not.
 
 Neither client follows a redirect to plain `http://`. I have not checked the cryptography for timing leaks.
 

@@ -6,6 +6,8 @@ priv const DATA: u8 = 23
 priv const MAX_PLAIN: u64 = 16384
 priv const MAX_MESSAGE: u64 = 262144
 priv const SETTINGS: u64 = 0x44cd
+priv const MAX_TICKETS: u64 = 8
+priv const MAX_LIFE: u64 = 604800
 
 pub service blood_tls.tls.Wire {
     fn send(bytes: [u8]) fails { blood_tls.Failed }
@@ -54,23 +56,35 @@ pub struct Tls {
     pending: Vec<u8>,
     input: std.bytes.Bytes,
     received: u64,
+    hash: blood_tls.hash.Hash,
+    resumption: Vec<u8>,
+    pub tickets: Vec<blood_tls.hello.Ticket>,
     pub speaks_http2: bool,
     pub links: Vec<blood_tls.x509.Link>,
     pub staple: Option<Vec<u8>>,
 }
 
-pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_tls.hello.Entropy, trust: blood_tls.x509.Trust) -> Tls needs { Wire } fails { blood_tls.Failed } {
-    let tls = Tls {
+fn Tls.new() -> Tls {
+    Tls {
         reading: .None,
         writing: .None,
         pending: [],
         input: std.bytes.Bytes.new(),
         received: 0,
+        hash: .Sha256,
+        resumption: [],
+        tickets: [],
         speaks_http2: false,
         links: [],
         staple: .None,
     }
-    let transcript = blood_tls.hello.client_hello(browser, host, entropy, .None)
+}
+
+pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_tls.hello.Entropy, trust: blood_tls.x509.Trust, move offer: Option<blood_tls.hello.Ticket> = .None) -> Tls needs { Wire } fails { blood_tls.Failed } {
+    let tls = Tls.new()
+    if browser != .Chrome { offer = .None }
+    let transcript = blood_tls.hello.client_hello(browser, host, entropy, .None, offer)
+    if offer is .Some(ticket) { ticket.bind(mut transcript, []) }
     send_hello(1, transcript)?
     let answer = tls.message([2])?
     let hello = blood_tls.hello.server_hello(answer, entropy)?
@@ -84,7 +98,9 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
         transcript = [254]
         transcript.push_bytes(blood_tls.prefixed(3, first))
         transcript.push_bytes(answer)
-        let second = blood_tls.hello.client_hello(browser, host, entropy, .Some(hello.cookie.clone()))
+        if offer is .Some(ticket) && ticket.hash != hash { offer = .None }
+        let second = blood_tls.hello.client_hello(browser, host, entropy, .Some(hello.cookie.clone()), offer)
+        if offer is .Some(ticket) { ticket.bind(mut second, transcript) }
         Wire.send([20, 3, 3, 0, 1, 1])?
         send_hello(3, second)?
         transcript.push_bytes(second)
@@ -99,8 +115,13 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
     }
     transcript.push_bytes(answer)
 
+    let session: Option<Vec<u8>> = .None
+    if hello.is_resumed {
+        if offer is .Some(ticket) && ticket.hash == hash { session = .Some(ticket.secret.clone()) }
+        if session is .None { fail blood_tls.Failed { why: "server resumed what we did not offer" } }
+    }
     let shared = hello.agree(entropy)?
-    let handshake = blood_tls.keys.handshake_secret(hash, shared)
+    let handshake = blood_tls.keys.handshake_secret(hash, session, shared)
     let seen = hash.digest(transcript)
     let client_secret = blood_tls.keys.derive(hash, handshake, "c hs traffic", seen)
     let server_secret = blood_tls.keys.derive(hash, handshake, "s hs traffic", seen)
@@ -111,14 +132,16 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
     if has_settings && browser != .Chrome { fail blood_tls.Failed { why: "server answered what we did not ask" } }
     tls.speaks_http2 = speaks_http2
     transcript.push_bytes(extensions)
-    let certificates = tls.message([11, 25])?
-    transcript.push_bytes(certificates)
-    if certificates[0] == 25 { certificates = unpack_certificates(browser, certificates)? }
-    let proof = tls.message([15])?
-    let (links, staple) = authenticate(certificates, proof, hash.digest(transcript), host, trust)?
-    tls.links = links
-    tls.staple = staple
-    transcript.push_bytes(proof)
+    if session is .None {
+        let certificates = tls.message([11, 25])?
+        transcript.push_bytes(certificates)
+        if certificates[0] == 25 { certificates = unpack_certificates(browser, certificates)? }
+        let proof = tls.message([15])?
+        let (links, staple) = authenticate(certificates, proof, hash.digest(transcript), host, trust)?
+        tls.links = links
+        tls.staple = staple
+        transcript.push_bytes(proof)
+    }
     let expected = blood_tls.keys.finished(hash, server_secret, hash.digest(transcript))
     let finish = tls.message([20])?
     if !blood_tls.poly1305.equal(finish[4..finish.len()], expected) {
@@ -134,9 +157,12 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
     let reply: Vec<u8> = Vec.new()
     if has_settings { reply.push_bytes([8, 0, 0, 6, 0, 4, 0x44, 0xcd, 0, 0]) }
     transcript.push_bytes(reply)
-    let ours = blood_tls.keys.finished(hash, client_secret, hash.digest(transcript))
-    reply.push(20)
-    reply.push_bytes(blood_tls.prefixed(3, ours))
+    let ours: Vec<u8> = [20]
+    ours.push_bytes(blood_tls.prefixed(3, blood_tls.keys.finished(hash, client_secret, hash.digest(transcript))))
+    reply.push_bytes(ours)
+    transcript.push_bytes(ours)
+    tls.hash = hash
+    tls.resumption = blood_tls.keys.derive(hash, master, "res master", hash.digest(transcript))
     let flight: Vec<u8> = Vec.new()
     if !is_retry { flight.push_bytes([20, 3, 3, 0, 1, 1]) }
     tls.seal(HANDSHAKE, reply, mut flight)?
@@ -185,8 +211,28 @@ pub fn Tls.read_record(mut t: Tls) -> Record needs { Wire } fails { blood_tls.Fa
     t.pending.push_bytes(content)
     while t.take_message()? is .Some(message) {
         if message[0] != 4 { fail blood_tls.Failed { why: "unsupported message after handshake" } }
+        t.keep_ticket(message)?
     }
     .Quiet
+}
+
+fn Tls.keep_ticket(mut t: Tls, message: [u8]) fails { blood_tls.Failed } {
+    let reader = blood_tls.reader.Reader.new(message, 4)
+    let life = reader.number(4)?
+    let mask = reader.number(4)?
+    let nonce = reader.list(1)?
+    let label = reader.list(2)?
+    let extensions = reader.list(2)?
+    if reader.left() > 0 || label.is_empty() { fail blood_tls.Failed { why: "malformed session ticket" } }
+    let is_early = false
+    let rest = blood_tls.reader.Reader.new(extensions, 0)
+    while rest.left() > 0 {
+        if rest.number(2)? == 42 { is_early = true }
+        let _ = rest.list(2)?
+    }
+    if life == 0 || is_early || t.tickets.len() == MAX_TICKETS { return }
+    let secret = blood_tls.keys.derive(t.hash, t.resumption, "resumption", nonce)
+    t.tickets.push(blood_tls.hello.Ticket { hash: t.hash, secret, label, mask, life: std.num.min(life, MAX_LIFE), age: 0 })
 }
 
 pub fn Tls.is_waiting(mut t: Tls, patience: u64) -> bool needs { Wire } fails { blood_tls.Failed } {

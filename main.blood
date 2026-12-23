@@ -4,10 +4,13 @@ priv const MAX_HOPS: u64 = 20
 priv const PATIENCE: u64 = 20000000000
 priv const LINGER: u64 = 2000000
 
+struct Kept { host: str, port: u16, born: u64, ticket: blood_tls.hello.Ticket }
+
 struct Trip {
     browser: blood_tls.hello.Browser,
     trust: blood_tls.x509.Trust,
     jar: blood_tls.cookies.Jar,
+    tickets: Vec<Kept>,
     url: str,
     hops: u64,
 }
@@ -29,7 +32,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
             return 1
         }
     }
-    let trip = Trip { browser, trust, jar: blood_tls.cookies.Jar.new(), url: args[0].clone(), hops: 0 }
+    let trip = Trip { browser, trust, jar: blood_tls.cookies.Jar.new(), tickets: [], url: args[0].clone(), hops: 0 }
     while trip.hops < MAX_HOPS {
         let arrived = try { travel(mut trip)? } catch {
             blood_tls.Failed { why } => {
@@ -69,6 +72,7 @@ priv fn travel(mut trip: Trip) -> Option<blood_tls.http.Response> needs { std.sy
         kem_reject: random()?,
         kem_point: random()?,
     }
+    let offer = trip.take_ticket(target, std.sys.Clock.now())
     let steps: Vec<u64> = [std.sys.Clock.now()]
     let addresses = blood_tls.http.resolve(target)?
     steps.push(std.sys.Clock.now())
@@ -76,7 +80,7 @@ priv fn travel(mut trip: Trip) -> Option<blood_tls.http.Response> needs { std.sy
     defer std.sys.Net.close_quiet(move fd)
     steps.push(std.sys.Clock.now())
     provide { blood_tls.tls.Socket(fd, PATIENCE) } {
-        let tls = blood_tls.tls.Tls.connect(trip.browser, target.host, entropy, trip.trust)?
+        let tls = blood_tls.tls.Tls.connect(trip.browser, target.host, entropy, trip.trust, offer)?
         steps.push(std.sys.Clock.now())
         blood_tls.revocation.check(tls.links, tls.staple, blood_tls.roots.now())?
         steps.push(std.sys.Clock.now())
@@ -91,6 +95,7 @@ priv fn travel(mut trip: Trip) -> Option<blood_tls.http.Response> needs { std.sy
             }
             steps.push(std.sys.Clock.now())
             for line in response.cookies { trip.jar.keep(line, target.host, target.path, trip.trust.now) }
+            trip.keep_tickets(mut tls, target)
             trip.hops += 1
             report(trip.url, steps, response.status)?
             let .Some(location) = response.location else { return .Some(response) }
@@ -99,12 +104,33 @@ priv fn travel(mut trip: Trip) -> Option<blood_tls.http.Response> needs { std.sy
             let stays_open = if tls.speaks_http2 { !exchange.is_closing } else { response.stays_open }
             if !stays_open || trip.browser != .Chrome || trip.hops == MAX_HOPS { return .None }
             let next = try { blood_tls.http.split_url(trip.url, "https://", 443)? } catch { blood_tls.Failed { .. } => return .None }
-            if next.host != target.host || next.port != target.port || !is_alive(mut tls, mut exchange) { return .None }
+            let is_open = is_alive(mut tls, mut exchange)
+            trip.keep_tickets(mut tls, target)
+            if !is_open || next.host != target.host || next.port != target.port { return .None }
             target = next
             is_reused = true
             steps = Vec.filled(5, std.sys.Clock.now())
         }
     }
+}
+
+priv fn Trip.keep_tickets(mut t: Trip, mut tls: blood_tls.tls.Tls, target: blood_tls.http.Url) needs { std.sys.Clock } {
+    while tls.tickets.try_remove(0) is .Some(ticket) {
+        t.tickets.push(Kept { host: target.host.clone(), port: target.port, born: std.sys.Clock.now(), ticket })
+    }
+}
+
+priv fn Trip.take_ticket(mut t: Trip, target: blood_tls.http.Url, now: u64) -> Option<blood_tls.hello.Ticket> {
+    let i = t.tickets.len()
+    while i > 0 {
+        i -= 1
+        if t.tickets[i].host != target.host || t.tickets[i].port != target.port { continue }
+        let .Some(kept) = t.tickets.try_remove(i) else { break }
+        let ticket = kept.ticket
+        ticket.age = (now - kept.born) / 1000000
+        if ticket.age / 1000 < ticket.life { return .Some(ticket) }
+    }
+    .None
 }
 
 priv fn ask(trip: Trip, mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http2.Exchange, target: blood_tls.http.Url, mut steps: Vec<u64>) -> blood_tls.http.Response needs { blood_tls.tls.Wire, std.sys.Clock } fails { Failed } {

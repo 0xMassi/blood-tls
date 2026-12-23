@@ -172,3 +172,54 @@ test "tls staples are found among the extensions" {
     assert stapled([0, 5, 0, 6, 1, 0, 0, 3, 8, 9]) == .None
     assert stapled([0, 5, 0, 7, 1]) == .None
 }
+
+priv fn kept(message: [u8]) -> Option<Vec<blood_tls.hello.Ticket>> {
+    let tls = Tls.new()
+    tls.resumption = blood_tls.testing.unhex("7df235f2031d2a051287d02b0241b0bfdaf86cc856231f2d5aba46c434ec196c")
+    try {
+        tls.keep_ticket(message)?
+        .Some(move tls.tickets)
+    } catch { blood_tls.Failed { .. } => .None }
+}
+
+test "tls rfc 8448 ticket becomes a key" {
+    let message = b"\x04\x00\x00\x12\x00\x00\x00\x1e\xfa\xd6\xaa\xc5\x02\x00\x00\x00\x03abc\x00\x00"
+    let early = b"\x04\x00\x00\x1a\x00\x00\x00\x1e\x00\x00\x00\x00\x02\x00\x00\x00\x03abc\x00\x08\x00\x2a\x00\x04\x00\x00\x04\x00"
+    assert kept(early) is .Some(none) && none.len() == 0
+    for length in 4..message.len() { assert kept(message[0..length]) is .None }
+    let .Some(tickets) = kept(message) else { fail blood_tls.Failed { why: "no ticket" } }
+    assert tickets.len() == 1
+    let ticket = tickets[0]
+    assert blood_tls.hex(ticket.secret) == "4ecd0eb6ec3b4d87f5d6028f922ca4c5851a277fd41311c9e62d2c9492e1c4f3"
+    assert ticket.life == 30
+    assert ticket.mask == 0xfad6aac5
+
+    let plain = blood_tls.hello.client_hello(.Chrome, "localhost", blood_tls.hello.fixed(), .None)
+    let offer = blood_tls.hello.Ticket {
+        hash: ticket.hash, secret: ticket.secret.clone(), label: ticket.label.clone(), mask: ticket.mask, life: 30, age: 0x0529553c,
+    }
+    let ours = blood_tls.hello.client_hello(.Chrome, "localhost", blood_tls.hello.fixed(), .None, .Some(offer))
+    let cut = plain.len() + 18
+    assert ours.len() == cut + 32
+    assert ours[plain.len()..cut] == b"\x00\x29\x00\x2e\x00\x09\x00\x03abc\x00\x00\x00\x01\x00\x21\x20"
+    ticket.bind(mut ours, [])
+    let hash = blood_tls.hash.Hash.Sha256
+    let key = blood_tls.keys.derive(hash, blood_tls.hkdf.extract(hash, [], ticket.secret), "res binder", hash.digest([]))
+    assert blood_tls.hex(key) == "69fe131a3bbad5d63c64eebcc30e395b9d8107726a13d074e389dbc8a4e47256"
+    assert ours[cut..cut + 32] == blood_tls.keys.finished(hash, key, hash.digest(ours[0..cut - 3]))
+    let again = ours.clone()
+    ticket.bind(mut again, "x")
+    assert ours[9..cut] == again[9..cut]
+    assert ours[cut..cut + 32] != again[cut..cut + 32]
+}
+
+test "tls resumes only what it offered" {
+    let share = blood_tls.x25519.public_key(blood_tls.testing.repeated(4, 32))
+    let resumed = blood_tls.hello.answer(3, 29, share)
+    let extensions = resumed[76..resumed.len()].to_vec()
+    extensions.push_bytes([0, 41, 0, 2, 0, 0])
+    let message = blood_tls.hello.server_message(blood_tls.testing.repeated(9, 32), 3, extensions)
+    assert failure(records([message.clone()])) == "server resumed what we did not offer"
+    message[message.len() - 1] = 1
+    assert failure(records([message])) == "wrong session resumed"
+}

@@ -3,7 +3,7 @@ namespace blood_tls.keys
 test "keys rfc 8448 schedule" {
     let shared = blood_tls.testing.unhex("8bd4054fb55b9d63fdfbacf9f04b9f0d35e6d63f537563efd46272900f89492d")
     let seen = blood_tls.testing.unhex("860c06edc07858ee8e78f0e7428c58edd6b43f2ca3e6e95f02ed063cf0e1cad8")
-    let secret = handshake_secret(.Sha256, shared)
+    let secret = handshake_secret(.Sha256, .None, shared)
     assert blood_tls.hex(secret) == "1dc826e93606aa6fdc0aadc12f741b01046aa6b99f691ed221a9f0ca043fbeac"
     assert blood_tls.hex(derive(.Sha256, secret, "c hs traffic", seen)) == "b3eddb126e067f35a780b3abf45e2d8f3b1a950738f52e9600746a0e27a55a21"
     let server = derive(.Sha256, secret, "s hs traffic", seen)
