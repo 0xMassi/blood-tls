@@ -11,18 +11,20 @@ A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMas
     blood build -o blood-tls
     ./blood-tls https://example.com/ body.html
 
+`--safari` as the first argument sends Safari 18.4's handshake and headers in place of Chrome's.
+
 It prints `url,dns,connect,tls,ttfb,total,status`, times in milliseconds. It follows up to 20 redirects and prints one line for each address. On failure the status is `000`, the reason goes to stderr and the exit code is 1. `SSL_CERT_FILE` replaces the system's trusted authorities.
 
     blood test
 
-runs the 62 tests, which use published vectors for the cryptography and scripted servers for the protocol.
+runs the 68 tests, which use published vectors for the cryptography and scripted servers for the protocol.
 
 ## What it does
 
 - TLS 1.3 with AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305, over X25519MLKEM768, X25519 and P-256
 - Certificate chains up to a trusted root: signatures, dates, usage and the site's name
 - HTTP/2 with HPACK, HTTP/1.1, and brotli
-- A ClientHello modelled on Chrome's, taken from rattle-tls
+- The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser, or of Safari 18.4, tested against recordings of another client that replays it
 
 Sockets, DNS, gzip, deflate and zstd come from Blood's standard library. The rest is in this repo, with no third-party dependency.
 
@@ -32,7 +34,7 @@ rattle-tls has these and blood-tls does not:
 
 - **Revocation.** It accepts a revoked certificate.
 - Session resumption, cookies and connection reuse. Each redirect opens a new connection, and one to plain `http://` ends in an error.
-- The Safari profile, and Chrome's timing of read reports on large downloads
+- Chrome's timing of read reports on large downloads
 
 I have not checked the cryptography for timing leaks.
 
@@ -53,6 +55,8 @@ Blood checks integer overflow in release builds. Rust with `-O` does not, so the
 | 32 MB download, ChaCha20-Poly1305, MB/s (5 runs) | 301 | 280 | 244 |
 | build time, s (3 runs) | 1.24 | 0.91 | 0.77 |
 | binary, KB | 1018 | 972 | 1040 |
+
+I took these numbers before adding redirects and the Safari profile. A rerun afterwards gave the same handshake and download speeds, and a binary of 1057 KB.
 
 Do not read much into the last two rows: the Rust client has more features, and it carries its own gzip and zstd.
 
@@ -98,11 +102,22 @@ The gaps change sign from site to site and between runs, so treat them as networ
 
     bench/hard.py PATH_TO_RATTLE_TLS
 
-asks the 18 sites from rattle-tls's `bench/hard.txt` twice with curl, the Rust client and this one, and writes `bench/hard.csv`.
+asks the 18 sites from rattle-tls's `bench/hard.txt` twice with curl and with both profiles of the Rust client and this one, and writes `bench/hard.csv`. Blood and Rust got the same result from each site.
 
-Blood gets the page from the same 12 sites as Rust. Both get only a JavaScript challenge from adidas and amazon, and a refusal from etsy, g2, glassdoor and reuters. leboncoin refused each client once in this run, after many visits in the same hour.
+| site | as Chrome | as Safari |
+|---|---|---|
+| bestbuy, chatgpt, crunchbase, indeed, instagram, linkedin, nike, ticketmaster, walmart, zalando, zillow | page | page |
+| glassdoor, reuters | refused | page |
+| leboncoin | page, then refused | refused (see below) |
+| adidas | JavaScript challenge | refused |
+| amazon | JavaScript challenge | JavaScript challenge |
+| etsy, g2 | refused | refused |
 
-tls.peet.ws reports the same JA4 (`t13d1517h2_8daaf6152771_cb7bf5808d99`), peetprint and HTTP/2 fingerprint for both clients. rattle-tls recorded the same three from a real Chrome 158.
+leboncoin opened earlier the same day for both clients as Chrome and for the Rust client as Safari. After dozens of visits from my address it began to refuse every client, so `hard.csv` shows it closed, and I have not seen Blood's Safari profile open it.
+
+**A better TLS layer will not open the last four.** I also tried adidas, amazon, etsy and g2 as Firefox and as Safari on iOS, and none of them opened. The first two want a browser that runs their JavaScript. rattle-tls recorded etsy and g2 refusing a real Chrome as well.
+
+tls.peet.ws reports the same JA4, peetprint and HTTP/2 fingerprint for the Rust and Blood clients, in both profiles. rattle-tls recorded the Chrome ones (JA4 `t13d1517h2_8daaf6152771_cb7bf5808d99`) from a real Chrome 158.
 
 ## Notes on Blood 0.0.20
 

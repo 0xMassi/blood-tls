@@ -48,7 +48,7 @@ pub struct Tls {
     pub speaks_http2: bool,
 }
 
-pub fn Tls.connect(host: str, entropy: blood_tls.hello.Entropy, trust: blood_tls.x509.Trust) -> Tls needs { Wire } fails { blood_tls.Failed } {
+pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_tls.hello.Entropy, trust: blood_tls.x509.Trust) -> Tls needs { Wire } fails { blood_tls.Failed } {
     let tls = Tls {
         reading: .None,
         writing: .None,
@@ -57,7 +57,7 @@ pub fn Tls.connect(host: str, entropy: blood_tls.hello.Entropy, trust: blood_tls
         received: 0,
         speaks_http2: false,
     }
-    let transcript = blood_tls.hello.client_hello(host, entropy, .None)
+    let transcript = blood_tls.hello.client_hello(browser, host, entropy, .None)
     send_hello(1, transcript)?
     let answer = tls.message([2])?
     let hello = blood_tls.hello.server_hello(answer, entropy)?
@@ -71,7 +71,7 @@ pub fn Tls.connect(host: str, entropy: blood_tls.hello.Entropy, trust: blood_tls
         transcript = [254]
         transcript.push_bytes(blood_tls.prefixed(3, first))
         transcript.push_bytes(answer)
-        let second = blood_tls.hello.client_hello(host, entropy, .Some(hello.cookie.clone()))
+        let second = blood_tls.hello.client_hello(browser, host, entropy, .Some(hello.cookie.clone()))
         Wire.send([20, 3, 3, 0, 1, 1])?
         send_hello(3, second)?
         transcript.push_bytes(second)
@@ -81,7 +81,7 @@ pub fn Tls.connect(host: str, entropy: blood_tls.hello.Entropy, trust: blood_tls
         if hello.is_retry || hello.suite != suite || hello.group != blood_tls.hello.P256 {
             fail blood_tls.Failed { why: "server changed its mind" }
         }
-    } else if hello.group != blood_tls.hello.X25519 && hello.group != blood_tls.hello.HYBRID {
+    } else if hello.group != blood_tls.hello.X25519 && (hello.group != blood_tls.hello.HYBRID || browser != .Chrome) {
         fail blood_tls.Failed { why: "server took a key we did not send" }
     }
     transcript.push_bytes(answer)
@@ -95,11 +95,12 @@ pub fn Tls.connect(host: str, entropy: blood_tls.hello.Entropy, trust: blood_tls
 
     let extensions = tls.message([8])?
     let (speaks_http2, has_settings) = read_protocol(extensions)?
+    if has_settings && browser != .Chrome { fail blood_tls.Failed { why: "server answered what we did not ask" } }
     tls.speaks_http2 = speaks_http2
     transcript.push_bytes(extensions)
     let certificates = tls.message([11, 25])?
     transcript.push_bytes(certificates)
-    if certificates[0] == 25 { certificates = unpack_certificates(certificates)? }
+    if certificates[0] == 25 { certificates = unpack_certificates(browser, certificates)? }
     let proof = tls.message([15])?
     authenticate(certificates, proof, hash.digest(transcript), host, trust)?
     transcript.push_bytes(proof)
@@ -250,13 +251,20 @@ priv fn alert(content: [u8]) -> blood_tls.Failed {
     blood_tls.Failed { why: "server sent alert ${content[1]}" }
 }
 
-fn unpack_certificates(message: [u8]) -> Vec<u8> fails { blood_tls.Failed } {
+fn unpack_certificates(browser: blood_tls.hello.Browser, message: [u8]) -> Vec<u8> fails { blood_tls.Failed } {
     let reader = blood_tls.reader.Reader.new(message, 4)
-    if reader.number(2)? != 2 { fail blood_tls.Failed { why: "wrong certificate compression" } }
+    let wanted: u64 = if browser == .Chrome { 2 } else { 1 }
+    if reader.number(2)? != wanted { fail blood_tls.Failed { why: "wrong certificate compression" } }
     let length = reader.number(3)?
     let packed = reader.list(3)?
     if length > MAX_MESSAGE || reader.left() > 0 { fail blood_tls.Failed { why: "wrong certificate length" } }
-    let body = blood_tls.brotli.unpack(packed, length)?
+    let body = if browser == .Chrome {
+        blood_tls.brotli.unpack(packed, length)?
+    } else {
+        try { std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options { max_out: length })? } catch {
+            _ => fail blood_tls.Failed { why: "damaged certificate" }
+        }
+    }
     if body.len() != length { fail blood_tls.Failed { why: "wrong certificate length" } }
     let out: Vec<u8> = [11]
     out.push_bytes(blood_tls.prefixed(3, body))

@@ -2,7 +2,7 @@ namespace blood_tls.http
 
 pub const MAX_BODY: u64 = 67108864
 
-priv const HEADERS: [(str, str); 12] = [
+priv const CHROME: [(str, str); 12] = [
     ("sec-ch-ua", "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\""),
     ("sec-ch-ua-mobile", "?0"),
     ("sec-ch-ua-platform", "\"macOS\""),
@@ -17,16 +17,28 @@ priv const HEADERS: [(str, str); 12] = [
     ("Accept-Language", "en-US,en;q=0.9"),
 ]
 
+priv const SAFARI: [(str, str); 8] = [
+    ("Sec-Fetch-Dest", "document"),
+    ("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15"),
+    ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+    ("Sec-Fetch-Site", "none"),
+    ("Sec-Fetch-Mode", "navigate"),
+    ("Accept-Language", "en-US,en;q=0.9"),
+    ("Priority", "u=0, i"),
+    ("Accept-Encoding", "gzip, deflate, br"),
+]
+
 pub fn is_move(status: u64) -> bool {
     status == 301 || status == 302 || status == 303 || status == 307 || status == 308
 }
 
-pub fn headers(is_redirected: bool) -> Vec<(str, str)> {
+pub fn headers(browser: blood_tls.hello.Browser, is_redirected: bool) -> Vec<(str, str)> {
+    if browser == .Safari { return SAFARI.to_vec() }
     let first: u64 = if is_redirected { 3 } else { 0 }
     let out: Vec<(str, str)> = Vec.new()
-    for i in first..10 { out.push(HEADERS[i].clone()) }
-    for i in 0..first { out.push(HEADERS[i].clone()) }
-    for i in 10..12 { out.push(HEADERS[i].clone()) }
+    for i in first..10 { out.push(CHROME[i].clone()) }
+    for i in 0..first { out.push(CHROME[i].clone()) }
+    for i in 10..12 { out.push(CHROME[i].clone()) }
     out
 }
 
@@ -93,9 +105,13 @@ pub fn follow(url: str, location: str) -> str {
     "${before(full, "?")}/?${after(full, "?")}"
 }
 
-pub fn request(authority: str, path: str, is_redirected: bool) -> str {
-    let out = "GET ${path} HTTP/1.1\r\nHost: ${authority}\r\nConnection: keep-alive\r\n"
-    for (name, value) in headers(is_redirected) { out.push("${name}: ${value}\r\n") }
+pub fn request(browser: blood_tls.hello.Browser, authority: str, path: str, is_redirected: bool) -> str {
+    let out = "GET ${path} HTTP/1.1\r\nHost: ${authority}\r\n"
+    if browser == .Chrome { out.push("Connection: keep-alive\r\n") }
+    for (name, value) in headers(browser, is_redirected) {
+        if name != "Priority" { out.push("${name}: ${value}\r\n") }
+    }
+    if browser == .Safari { out.push("Connection: keep-alive\r\n") }
     out.push("\r\n")
     out
 }

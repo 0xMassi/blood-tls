@@ -6,13 +6,18 @@ struct Visit { response: blood_tls.http.Response, steps: Vec<u64> }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
     let args = std.os.args()
+    let browser: blood_tls.hello.Browser = .Chrome
+    if args.len() > 0 && args[0] == "--safari" {
+        browser = .Safari
+        let _ = args.try_remove(0)
+    }
     if args.len() < 1 || args.len() > 2 {
-        std.sys.Stdio.eprintln("usage: blood_tls https://host[:port]/path [file for the body]")
+        std.sys.Stdio.eprintln("usage: blood_tls [--safari] https://host[:port]/path [file for the body]")
         return 2
     }
     let url = args[0].clone()
     for hop in 0..MAX_HOPS {
-        let visit = try { fetch(url, hop > 0)? } catch {
+        let visit = try { fetch(browser, url, hop > 0)? } catch {
             blood_tls.Failed { why } => {
                 std.sys.Stdio.write_out("${url},,,,,,000\n")?
                 std.sys.Stdio.eprintln("${url}: ${why}")
@@ -40,7 +45,7 @@ priv fn report(url: str, visit: Visit) needs { std.sys.Stdio } fails { std.sys.I
     std.sys.Stdio.write_out("${line},${visit.response.status}\n")?
 }
 
-priv fn fetch(url: str, is_redirected: bool) -> Visit needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Failed } {
+priv fn fetch(browser: blood_tls.hello.Browser, url: str, is_redirected: bool) -> Visit needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Failed } {
     let target = blood_tls.http.split_url(url)?
     let trust = blood_tls.roots.load()?
     let entropy = blood_tls.hello.Entropy {
@@ -62,17 +67,17 @@ priv fn fetch(url: str, is_redirected: bool) -> Visit needs { std.sys.Fs, std.sy
     defer std.sys.Net.close_quiet(move fd)
     steps.push(std.sys.Clock.now())
     provide { blood_tls.tls.Socket(fd) } {
-        let tls = blood_tls.tls.Tls.connect(target.host, entropy, trust)?
+        let tls = blood_tls.tls.Tls.connect(browser, target.host, entropy, trust)?
         steps.push(std.sys.Clock.now())
-        let response = ask(mut tls, target, is_redirected, mut steps)?
+        let response = ask(browser, mut tls, target, is_redirected, mut steps)?
         steps.push(std.sys.Clock.now())
         Visit { response, steps }
     }
 }
 
-priv fn ask(mut tls: blood_tls.tls.Tls, target: blood_tls.http.Url, is_redirected: bool, mut steps: Vec<u64>) -> blood_tls.http.Response needs { blood_tls.tls.Wire, std.sys.Clock } fails { Failed } {
+priv fn ask(browser: blood_tls.hello.Browser, mut tls: blood_tls.tls.Tls, target: blood_tls.http.Url, is_redirected: bool, mut steps: Vec<u64>) -> blood_tls.http.Response needs { blood_tls.tls.Wire, std.sys.Clock } fails { Failed } {
     if !tls.speaks_http2 {
-        tls.write([std.bytes.of_str(blood_tls.http.request(target.authority(), target.path, is_redirected))])?
+        tls.write([std.bytes.of_str(blood_tls.http.request(browser, target.authority(), target.path, is_redirected))])?
         let received: Vec<u8> = Vec.new()
         loop {
             let part = tls.read()?
@@ -81,8 +86,8 @@ priv fn ask(mut tls: blood_tls.tls.Tls, target: blood_tls.http.Url, is_redirecte
             if blood_tls.http.parse(received, part is .None)? is .Some(response) { return response }
         }
     }
-    tls.write(blood_tls.http2.request(target.authority(), target.path, is_redirected)?)?
-    let exchange = blood_tls.http2.Exchange.new()
+    tls.write(blood_tls.http2.request(browser, target.authority(), target.path, is_redirected)?)?
+    let exchange = blood_tls.http2.Exchange.new(browser)
     loop {
         let .Some(part) = tls.read()? else { fail Failed { why: "response cut short" } }
         let now = std.sys.Clock.now()

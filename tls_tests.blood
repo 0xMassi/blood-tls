@@ -13,11 +13,13 @@ layer Scripted(move input: Vec<u8>): Wire {
     }
 }
 
-priv fn failure(move input: Vec<u8>) -> str {
+priv fn failure(move input: Vec<u8>) -> str { failure_as(.Chrome, move input) }
+
+priv fn failure_as(browser: blood_tls.hello.Browser, move input: Vec<u8>) -> str {
     provide { Scripted(move input) } {
         let trust = blood_tls.x509.Trust { roots: [], now: 0 }
         try {
-            let _ = Tls.connect("example.com", blood_tls.hello.fixed(), trust)?
+            let _ = Tls.connect(browser, "example.com", blood_tls.hello.fixed(), trust)?
             "connected"
         } catch { blood_tls.Failed { why } => why }
     }
@@ -99,19 +101,21 @@ test "tls hostile servers get an error" {
     assert failure(forged) == "record fails authentication"
 }
 
-priv fn unpacked(kind: u8, length: u8, extra: [u8]) -> Option<Vec<u8>> {
+priv fn unpacked(browser: blood_tls.hello.Browser, kind: u8, length: u8, extra: [u8]) -> Option<Vec<u8>> {
     let message: Vec<u8> = [25, 0, 0, 0, 0, kind, 0, 0, length]
-    message.push_bytes(blood_tls.prefixed(3, blood_tls.testing.unhex("1f0a00f825000298702501")))
+    message.push_bytes(blood_tls.prefixed(3, blood_tls.testing.unhex(if browser == .Chrome { "1f0a00f825000298702501" } else { "789c4b4e2d2ac94ccb4c4e2c4905001b2c0484" })))
     message.push_bytes(extra)
-    try { .Some(unpack_certificates(message)?) } catch { blood_tls.Failed { .. } => .None }
+    try { .Some(unpack_certificates(browser, message)?) } catch { blood_tls.Failed { .. } => .None }
 }
 
 test "tls packed certificates come back" {
-    assert unpacked(2, 11, []) == .Some(b"\x0b\x00\x00\x0bcertificate".to_vec())
-    assert unpacked(1, 11, []) == .None
-    assert unpacked(2, 10, []) == .None
-    assert unpacked(2, 12, []) == .None
-    assert unpacked(2, 11, [0]) == .None
+    for (browser, ours, theirs) in [(blood_tls.hello.Browser.Chrome, 2u8, 1u8), (blood_tls.hello.Browser.Safari, 1u8, 2u8)] {
+        assert unpacked(browser, ours, 11, []) == .Some(b"\x0b\x00\x00\x0bcertificate".to_vec())
+        assert unpacked(browser, theirs, 11, []) == .None
+        assert unpacked(browser, ours, 10, []) == .None
+        assert unpacked(browser, ours, 12, []) == .None
+        assert unpacked(browser, ours, 11, [0]) == .None
+    }
 }
 
 test "tls server proves it owns its certificate" {
@@ -145,4 +149,12 @@ test "tls server proves it owns its certificate" {
     }
     assert !is_accepted(certificates, good, 7, "example.com", blood_tls.x509.Trust { roots: [], now: trust.now })
     assert !is_accepted(certificates, good, 7, "example.com", blood_tls.x509.Trust { roots: trust.roots.clone(), now: 0 })
+}
+
+test "tls safari refuses a key it did not send" {
+    let share = blood_tls.testing.repeated(0, blood_tls.mlkem.CIPHERTEXT + 32)
+    let hello = blood_tls.hello.answer(1, blood_tls.hello.HYBRID, share)
+    assert failure_as(.Safari, records([hello])) == "server took a key we did not send"
+    let good = blood_tls.hello.answer(3, blood_tls.hello.X25519, blood_tls.x25519.public_key(blood_tls.testing.repeated(4, 32)))
+    assert failure_as(.Safari, records([good])) == "receive: UnexpectedEof"
 }

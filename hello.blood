@@ -3,6 +3,15 @@ namespace blood_tls.hello
 pub const X25519: u64 = 29
 pub const P256: u64 = 23
 pub const HYBRID: u64 = 0x11ec
+priv const PADDED_HELLO: u64 = 512
+priv const SAFARI_CIPHERS: [u8; 40] = [
+    0x13, 0x01, 0x13, 0x02, 0x13, 0x03, 0xc0, 0x2c, 0xc0, 0x2b, 0xcc, 0xa9, 0xc0, 0x30, 0xc0, 0x2f,
+    0xcc, 0xa8, 0xc0, 0x0a, 0xc0, 0x09, 0xc0, 0x14, 0xc0, 0x13, 0x00, 0x9d, 0x00, 0x9c, 0x00, 0x35,
+    0x00, 0x2f, 0xc0, 0x08, 0xc0, 0x12, 0x00, 0x0a,
+]
+priv const SAFARI_SCHEMES: [u8; 20] = [
+    4, 3, 8, 4, 4, 1, 5, 3, 8, 5, 8, 5, 5, 1, 8, 6, 6, 1, 2, 1,
+]
 priv const CHROME_CIPHERS: [u8; 30] = [
     0x13, 0x01, 0x13, 0x02, 0x13, 0x03, 0xc0, 0x2b, 0xc0, 0x2f, 0xc0, 0x2c, 0xc0, 0x30, 0xcc, 0xa9,
     0xcc, 0xa8, 0xc0, 0x13, 0xc0, 0x14, 0x00, 0x9c, 0x00, 0x9d, 0x00, 0x2f, 0x00, 0x35,
@@ -29,6 +38,9 @@ priv const RETRY_RANDOM: [u8; 32] = [
     0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
 ]
 
+@derive(Copy, Eq)
+pub enum Browser { Chrome, Safari }
+
 pub struct Entropy {
     pub random: Vec<u8>,
     pub session: Vec<u8>,
@@ -42,7 +54,14 @@ pub struct Entropy {
 
 struct Extension { kind: u64, body: Vec<u8> }
 
-pub fn client_hello(host: str, entropy: Entropy, retry: Option<Vec<u8>>) -> Vec<u8> {
+pub fn client_hello(browser: Browser, host: str, entropy: Entropy, retry: Option<Vec<u8>>) -> Vec<u8> {
+    match browser {
+        .Chrome => chrome_hello(host, entropy, retry)
+        .Safari => safari_hello(host, entropy, retry)
+    }
+}
+
+priv fn chrome_hello(host: str, entropy: Entropy, retry: Option<Vec<u8>>) -> Vec<u8> {
     let dice = blood_tls.sha3.shake256(entropy.grease)
     let grease = roll(mut dice, 6)
     for i in 0..6 { grease[i] = (grease[i] & 0xf0) | 0x0a }
@@ -100,16 +119,75 @@ pub fn client_hello(host: str, entropy: Entropy, retry: Option<Vec<u8>>) -> Vec<
         i -= 1
     }
     let extensions: Vec<u8> = [grease[1], grease[1], 0, 0]
-    for extension in list {
-        if extension.kind != 44 || cookie.len() > 0 {
-            extensions.push_u16_be(extension.kind.to_u16())
-            extensions.push_bytes(blood_tls.prefixed(2, extension.body))
-        }
-    }
+    write_extensions(list, mut extensions)
     extensions.push_bytes([last, last, 0, 1, 0])
 
     let ciphers: Vec<u8> = [grease[0], grease[0]]
     ciphers.push_bytes(CHROME_CIPHERS)
+    whole_hello(entropy, ciphers, extensions)
+}
+
+priv fn safari_hello(host: str, entropy: Entropy, retry: Option<Vec<u8>>) -> Vec<u8> {
+    let grease = entropy.grease.clone()
+    for i in 0..5 { grease[i] = (grease[i] & 0xf0) | 0x0a }
+    let last = grease[3]
+    if last == grease[2] { last ^= 0x10 }
+
+    let name: Vec<u8> = [0]
+    name.push_bytes(blood_tls.prefixed(2, host))
+    let groups: Vec<u8> = [grease[1], grease[1], 0, 29, 0, 23, 0, 24, 0, 25]
+    let versions: Vec<u8> = [grease[4], grease[4], 3, 4, 3, 3, 3, 2, 3, 1]
+    let share: Vec<u8> = Vec.new()
+    let cookie: Vec<u8> = Vec.new()
+    if retry is .Some(wanted) {
+        cookie = wanted.clone()
+        share.push_bytes([0, 23])
+        share.push_bytes(blood_tls.prefixed(2, blood_tls.p256.public_key(entropy.p256_secret)))
+    } else {
+        share.push_bytes([grease[1], grease[1], 0, 1, 0, 0, 29])
+        share.push_bytes(blood_tls.prefixed(2, blood_tls.x25519.public_key(entropy.secret)))
+    }
+
+    let list: Vec<Extension> = Vec.new()
+    list.push(Extension { kind: 0, body: blood_tls.prefixed(2, name) })
+    list.push(Extension { kind: 23, body: [] })
+    list.push(Extension { kind: 0xff01, body: [0] })
+    list.push(Extension { kind: 10, body: blood_tls.prefixed(2, groups) })
+    list.push(Extension { kind: 11, body: [1, 0] })
+    list.push(Extension { kind: 16, body: blood_tls.prefixed(2, "\x02h2\x08http/1.1") })
+    list.push(Extension { kind: 5, body: [1, 0, 0, 0, 0] })
+    list.push(Extension { kind: 13, body: blood_tls.prefixed(2, SAFARI_SCHEMES) })
+    list.push(Extension { kind: 18, body: [] })
+    list.push(Extension { kind: 51, body: blood_tls.prefixed(2, share) })
+    list.push(Extension { kind: 45, body: [1, 1] })
+    list.push(Extension { kind: 43, body: blood_tls.prefixed(1, versions) })
+    list.push(Extension { kind: 44, body: blood_tls.prefixed(2, cookie) })
+    list.push(Extension { kind: 27, body: [2, 0, 1] })
+    let extensions: Vec<u8> = [grease[2], grease[2], 0, 0]
+    write_extensions(list, mut extensions)
+    extensions.push_bytes([last, last, 0, 1, 0])
+
+    let ciphers: Vec<u8> = [grease[0], grease[0]]
+    ciphers.push_bytes(SAFARI_CIPHERS)
+    let length = whole_hello(entropy, ciphers, extensions).len()
+    if retry is .None && length > 255 && length < PADDED_HELLO {
+        let padding: u64 = if length + 4 < PADDED_HELLO { PADDED_HELLO - length - 4 } else { 1 }
+        extensions.push_bytes([0, 21])
+        extensions.push_bytes(blood_tls.prefixed(2, Vec.filled(padding, 0u8)))
+    }
+    whole_hello(entropy, ciphers, extensions)
+}
+
+priv fn write_extensions(list: Vec<Extension>, mut out: Vec<u8>) {
+    for extension in list {
+        if extension.kind != 44 || extension.body.len() > 2 {
+            out.push_u16_be(extension.kind.to_u16())
+            out.push_bytes(blood_tls.prefixed(2, extension.body))
+        }
+    }
+}
+
+priv fn whole_hello(entropy: Entropy, ciphers: [u8], extensions: [u8]) -> Vec<u8> {
     let body: Vec<u8> = [3, 3]
     body.push_bytes(entropy.random)
     body.push_bytes(blood_tls.prefixed(1, entropy.session))

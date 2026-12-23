@@ -19,8 +19,13 @@ priv const PRIORITY: u8 = 32
 priv const MAX_FRAME: u64 = 16384
 priv const MAX_BLOCK: u64 = 262144
 priv const START_WINDOW: u64 = 65535
-priv const WINDOW: u64 = 6291456
-priv const GROWTH: u64 = 15663105
+
+priv fn windows(browser: blood_tls.hello.Browser) -> (u64, u64) {
+    match browser {
+        .Chrome => (6291456, 15663105)
+        .Safari => (2097152, 10420225)
+    }
+}
 
 fn write_frame(kind: u8, flags: u8, stream: u64, body: [u8], mut out: Vec<u8>) {
     out.push_u24_be(body.len().to_u32())
@@ -30,31 +35,39 @@ fn write_frame(kind: u8, flags: u8, stream: u64, body: [u8], mut out: Vec<u8>) {
     out.push_bytes(body)
 }
 
-pub fn request(authority: str, path: str, is_redirected: bool) -> Vec<Vec<u8>> fails { blood_tls.Failed } {
+pub fn request(browser: blood_tls.hello.Browser, authority: str, path: str, is_redirected: bool) -> Vec<Vec<u8>> fails { blood_tls.Failed } {
     let start = std.bytes.of_str("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
-    let settings: Vec<u8> = [0, 1, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 4]
-    settings.push_u32_be(WINDOW.to_u32())
-    settings.push_bytes([0, 6, 0, 4, 0, 0])
+    let is_chrome = browser == .Chrome
+    let (window, growth) = windows(browser)
+    let settings: Vec<u8> = if is_chrome { [0, 1, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 4] } else { [0, 2, 0, 0, 0, 0, 0, 3, 0, 0, 0, 100, 0, 4] }
+    settings.push_u32_be(window.to_u32())
+    settings.push_bytes(if is_chrome { [0, 6, 0, 4, 0, 0] } else { [0, 9, 0, 0, 0, 1] })
     write_frame(SETTINGS, 0, 0, settings, mut start)
-    let growth: Vec<u8> = Vec.new()
-    growth.push_u32_be(GROWTH.to_u32())
-    write_frame(WINDOW_UPDATE, 0, 0, growth, mut start)
+    let count: Vec<u8> = Vec.new()
+    count.push_u32_be(growth.to_u32())
+    write_frame(WINDOW_UPDATE, 0, 0, count, mut start)
 
-    let block: Vec<u8> = [128, 0, 0, 0, 255]
+    let block: Vec<u8> = [if is_chrome { 128 } else { 0 }, 0, 0, 0, 255]
     blood_tls.hpack.encode(":method", "GET", mut block)
-    blood_tls.hpack.encode(":authority", authority, mut block)
+    if is_chrome { blood_tls.hpack.encode(":authority", authority, mut block) }
     blood_tls.hpack.encode(":scheme", "https", mut block)
+    if !is_chrome { blood_tls.hpack.encode(":authority", authority, mut block) }
     blood_tls.hpack.encode(":path", path, mut block)
-    for (name, value) in blood_tls.http.headers(is_redirected) {
+    for (name, value) in blood_tls.http.headers(browser, is_redirected) {
         blood_tls.hpack.encode(std.text.ascii_lower_str(name), value, mut block)
     }
-    blood_tls.hpack.encode("priority", "u=0, i", mut block)
+    if is_chrome { blood_tls.hpack.encode("priority", "u=0, i", mut block) }
     if block.len() > MAX_FRAME { fail blood_tls.Failed { why: "URL too long" } }
     let frame: Vec<u8> = Vec.new()
     write_frame(HEADERS, END_STREAM | END_HEADERS | PRIORITY, 1, block, mut frame)
     let out: Vec<Vec<u8>> = Vec.new()
-    out.push(start)
-    out.push(frame)
+    if is_chrome {
+        out.push(start)
+        out.push(frame)
+    } else {
+        start.push_bytes(frame)
+        out.push(start)
+    }
     out
 }
 
@@ -72,9 +85,16 @@ pub struct Exchange {
     encoding: str,
     location: Option<str>,
     unreported: [u64; 2],
+    limits: [u64; 2],
 }
 
-pub fn Exchange.new() -> Exchange {
+pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
+    let (window, growth) = windows(browser)
+    let limits: [u64; 2] = if browser == .Chrome {
+        [(START_WINDOW + growth) / 2, window / 2]
+    } else {
+        [window / 2 - 1, window / 2 - 1]
+    }
     Exchange {
         buffer: [],
         received: 0,
@@ -87,6 +107,7 @@ pub fn Exchange.new() -> Exchange {
         encoding: "",
         location: .None,
         unreported: [0, 0],
+        limits,
     }
 }
 
@@ -165,10 +186,9 @@ priv fn Exchange.data(mut e: Exchange, flags: u8, body: [u8], mut reply: Vec<u8>
     e.body.push_bytes(without_padding(flags, body)?)
     if e.body.len() > blood_tls.http.MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
     let is_last = flags & END_STREAM != 0
-    let limits: [u64; 2] = [(START_WINDOW + GROWTH) / 2, WINDOW / 2]
     for level in 0..2 {
         e.unreported[level] += body.len()
-        if e.unreported[level] > limits[level] && !(level == 1 && is_last) {
+        if e.unreported[level] > e.limits[level] && !(level == 1 && is_last) {
             let count: Vec<u8> = Vec.new()
             count.push_u32_be(e.unreported[level].to_u32())
             write_frame(WINDOW_UPDATE, 0, level, count, mut reply)

@@ -5,14 +5,15 @@ if len(sys.argv) != 2:
     sys.exit("usage: bench/hard.py RATTLE_TLS_CHECKOUT")
 here = pathlib.Path(__file__).resolve().parent
 rust = pathlib.Path(sys.argv[1]).resolve()
-CLIENTS = ["curl", "rust", "blood"]
+CLIENTS = ["curl", "rust", "blood", "rust-safari", "blood-safari"]
 
 
 def ask(client, url, body, work):
     if client == "curl":
         command = ["curl", "-s", "--http2", "--max-time", "30", "-o", body, "-w", "%{http_code}", url]
     else:
-        command = [work / client, url, body]
+        name, _, profile = client.partition("-")
+        command = [work / name, *(["--safari"] if profile else []), url, body]
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=60, env={**os.environ, "HOME": str(work)})
     except subprocess.TimeoutExpired:
