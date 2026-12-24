@@ -91,21 +91,25 @@ priv fn halves(text: str) -> (str, str) {
 priv fn read_date(text: str) -> Option<i64> {
     let month: i64 = 0
     let numbers: Vec<i64> = Vec.new()
-    for word in std.text.split(text.replace(",", " ").replace("-", " ").replace(":", " "), " ") {
-        let number: Option<i64> = try { .Some(std.num.parse_i64(word)?) } catch { _ => .None }
-        if number is .Some(value) { numbers.push(value) }
+    let time: Vec<i64> = Vec.new()
+    for word in std.text.split(text.replace(",", " ").replace("-", " "), " ") {
+        let parts = std.text.split(word, ":")
+        for part in parts {
+            let number: Option<i64> = try { .Some(std.num.parse_i64(part)?) } catch { _ => .None }
+            if number is .Some(value) { if parts.len() == 3 { time.push(value) } else { numbers.push(value) } }
+        }
         for i in 0..12 {
             if std.text.ascii_lower_str(word) == MONTHS[i] { month = i.to_i64() + 1 }
         }
     }
-    if numbers.len() != 5 || numbers[1] < 0 || numbers[1] > 9999 { return .None }
+    if numbers.len() != 2 || time.len() != 3 || numbers[1] < 0 || numbers[1] > 9999 { return .None }
     let year = numbers[1]
     if year < 70 {
         year += 2000
     } else if year < 100 {
         year += 1900
     }
-    blood_tls.x509.seconds(year, month, numbers[0], numbers[2], numbers[3], numbers[4])
+    blood_tls.x509.seconds(year, month, numbers[0], time[0], time[1], time[2])
 }
 
 priv fn is_printable(text: str) -> bool {
