@@ -525,6 +525,8 @@ priv fn covers(leaf: Certificate, host: str) -> bool {
 }
 
 fn matches(pattern: [u8], host: [u8]) -> bool {
+    let pattern = without_dot(pattern)
+    let host = without_dot(host)
     if host.len() == 0 || pattern.len() == 0 || count(pattern, 0) > 0 { return false }
     if pattern[0] != 42 { return count(pattern, 42) == 0 && is_same(pattern, host) }
     let suffix = pattern[1..pattern.len()]
@@ -532,7 +534,7 @@ fn matches(pattern: [u8], host: [u8]) -> bool {
     while dot < host.len() && host[dot] != 46 { dot += 1 }
     dot > 0 && dot < host.len() && suffix.len() > 1 && suffix[0] == 46
         && count(suffix, 42) == 0 && is_same(suffix, host[dot..host.len()])
-        && !blood_tls.cookies.is_registry(std.text.from_utf8_lossy(without_dot(host[dot + 1..host.len()])))
+        && !blood_tls.cookies.is_registry(std.text.from_utf8_lossy(host[dot + 1..host.len()]))
 }
 
 priv fn count(bytes: [u8], wanted: u8) -> u64 {

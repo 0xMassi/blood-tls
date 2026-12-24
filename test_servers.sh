@@ -182,6 +182,7 @@ host=127.0.0.1 try "address" ,200 addressed middle.pem
 host=127.0.0.1 try "another address" "for another site" addressed_else middle.pem
 host=127.0.0.1 try "address written as a name" "for another site" misaddressed middle.pem
 host=127.0.0.1 try "name only, visited by address" "for another site" p256 middle.pem
+host=localhost. try "name with a dot at the end" ,200 p256 middle.pem
 try "address only, visited by name" "for another site" addressed middle.pem
 try "no names" "for another site" nameless middle.pem
 try "for clients only" "not for servers" client_only middle.pem
