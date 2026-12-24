@@ -21,7 +21,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 199 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 202 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
@@ -50,7 +50,7 @@ Read that table with care. I wrote the cases and then fixed Blood until it passe
 
     reliability/breaks.py 1000
 
-breaks the client on purpose in 56 ways and checks that the fuzz tests, the hostile server or the two programs below notice. They catch all 56. It takes a few minutes, and a second argument picks some of them, such as `'^fuzz'`.
+breaks the client on purpose in 62 ways and checks that the fuzz tests, the hostile server or the two programs below notice. They catch all 62. It takes a few minutes, and a second argument picks some of them, such as `'^fuzz'`.
 
     reliability/soak.py 60
 
@@ -85,7 +85,7 @@ If Blood code fails one of its own checks, the call returns 0 with a reason and 
 
     ./test_library.py
 
-builds both halves and runs 126 cases against local servers in a few seconds.
+builds both halves and runs 131 cases against local servers in a few seconds.
 
 As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
@@ -103,7 +103,7 @@ As a library it checks revocation only when the server staples the answer. The c
 - HTTP/2 with HPACK, HTTP/1.1, and brotli
 - Cookies, carried from one redirect to the next and forgotten at exit. A site cannot set one for a domain that strangers share, such as `co.uk` or `github.io`, and the `__Host-` and `__Secure-` names keep their promise. The list of those is built in, dated 2026-12-23, and `./suffixes.py public_suffix_list.dat > suffixes.blood` renews it from [the published file](https://publicsuffix.org/list/public_suffix_list.dat).
 - As Chrome, a shorter handshake when a redirect returns to a site it has just left, with the session ticket that site gave, in TLS 1.3 and 1.2, or the session's id in TLS 1.2. As Safari, only the id, and each one once.
-- As Chrome, a PING behind the request when an HTTP/2 connection has been quiet for ten seconds
+- As Chrome, a PING behind the request when an HTTP/2 connection has been quiet for ten seconds. If nothing comes back for ten more, the request goes out again on a new connection. That includes a POST, so a server that did get the first one can run it twice.
 - As Chrome, one connection for all redirects on the same site: from my connection a hop on httpbin.org takes 107 ms, against 360 ms on a new connection
 - The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser (see below), or of Safari 26.3, tested against recordings of the network code Safari uses
 
@@ -114,6 +114,7 @@ Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers and hashes c
 - Older TLS 1.2 ciphers (CBC and RSA key exchange), which it refuses.
 - Request bodies from the command line, which sends only GET. The library also sends HEAD, POST, PUT, PATCH and DELETE.
 - Connections kept open between two runs of the command. Only the library keeps them.
+- Sending a POST or PATCH again when a kept connection is reset before any answer. Chrome does it. Here the call fails and says so, because the server may already have acted on the first one.
 - Profiles other than Chrome and Safari.
 - Authorities limited to something other than host names, such as an organisation, which it refuses rather than checks.
 
@@ -140,65 +141,66 @@ On a CPU without AES instructions the standard library falls back to portable co
 
 ## Against rustls, Go, OpenSSL and BoringSSL (2026-12-24, Apple M4 Pro)
 
-    bench/scoreboard.py handshake
+    bench/scoreboard.py
 
-gives the latest result, in about 90 seconds. Every client stays running and is asked for one handshake at a time, in a new random order each round. Each number is Blood's time as a share of that rival's, and below 1.00 Blood is ahead. In brackets is the share of processor cycles, with connecting and closing. No 99% interval includes 1.00, except the two marked "level".
+builds a small client on each library, takes turns between them against the same local server, and checks in the server's own log that every run used the cipher and key exchange it claims. It needs Rust, Go, CMake and Homebrew's OpenSSL 3. One part, such as `bench/scoreboard.py handshake`, takes about 90 seconds.
+
+Every number below comes from a machine busy with other work, at load 16 to 33 on 12 cores. "Level" means that the 99% interval includes 1.00.
+
+### Handshakes
+
+Blood's time as a share of that rival's, so below 1.00 Blood is ahead. In brackets is the share of processor cycles, with connecting and closing. Each is the middle of its 99% interval.
 
 | certificate chain | Blood, ms | rustls, aws-lc | rustls, ring | Go | OpenSSL | BoringSSL |
 |---|---|---|---|---|---|---|
-| P-256 | 0.36 | 0.92 (0.91) | | 0.72 (0.57) | 0.64 (0.52) | 0.87 (0.83) |
-| P-384 authority | 0.51 | 0.90 (0.87) | | 0.44 (0.35) | 0.53 (0.46) | 0.59 (0.51) |
-| P-256, server without ML-KEM | 0.30 | 0.96 (0.95) | 0.97 (0.96) | 0.82 (0.68) | 0.69 (0.58) | 0.92 (0.88) |
-| RSA-2048 | 0.68 | **1.02 (1.13)** | | 0.87 (0.61) | 0.83 (0.60) | level (level) |
+| P-256 | 0.60 | 0.88 (0.84) | | 0.71 (0.57) | 0.61 (0.51) | 0.84 (0.77) |
+| P-384 authority | 1.17 | 0.89 (0.87) | | 0.45 (0.36) | 0.54 (0.46) | 0.59 (0.52) |
+| P-256, server without ML-KEM | 0.32 | 0.95 (0.95) | 0.96 (0.96) | 0.81 (0.66) | 0.69 (0.59) | 0.92 (0.88) |
+| RSA-2048 | 1.45 | 0.91 (0.84) | | 0.81 (0.49) | 0.78 (0.48) | level (0.78) |
+| P-256, resumed | 0.39 | 0.90 (0.88) | | 0.55 (0.37) | 0.66 (0.54) | 0.94 (0.92) |
 
-Blood wins every row but RSA-2048, which it loses to rustls with aws-lc. All clients check the same three signatures and use the same key exchange, and the server's log confirms it. They are built with link-time optimization, apart from Go and Homebrew's OpenSSL. ring has no ML-KEM, so it is only in one row. Blood sends Chrome's hello, which is larger, and makes the ML-KEM key even where the server cannot use it. On a public site Blood's command also checks the public logs, which no rival does and this does not count. The machine was at load 10 to 18.
+Compare the milliseconds only within a row: the rows ran at different loads. Blood loses no row. RSA-2048 is the closest one. In five runs Blood took less time than aws-lc every time, by 1 to 9%, and less than BoringSSL in four of the five. It took fewer cycles than both in all five, but it needs 16% more instructions than aws-lc.
+
+In the full handshakes all clients check the same three signatures and use the same key exchange, and the server's log confirms it. They are built with link-time optimization, apart from Go and Homebrew's OpenSSL. ring has no ML-KEM, so it is only in one row. Blood sends Chrome's hello, which is larger, and makes the ML-KEM key even where the server cannot use it. On a public site Blood's command also checks the public logs, which no rival does and this does not count.
 
 `bench/scoreboard.py proof` tests the method: a copy of Blood must come out level with itself, and a copy slowed by 3% must lose.
 
-The two tables below are older.
+### Everything else
 
-The large table is from before the new public-key code. After it, on a busier machine, so compare only within this table:
+Medians. Blood wins a row in bold.
 
 | | Blood | rustls, aws-lc | rustls, ring | Go | OpenSSL | BoringSSL |
 |---|---|---|---|---|---|---|
-| first handshake, X25519MLKEM768, ms | 0.96 | 28.43 | | 1.16 | 2.15 | 1.07 |
-| later handshakes, X25519MLKEM768, ms | 0.94 | 0.91 | | 1.05 | 1.18 | 0.96 |
-| later handshakes, X25519, ms | 0.38 | 0.33 | 0.31 | 0.40 | 0.44 | 0.35 |
-| ECDSA P-256 verify, us | 41.4 | 26.9 | 29.6 | 36.7 | 34.9 | 26.9 |
-| X25519 shared secret, us | 18.1 | 12.7 | 18.1 | 22.6 | 19.2 | 18.2 |
-| ML-KEM-768 make key, us | 13.8 | 9.1 | | 30.5 | 24.6 | 8.7 |
-| ML-KEM-768 open, us | 7.4 | 8.6 | | 33.2 | 25.8 | 7.2 |
-| RSA-2048 verify, us | 14.1 | 8.3 | 11.3 | 22.8 | 10.4 | 8.1 |
-| P-384 make key, us | 117 | 30.4 | 206 | 74.1 | 75.3 | 207 |
+| **first handshake of a process, ms** | 1.04 | 29.36 | | 1.60 | 2.03 | 1.23 |
+| start of the program to first handshake, ms | 8.24 | 37.25 | | 12.46 | 12.79 | 8.37 |
+| **AES-128-GCM download, thousand cycles per MB** | 1552 | 1693 | 1736 | 2457 | 1633 | 1565 |
+| AES-256-GCM download, thousand cycles per MB | 1674 | 1792 | 1866 | 2560 | 1706 | 1682 |
+| **ChaCha20-Poly1305 download, thousand cycles per MB** | 2702 | 3060 | 3044 | 5386 | 2928 | 2971 |
+| ECDSA P-256 verify, us | 24.5 | 26.9 | 29.6 | 36.7 | 35.1 | 26.9 |
+| **ECDSA P-384 verify, us** | 91.2 | 115 | 383 | 331 | 214 | 245 |
+| RSA-2048 verify, us | 10.7 | 7.9 | 11.2 | 24.7 | 10.1 | 7.8 |
+| **X25519 make key, us** | 4.2 | 5.8 | 7.8 | 22.8 | 16.4 | 6.9 |
+| X25519 shared secret, us | 12.9 | 12.6 | 18.3 | 22.5 | 19.3 | 17.3 |
+| ML-KEM-768 make key, us | 7.2 | 9.1 | | 30.3 | 25.0 | 8.4 |
+| ML-KEM-768 open, us | 6.3 | 8.6 | | 33.1 | 25.1 | 6.9 |
+| P-256 shared secret, us | 24.1 | 21.9 | 26.3 | 26.5 | 29.0 | 25.2 |
+| P-384 shared secret, us | 85.8 | 75.6 | 199 | 233 | 164 | 224 |
+| P-384 make key, us | 85.5 | 30.6 | 198 | 72.7 | 74.5 | 208 |
+| SHA-256, 16 KB, us | 6.6 | 5.4 | 5.4 | 5.5 | 5.6 | 5.4 |
 
-The handshake rows differ by less than their own spread, so they show no winner.
+aws-lc spends about 20 ms seeding its random generator once per process, which its first handshake pays for.
 
-The whole command used to wait for the disk after it saved the page. It no longer does: 13.95 ms before and 5.08 after for a 20 KB page, medians of 100 alternating runs, new public-key code in both.
+With 24 threads, through `examples/host.rs`:
 
-    bench/scoreboard.py
+| | Blood | rustls, aws-lc | Go | OpenSSL | BoringSSL |
+|---|---|---|---|---|---|
+| processor time per fetch, full handshakes, us | 411 | 412 | 804 | 690 | 459 |
+| processor time per fetch, resumed, us | 313 | 300 | 752 | 461 | 310 |
+| processor time per fetch, open connection, us | 65 | 21 | 29 | 26 | 22 |
+| the same over HTTP/2, us | 74 | | 55 | | |
+| memory, full handshakes, KB | 5728 | 4224 | 14265 | 6296 | 3432 |
 
-builds a small client on each library, takes turns between them against the same local server, and checks in the server's own log that every run used the cipher and key exchange it claims. It needs Rust, Go, CMake and Homebrew's OpenSSL 3, and takes about three minutes. These are medians from a run while other work kept the machine busy, so small differences mean nothing. The last column is Blood against the best of the others, and below 1.00 Blood is ahead.
-
-| | Blood | rustls, aws-lc | rustls, ring | Go | OpenSSL | BoringSSL | Blood / best |
-|---|---|---|---|---|---|---|---|
-| first handshake, X25519MLKEM768, ms | 1.54 | 20.74 | | 0.67 | 0.87 | 0.55 | 2.77 |
-| first handshake, X25519, ms | 1.46 | 22.38 | 0.52 | 0.82 | 0.95 | 0.57 | 2.80 |
-| later handshakes, X25519MLKEM768, ms | 3.11 | 1.20 | | 1.41 | 1.47 | 1.14 | 2.71 |
-| resumed handshake, ms | 1.21 | 1.01 | | 1.24 | 1.08 | 0.80 | 1.52 |
-| whole command, ms | 13.86 | 23.99 | | 5.74 | 6.13 | 3.30 | 4.20 |
-| 32 MB AES-128-GCM, processor time, ms | 16.4 | 35.2 | 16.2 | 21.7 | 17.7 | 15.1 | 1.08 |
-| 32 MB ChaCha20-Poly1305, processor time, ms | 28.0 | 49.2 | 28.9 | 46.2 | 31.3 | 28.9 | 0.97 |
-| ECDSA P-256 verify, us | 299 | 26.9 | 29.6 | 36.6 | 34.6 | 26.7 | 11.18 |
-| X25519 shared secret, us | 52.4 | 12.5 | 18.1 | 22.5 | 19.0 | 17.1 | 4.20 |
-| P-384 make key, us | 735 | 30.3 | 198 | 72.2 | 72.9 | 205 | 24.25 |
-| RSA-2048 PSS verify, us | 78.3 | 8.1 | 11.7 | 24.1 | 10.7 | 7.9 | 9.86 |
-| memory, one fetch, KB | 2896 | 3760 | 2864 | 11248 | 6704 | 2912 | 1.01 |
-| memory, 24 at once, KB | 7472 | 5776 | 4272 | 19568 | 9696 | 4544 | 1.75 |
-| processor time per fetch, 24 threads, ms | 1.96 | 0.49 | 0.35 | 0.77 | 0.67 | 0.43 | 5.57 |
-| allocations, one fetch | 48781 | 410 | 272 | 1356 | 13939 | 616 | 179 |
-| stripped program and its libraries, KB | 1365 | 3083 | 1658 | 6816 | 5681 | 1396 | 0.98 |
-
-aws-lc spends about 20 ms seeding its random generator once per process, which its first handshake pays for. The rivals send a plain hello, while Blood sends Chrome's, which makes a second X25519 key. The script also runs rattle-tls, given its folder with `--twin`, and counts it among the 48 rows. It has the smallest program (899 KB) and the lowest memory for one fetch (2416 KB).
+This is where Blood loses. A small fetch on a connection that is already open costs it three times what the others spend. Part of that is the example host, which makes more system calls than it needs, and part is that Blood sends the twelve headers of a browser where the others send one. Over HTTP/2 both sides send the same headers. About half of the extra memory over BoringSSL is what Blood's runtime keeps for each thread.
 
 ## Benchmark against Rust (2026-12-23, Apple M4 Pro, Blood 0.0.20, rustc 1.94.0)
 
@@ -272,7 +274,7 @@ plays visits recorded from Chrome 158 in about 4 seconds: a plain page, a key re
     KEPT=1 FIRST_PORT=14400 bench/chrome/capture.sh SEEN ./host --threads 1 --allow-private
     python3 bench/chrome/compare.py bench/chrome/chrome-158-kept SEEN
 
-does the same through the library for a visitor who comes back: on an open connection, after twelve quiet seconds, and on new connections resumed in three ways. All 21 checks come out the same.
+does the same through the library for a visitor who comes back: on an open connection, after twelve quiet seconds, with a server that has gone silent, and on new connections resumed in three ways. All 24 checks come out the same.
 
 The recordings come from rattle-tls, except the download. The old one depended on how the bytes happened to arrive, so I recorded it again from Chrome 158.0.8127.108 with a server that pauses between frames. Chrome's own reports still varied: I made three recordings and kept the one where every read was even, which is what this client does every time.
 
