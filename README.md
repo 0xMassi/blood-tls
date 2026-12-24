@@ -224,13 +224,13 @@ With 24 threads, through `examples/host.rs`:
 
 | | Blood | rustls, aws-lc | Go | OpenSSL | BoringSSL |
 |---|---|---|---|---|---|
-| processor time per fetch, full handshakes, us | 411 | 412 | 804 | 690 | 459 |
-| processor time per fetch, resumed, us | 313 | 300 | 752 | 461 | 310 |
-| processor time per fetch, open connection, us | 65 | 21 | 29 | 26 | 22 |
-| the same over HTTP/2, us | 74 | | 55 | | |
-| memory, full handshakes, KB | 5728 | 4224 | 14265 | 6296 | 3432 |
+| processor time per fetch, full handshakes, us | 355 | 370 | 766 | 657 | 445 |
+| processor time per fetch, resumed, us | 249 | 258 | 720 | 413 | 275 |
+| processor time per fetch, open connection, us | 33 | 25 | 36 | 24 | 23 |
+| **the same over HTTP/2, us** | 38 | | 62 | | |
+| memory, full handshakes, KB | 5528 | 4248 | 14049 | 6072 | 3248 |
 
-This is where Blood loses. A small fetch on a connection that is already open costs it three times what the others spend. Part of that is the example host, which makes more system calls than it needs, and part is that Blood sends the twelve headers of a browser where the others send one. Over HTTP/2 both sides send the same headers. About half of the extra memory over BoringSSL is what Blood's runtime keeps for each thread.
+The first two rows are level with aws-lc. The other losses are here. On a connection that is already open Blood spends about 40% more processor time than rustls and BoringSSL over HTTP/1.1, and twice their instructions, although every client writes the same fourteen header lines. Over HTTP/2 it takes about 60% of what Go does. About half of the extra memory over BoringSSL is what Blood's runtime keeps for each thread.
 
 ## Benchmark against Rust (2026-12-23, Apple M4 Pro, Blood 0.0.20, rustc 1.94.0)
 
