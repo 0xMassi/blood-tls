@@ -52,6 +52,15 @@ test "http bodies end where they should" {
     assert attempt(open, true) == .Some(.Some(Response { status: 200, location: .None, body: [104, 105] }))
 }
 
+test "http chunks may end their lines with a bare line feed" {
+    for text in ["2\nhi\n3;x\r\nyou\r\n0\nX-Sum: 1\n\n", "5\r\nhiyou\n0\r\n\n"] {
+        let bytes = std.bytes.of_str("HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\n${text}")
+        for cut in 0..bytes.len() { assert attempt(bytes[0..cut], false) == .Some(.None) }
+        assert attempt(bytes, false) == .Some(.Some(Response { status: 200, location: .None, body: b"hiyou".to_vec(), stays_open: true }))
+    }
+    assert attempt("HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\n2\nhi\r0\n\n", false) == .None
+}
+
 test "http chunks end at the empty line" {
     let text = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;x=1\r\nhello\r\nA\r\n, 10 bytes\r\n0\r\nX-Sum: 1\r\n\r\n"
     let bytes = std.bytes.of_str(text)

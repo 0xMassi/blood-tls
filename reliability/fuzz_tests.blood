@@ -173,18 +173,19 @@ priv fn records(mut t: std.Tape) {
 }
 
 priv fn page(mut t: std.Tape, body: [u8]) -> Vec<u8> {
-    let out = std.bytes.of_str("HTTP/1.1 200 OK\r\nServer: a\r\n")
+    let end = ["\r\n", "\n"]
+    let out = std.bytes.of_str("HTTP/1.1 200 OK${end[t.pick(2)]}Server: a${end[t.pick(2)]}")
     if t.pick(2) == 0 {
-        out.push_str("Content-Length: ${body.len()}\r\n\r\n")
+        out.push_str("Content-Length: ${body.len()}${end[t.pick(2)]}${end[t.pick(2)]}")
         out.push_bytes(body)
         return out
     }
-    out.push_str("Transfer-Encoding: chunked\r\n\r\n")
+    out.push_str("Transfer-Encoding: chunked${end[t.pick(2)]}${end[t.pick(2)]}")
     for part in split(mut t, body) {
         out.push_str(blood_tls.hex([(part.len() >> 8).to_u8(), part.len().to_u8()]))
-        out.push_str("\r\n")
+        out.push_str(end[t.pick(2)])
         out.push_bytes(part)
-        out.push_str("\r\n")
+        out.push_str(end[t.pick(2)])
     }
     out.push_str("0\r\n\r\n")
     out

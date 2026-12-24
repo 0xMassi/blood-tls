@@ -506,14 +506,17 @@ priv fn Incoming.unchunk(mut n: Incoming) -> bool fails { blood_tls.Failed } {
         n.left -= count
         if n.left > 0 { return false }
         if n.is_ending {
-            if n.received.len() < n.at + 2 { return false }
-            if n.received[n.at..n.at + 2] != b"\r\n" { fail blood_tls.Failed { why: "malformed chunk" } }
-            n.at += 2
+            if n.at == n.received.len() { return false }
+            let size: u64 = if n.received[n.at] == 13 { 2 } else { 1 }
+            if n.received.len() < n.at + size { return false }
+            if n.received[n.at + size - 1] != 10 { fail blood_tls.Failed { why: "malformed chunk" } }
+            n.at += size
             n.is_ending = false
         }
-        let .Some(end) = n.find("\r\n") else { return false }
+        let .Some(end) = n.end_of_line() else { return false }
         let start = n.at
-        n.at = end + 2
+        n.at = end + 1
+        if end > start && n.received[end - 1] == 13 { end -= 1 }
         if n.is_last {
             if end == start { return true }
             continue
@@ -545,7 +548,7 @@ priv fn read_chunk_size(line: [u8]) -> u64 fails { blood_tls.Failed } {
 }
 
 priv fn Incoming.end_of_head(mut n: Incoming) -> Option<(u64, u64)> {
-    while n.find("\n") is .Some(end) {
+    while n.end_of_line() is .Some(end) {
         let next = end + 1
         if next < n.received.len() && n.received[next] == 13 { next += 1 }
         if next == n.received.len() { return .None }
@@ -555,11 +558,10 @@ priv fn Incoming.end_of_head(mut n: Incoming) -> Option<(u64, u64)> {
     .None
 }
 
-priv fn Incoming.find(mut n: Incoming, wanted: [u8]) -> Option<u64> {
+priv fn Incoming.end_of_line(mut n: Incoming) -> Option<u64> {
     let size = n.received.len()
-    let from = std.num.max(n.at, n.searched)
-    let end = std.bytes.find(n.received, from, size, wanted)
+    let end = std.bytes.find_byte(n.received, std.num.max(n.at, n.searched), size, 10)
     if end < size { return .Some(end) }
-    n.searched = std.num.max(from, size - std.num.min(size, wanted.len() - 1))
+    n.searched = size
     .None
 }
