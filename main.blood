@@ -74,6 +74,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
             return 1
         }
     }
+    trust.wants_proofs = true
+    if blood_tls.transparency.is_old(blood_tls.transparency.known(), trust.now) {
+        std.sys.Stdio.eprintln("the list of public logs is over 70 days old, certificates are not looked up in it: run update_logs.py and build again")
+    }
     let trip = try { blood_tls.trip.Trip.new(browser, move trust, args[0], MAX_HOPS, [])? } catch {
         blood_tls.Failed { why } => {
             std.sys.Stdio.write_out("${args[0]},,,,,,,000\n")?

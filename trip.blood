@@ -73,6 +73,9 @@ pub fn Trip.ride(mut trip: Trip, move target: blood_tls.http.Url, move steps: Ve
         blood_tls.tls.Tls.plain()
     }
     steps.push(std.sys.Clock.now())
+    if target.is_secure && trip.trust.wants_proofs {
+        blood_tls.transparency.check(tls.leaf, tls.links, tls.proofs, trip.trust.now, blood_tls.transparency.known())?
+    }
     if target.is_secure { Guide.check(tls.links, tls.staple)? }
     steps.push(std.sys.Clock.now())
     let exchange = blood_tls.http2.Exchange.new(trip.browser)

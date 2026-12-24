@@ -174,14 +174,14 @@ test "tls safari refuses a key it did not send" {
     assert failure_as(.Safari, records([good])) == "receive: UnexpectedEof"
 }
 
-priv fn stapled(extensions: [u8]) -> Option<Option<Vec<u8>>> {
+priv fn stapled(extensions: [u8]) -> Option<(Option<Vec<u8>>, Vec<u8>)> {
     try { .Some(read_staple(extensions)?) } catch { blood_tls.Failed { .. } => .None }
 }
 
 test "tls staples are found among the extensions" {
-    assert stapled([]) == .Some(.None)
-    assert stapled([0, 18, 0, 1, 7, 0, 5, 0, 6, 1, 0, 0, 2, 8, 9]) == .Some(.Some([8, 9]))
-    assert stapled([0, 5, 0, 1, 2]) == .Some(.None)
+    assert stapled([]) == .Some((.None, []))
+    assert stapled([0, 18, 0, 1, 7, 0, 5, 0, 6, 1, 0, 0, 2, 8, 9]) == .Some((.Some([8, 9]), [7]))
+    assert stapled([0, 5, 0, 1, 2]) == .Some((.None, []))
     assert stapled([0, 5, 0, 6, 1, 0, 0, 3, 8, 9]) == .None
     assert stapled([0, 5, 0, 7, 1]) == .None
 }

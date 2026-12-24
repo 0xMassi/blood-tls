@@ -6,6 +6,7 @@ struct OldHello {
     random: Vec<u8>,
     is_bound: bool,
     speaks_http2: bool,
+    proofs: Vec<u8>,
 }
 
 fn old_hello(message: [u8], session: [u8]) -> OldHello fails { blood_tls.Failed } {
@@ -27,7 +28,7 @@ fn old_hello(message: [u8], session: [u8]) -> OldHello fails { blood_tls.Failed 
     let list: Vec<u8> = Vec.new()
     if reader.left() > 0 { list = reader.list(2)? }
     if reader.left() > 0 { fail blood_tls.Failed { why: "bytes after ServerHello" } }
-    let hello = OldHello { suite, is_ecdsa, random, is_bound: false, speaks_http2: false }
+    let hello = OldHello { suite, is_ecdsa, random, is_bound: false, speaks_http2: false, proofs: [] }
     for extension in blood_tls.hello.read_extensions(list, [0, 5, 10, 11, 16, 18, 23, 35, 0xff01])? {
         let body = extension.body
         match extension.kind {
@@ -36,6 +37,7 @@ fn old_hello(message: [u8], session: [u8]) -> OldHello fails { blood_tls.Failed 
                 hello.is_bound = true
             }
             16 => hello.speaks_http2 = chose_http2(body)?
+            18 => hello.proofs = body.clone()
             0xff01 => { if body != [0] { fail blood_tls.Failed { why: "malformed extension" } } }
             _ => {}
         }
@@ -81,6 +83,8 @@ fn Tls.finish_old(mut t: Tls, move transcript: Vec<u8>, answer: [u8], entropy: b
     let (key, links) = blood_tls.x509.verify_chain(chain, trust, host)?
     t.links = links
     t.staple = staple
+    t.leaf = chain[0].clone()
+    t.proofs = hello.proofs.clone()
 
     let randoms = entropy.random.clone()
     randoms.push_bytes(hello.random)

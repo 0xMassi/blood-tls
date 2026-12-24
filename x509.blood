@@ -17,7 +17,7 @@ priv const EXCLUDED: u8 = 0xa1
 priv const MAX_INTERMEDIATES: u64 = 6
 priv const MAX_SIGNATURES: u64 = 50
 
-pub struct Trust { pub roots: Vec<Vec<u8>>, pub now: i64 }
+pub struct Trust { pub roots: Vec<Vec<u8>>, pub now: i64, pub wants_proofs: bool = false }
 
 pub enum PublicKey {
     Rsa { key: blood_tls.rsa.RsaKey },

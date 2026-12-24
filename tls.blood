@@ -76,6 +76,8 @@ pub struct Tls {
     pub speaks_http2: bool,
     pub links: Vec<blood_tls.x509.Link>,
     pub staple: Option<Vec<u8>>,
+    pub leaf: Vec<u8>,
+    pub proofs: Vec<u8>,
 }
 
 fn Tls.new() -> Tls {
@@ -98,6 +100,8 @@ fn Tls.new() -> Tls {
         speaks_http2: false,
         links: [],
         staple: .None,
+        leaf: [],
+        proofs: [],
     }
 }
 
@@ -176,9 +180,11 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
         transcript.push_bytes(certificates)
         if certificates[0] == 25 { certificates = unpack_certificates(browser, certificates)? }
         let proof = tls.message([15])?
-        let (links, staple) = authenticate(certificates, proof, hash.digest(transcript), host, trust)?
+        let (links, staple, leaf, proofs) = authenticate(certificates, proof, hash.digest(transcript), host, trust)?
         tls.links = links
         tls.staple = staple
+        tls.leaf = leaf
+        tls.proofs = proofs
         transcript.push_bytes(proof)
     }
     let expected = blood_tls.keys.finished(hash, server_secret, hash.digest(transcript))
@@ -486,7 +492,7 @@ fn unpack_certificates(browser: blood_tls.hello.Browser, message: [u8]) -> Vec<u
     out
 }
 
-fn authenticate(certificates: [u8], proof: [u8], seen: [u8], host: str, trust: blood_tls.x509.Trust) -> (Vec<blood_tls.x509.Link>, Option<Vec<u8>>) fails { blood_tls.Failed } {
+fn authenticate(certificates: [u8], proof: [u8], seen: [u8], host: str, trust: blood_tls.x509.Trust) -> (Vec<blood_tls.x509.Link>, Option<Vec<u8>>, Vec<u8>, Vec<u8>) fails { blood_tls.Failed } {
     let outer = blood_tls.reader.Reader.new(certificates, 4)
     if outer.number(1)? != 0 { fail blood_tls.Failed { why: "wrong certificate context" } }
     let entries = outer.list(3)?
@@ -494,10 +500,15 @@ fn authenticate(certificates: [u8], proof: [u8], seen: [u8], host: str, trust: b
     let reader = blood_tls.reader.Reader.new(entries, 0)
     let chain: Vec<Vec<u8>> = Vec.new()
     let staple: Option<Vec<u8>> = .None
+    let proofs: Vec<u8> = Vec.new()
     while reader.left() > 0 {
         chain.push(reader.list(3)?)
         let extensions = reader.list(2)?
-        if chain.len() == 1 { staple = read_staple(extensions)? }
+        if chain.len() == 1 {
+            let (answer, sent) = read_staple(extensions)?
+            staple = answer
+            proofs = sent
+        }
     }
     let (key, links) = blood_tls.x509.verify_chain(chain, trust, host)?
 
@@ -510,7 +521,7 @@ fn authenticate(certificates: [u8], proof: [u8], seen: [u8], host: str, trust: b
     signed.push(0)
     signed.push_bytes(seen)
     if !is_signed(key, scheme, signed, signature, false) { fail blood_tls.Failed { why: "server does not own its certificate" } }
-    (links, staple)
+    (links, staple, chain[0].clone(), proofs)
 }
 
 fn is_signed(key: blood_tls.x509.PublicKey, scheme: u64, signed: [u8], signature: [u8], is_old: bool) -> bool {
@@ -532,12 +543,15 @@ fn is_signed(key: blood_tls.x509.PublicKey, scheme: u64, signed: [u8], signature
     }
 }
 
-fn read_staple(extensions: [u8]) -> Option<Vec<u8>> fails { blood_tls.Failed } {
+fn read_staple(extensions: [u8]) -> (Option<Vec<u8>>, Vec<u8>) fails { blood_tls.Failed } {
+    let staple: Option<Vec<u8>> = .None
+    let proofs: Vec<u8> = Vec.new()
     for extension in blood_tls.hello.read_extensions(extensions, [5, 18, 0xca34])? {
         let body = blood_tls.reader.Reader.new(extension.body, 0)
-        if extension.kind == 5 && body.number(1)? == 1 { return .Some(body.list(3)?) }
+        if extension.kind == 5 && body.number(1)? == 1 { staple = .Some(body.list(3)?) }
+        if extension.kind == 18 { proofs = extension.body.clone() }
     }
-    .None
+    (staple, proofs)
 }
 
 fn read_protocol(message: [u8], browser: blood_tls.hello.Browser = .Chrome) -> (bool, bool) fails { blood_tls.Failed } {
