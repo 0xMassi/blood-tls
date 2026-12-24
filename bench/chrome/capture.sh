@@ -27,7 +27,7 @@ browse() {
   if [ ${#client[@]} -gt 0 ]; then
     SSL_CERT_FILE="$work/authority" "${client[@]}" "$@" > /dev/null 2>&1 || true
   else
-    exec "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --user-data-dir="$work/profile-$2" \
+    exec "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --user-data-dir="$work/profile-$name" \
       --use-mock-keychain --no-first-run --no-default-browser-check --disable-quic --ignore-certificate-errors-spki-list="$pin" \
       --accept-lang=en-US,en "$1" > /dev/null 2>&1
   fi
@@ -47,7 +47,7 @@ play() {
   python3 "$here/relay.py" "$port" 127.0.0.1 $((port + 1)) 8 > "$out/$name.wire" &
   relay=$!
   listening "$port" $relay
-  browse "https://${host:-localhost}:$port$path" "$name" &
+  browse "https://${host:-localhost}:$port$path" &
   browser=$!
   wait $server $beside || true
   [ ${#client[@]} -eq 0 ] || wait $browser
@@ -79,14 +79,14 @@ ask_again() {
     wait $relay 2>/dev/null || true
     return
   fi
-  browse about:blank "$name" &
+  browse about:blank &
   browser=$!
   sleep 12
-  browse "https://localhost:$port/1" "$name" &
+  browse "https://localhost:$port/1" &
   for i in 2 3; do
     until grep -q $((i - 1)) "$work/$name.shown"; do kill -0 $server; sleep 0.1; done
     sleep "$(bc <<< "scale=1; $quiet / 1000")"
-    browse "https://localhost:$port/$i" "$name" &
+    browse "https://localhost:$port/$i" &
   done
   wait $server || true
   kill $relay $browser 2>/dev/null || true
