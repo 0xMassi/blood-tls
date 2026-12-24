@@ -120,7 +120,7 @@ pub fn is_same_site(left: str, right: str) -> bool { site(left) == site(right) }
 priv fn site(host: str) -> str {
     let host = std.text.ascii_lower_str(host)
     let labels = std.text.split(host, ".")
-    if labels.len() < 2 || is_shared_suffix(host) || is_address(labels) { return host }
+    if labels.len() < 2 || is_shared_suffix(host) || is_address(host) { return host }
     loop {
         let at = labels[0].len() + 1
         let rest = std.text.from_utf8_lossy(host[at..host.len()])
@@ -130,12 +130,13 @@ priv fn site(host: str) -> str {
     }
 }
 
-priv fn is_address(labels: Vec<str>) -> bool {
+priv fn is_address(host: str) -> bool {
+    let labels = std.text.split(without_dot(host), ".")
     let last = labels[labels.len() - 1]
     last != "" && last.byte(last.len() - 1) < 58 || last.ends_with("]")
 }
 
-priv fn is_within(host: str, domain: str) -> bool { host == domain || host.ends_with(".${domain}") }
+priv fn is_within(host: str, domain: str) -> bool { host == domain || !is_address(host) && host.ends_with(".${domain}") }
 
 priv fn is_below(path: str, folder: str) -> bool {
     path.starts_with(folder) && (path.len() == folder.len() || folder.ends_with("/") || path.byte(folder.len()) == 47)

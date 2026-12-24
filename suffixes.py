@@ -23,13 +23,17 @@ pub fn is_shared_suffix(domain: str) -> bool { is_registry(domain) || is_suffix(
 pub fn is_registry(domain: str) -> bool { is_suffix(domain, REGISTRIES) }
 
 priv fn is_suffix(domain: str, rules: [u32]) -> bool {
-    let name = std.text.ascii_lower_str(domain)
+    let name = without_dot(std.text.ascii_lower_str(domain))
     let .Some(dot) = (try name.find(".")).ok() else { return true }
     if is_listed(name, rules) { return true }
     is_listed("*${name[dot..name.len()]}", rules) && !is_listed("!${name}", rules)
 }
 
-fn is_exception(domain: str) -> bool { is_listed("!${domain}", REGISTRIES) }
+fn is_exception(domain: str) -> bool { is_listed("!${without_dot(domain)}", REGISTRIES) }
+
+fn without_dot(host: str) -> str {
+    if host.ends_with(".") { std.text.from_utf8_lossy(host[0..host.len() - 1]) } else { host.clone() }
+}
 
 priv fn is_listed(rule: str, rules: [u32]) -> bool {
     let wanted = blood_tls.number(std.crypto.sha256(rule)[0..4]).to_u32()

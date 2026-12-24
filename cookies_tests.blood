@@ -83,6 +83,10 @@ test "cookies cannot be shared by strangers" {
         ("login.shop.co.uk", "shop.co.uk", "www.shop.co.uk", "co.uk"),
         ("github.io", "github.io", "github.io", "evil.github.io"),
         ("localhost", "localhost", "localhost", "evil.localhost"),
+        ("1.2.3.4", "3.4", "", "9.9.3.4"),
+        ("1.2.3.4", "1.2.3.4", "1.2.3.4", "0.1.2.3.4"),
+        ("evil.co.uk.", "co.uk.", "", "bank.co.uk."),
+        ("evil.co.uk.", "co.uk", "", "bank.co.uk"),
     ] {
         let jar = Jar.new()
         jar.keep("a=1; Domain=${domain}", host, "/", NOW)
