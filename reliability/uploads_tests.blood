@@ -1,0 +1,151 @@
+namespace blood_tls.uploads
+
+priv const SECOND: u64 = 1000000000
+
+struct Peer {
+    connection: i64,
+    stream: i64,
+    start: i64,
+    got: Vec<u8>,
+    is_whole: bool,
+    is_reset: bool,
+    pings: u64,
+}
+
+priv fn Peer.hear(mut p: Peer, sent: [u8], stream: u64) {
+    let at: u64 = if sent.len() > 24 && sent[0..3] == b"PRI" { 24 } else { 0 }
+    while at < sent.len() {
+        let size = blood_tls.number(sent[at..at + 3])
+        let (kind, flags, on) = (sent[at + 3], sent[at + 4], blood_tls.number(sent[at + 5..at + 9]))
+        let body = sent[at + 9..at + 9 + size]
+        at += 9 + size
+        match kind {
+            0 => {
+                assert on == stream && !p.is_whole && !p.is_reset
+                p.got.push_bytes(body)
+                p.connection -= size.to_i64()
+                p.stream -= size.to_i64()
+                assert p.connection >= 0 && p.stream >= 0
+                p.is_whole = flags & 1 != 0
+            }
+            1 => {
+                assert on == stream
+                p.is_whole = flags & 1 != 0
+                p.stream = p.start
+            }
+            3 => {
+                assert on + 2 >= stream && body == [0, 0, 0, 8]
+                p.is_reset = true
+            }
+            6 => { if flags & 1 == 0 { p.pings += 1 } }
+            _ => {}
+        }
+    }
+}
+
+priv fn answer(stream: u64, text: str) -> Vec<u8> {
+    let out = blood_tls.hostile.frame(1, 4, stream, [0x88])
+    out.push_bytes(blood_tls.hostile.frame(0, 1, stream, text))
+    out
+}
+
+priv fn count(value: i64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    out.push_u32_be(value.to_u64().to_u32())
+    out
+}
+
+test "uploads and pings keep to the rules natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let browser: blood_tls.hello.Browser = if t.pick(4) == 0 { .Safari } else { .Chrome }
+    let exchange = blood_tls.http2.Exchange.new(browser)
+    let peer = Peer { connection: 65535, stream: 65535, start: 65535, got: [], is_whole: false, is_reset: false, pings: 0 }
+    let now = SECOND * (1 + t.pick(5))
+    let heard = now
+    let is_asking = false
+    for turn in 0..4 {
+        let stream = 2 * turn + 1
+        let size = [0u64, 1, 5000, 65535, 70000, 200000][t.pick(6)]
+        let body = Vec.filled(size, turn.to_u8() + 1)
+        now += SECOND / 2 * t.pick(50)
+        let was_cut = turn > 0 && !peer.is_whole
+        peer.got.clear()
+        let pings = peer.pings
+        let is_cut = peer.is_reset
+        peer.is_whole = false
+        peer.is_reset = false
+        let parts = exchange.request("a.b", "/", "", false, now, [], blood_tls.http.Asked { method: "POST", body: body.clone() })?
+        let sent: Vec<u8> = Vec.new()
+        for part in parts { sent.push_bytes(part) }
+        let head: u64 = 0
+        if was_cut && !is_cut {
+            assert sent[0..13] == blood_tls.hostile.frame(3, 0, stream - 2, [0, 0, 0, 8])
+            head = 13
+        }
+        peer.hear(sent[head..sent.len()], stream)
+        if turn == 0 { heard = now }
+        let wants_ping = browser == .Chrome && now - heard > 10 * SECOND && !is_asking
+        assert peer.pings - pings == if wants_ping { 1 } else { 0 }
+        if wants_ping { is_asking = true }
+        let steps = t.pick(25)
+        let is_early = t.pick(2) == 0
+        let step: u64 = 0
+        loop {
+            let is_last = if is_early { step >= steps } else { peer.is_whole && step >= steps }
+            let input: Vec<u8> = Vec.new()
+            if turn == 0 && step == 0 { input.push_bytes(blood_tls.hostile.frame(4, 0, 0, [])) }
+            for _ in 0..t.pick(3) {
+                match t.pick(6) {
+                    0 => {
+                        let value = [0i64, 1, 16384, 65535, 300000][t.pick(5)]
+                        let setting: Vec<u8> = [0, 4]
+                        setting.push_bytes(count(value))
+                        input.push_bytes(blood_tls.hostile.frame(4, 0, 0, setting))
+                        peer.stream += value - peer.start
+                        peer.start = value
+                    }
+                    1 => input.push_bytes(blood_tls.hostile.frame(6, 0, 0, blood_tls.testing.repeated(3, 8)))
+                    2 => {
+                        if t.pick(2) == 0 {
+                            input.push_bytes(blood_tls.hostile.frame(6, 1, 0, blood_tls.testing.repeated(0, 8)))
+                            is_asking = false
+                        }
+                    }
+                    kind => {
+                        let more = 1 + t.pick(50000).to_i64()
+                        input.push_bytes(blood_tls.hostile.frame(8, 0, if kind == 3 { stream } else { 0 }, count(more)))
+                        if kind == 3 { peer.stream += more } else { peer.connection += more }
+                    }
+                }
+            }
+            if !is_early && step > 60 {
+                input.push_bytes(blood_tls.hostile.frame(8, 0, 0, count(200000)))
+                input.push_bytes(blood_tls.hostile.frame(8, 0, stream, count(200000)))
+                peer.connection += 200000
+                peer.stream += 200000
+            }
+            if is_last { input.push_bytes(answer(stream, "page ${turn}")) }
+            now += SECOND / 100 * t.pick(100)
+            let reply: Vec<u8> = Vec.new()
+            let response = if input.len() > 0 { exchange.take(input, false, now, mut reply)? } else { Option<blood_tls.http.Response>.None }
+            if input.len() > 0 { heard = now }
+            peer.hear(reply, stream)
+            assert peer.got == body[0..peer.got.len()]
+            step += 1
+            if !is_last {
+                assert response is .None
+                assert !peer.is_reset
+                continue
+            }
+            assert response is .Some(page) && page.body == std.bytes.of_str("page ${turn}")
+            assert peer.is_whole == (peer.got.len() == body.len()) || size == 0
+            break
+        }
+        if !peer.is_whole && t.pick(2) == 0 {
+            let reply: Vec<u8> = Vec.new()
+            assert exchange.take(blood_tls.hostile.frame(3, 0, stream, [0, 0, 0, 0]), false, now, mut reply)? is .None
+            peer.hear(reply, stream)
+        }
+        assert !exchange.is_closing
+    }
+}
