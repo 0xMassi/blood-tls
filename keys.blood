@@ -10,49 +10,36 @@ pub fn Suite.hash(s: Suite) -> blood_tls.hash.Hash {
     }
 }
 
-pub struct Keys { suite: Suite, key: Vec<u8>, iv: Vec<u8>, sequence: u64 }
+pub struct Keys { suite: Suite, cipher: blood_tls.cipher.Cipher, iv: [u8; 12], sequence: u64 }
 
 pub fn Keys.new(suite: Suite, secret: [u8]) -> Keys {
     let hash = suite.hash()
-    Keys {
-        suite,
-        key: expand_label(hash, secret, "key", [], suite.key_size()),
-        iv: expand_label(hash, secret, "iv", [], 12),
-        sequence: 0,
-    }
+    suite.keys(expand_label(hash, secret, "key", [], suite.key_size()), expand_label(hash, secret, "iv", [], 12))
+}
+
+priv fn Suite.keys(suite: Suite, key: [u8], iv: [u8]) -> Keys {
+    let cipher = if suite == .ChaCha20Poly1305 { blood_tls.cipher.Cipher.chacha20_poly1305(key) } else { blood_tls.cipher.Cipher.aes_gcm(key) }
+    let kept: [u8; 12] = [0; 12]
+    let _ = std.slice.copy_bytes(mut kept, iv)
+    Keys { suite, cipher, iv: kept, sequence: 0 }
 }
 
 priv fn Suite.key_size(s: Suite) -> u64 { if s == .Aes128Gcm { 16 } else { 32 } }
 
-pub fn Keys.seal(mut k: Keys, extra: [u8], mut data: [u8]) -> [u8; 16] {
+pub fn Keys.seal(mut k: Keys, extra: [u8], content: [u8], last: [u8], mut out: Vec<u8>) {
     let nonce = k.next_nonce()
-    k.suite.seal(k.key, nonce, extra, mut data)
+    k.cipher.seal(nonce, extra, content, last, mut out)
 }
 
-pub fn Keys.open(mut k: Keys, extra: [u8], mut data: [u8], tag: [u8]) -> bool {
+pub fn Keys.open(mut k: Keys, extra: [u8], sealed: [u8], mut out: Vec<u8>) -> bool {
     let nonce = k.next_nonce()
-    k.suite.open(k.key, nonce, extra, mut data, tag)
+    k.cipher.open(nonce, extra, sealed, mut out)
 }
 
-priv fn Suite.seal(s: Suite, key: [u8], nonce: [u8], extra: [u8], mut data: [u8]) -> [u8; 16] {
-    if s == .ChaCha20Poly1305 {
-        blood_tls.chacha20poly1305.seal(key, nonce, extra, mut data)
-    } else {
-        blood_tls.aesgcm.seal(key, nonce, extra, mut data)
-    }
-}
-
-priv fn Suite.open(s: Suite, key: [u8], nonce: [u8], extra: [u8], mut data: [u8], tag: [u8]) -> bool {
-    if s == .ChaCha20Poly1305 {
-        blood_tls.chacha20poly1305.open(key, nonce, extra, mut data, tag)
-    } else {
-        blood_tls.aesgcm.open(key, nonce, extra, mut data, tag)
-    }
-}
-
-fn Keys.next_nonce(mut k: Keys) -> Vec<u8> {
-    let nonce = k.iv.clone()
-    for i in 0..8 { nonce[4 + i] ^= ((k.sequence >> (56 - 8 * i)) & 0xff).to_u8() }
+fn Keys.next_nonce(mut k: Keys) -> [u8; 12] {
+    let nonce = k.iv
+    let mixed = std.bytes.load_u64_be(nonce, 4) ^ k.sequence
+    std.bytes.store_u64_be_slice(mut nonce, 4, mixed)
     k.sequence += 1
     nonce
 }
@@ -62,35 +49,26 @@ pub fn old_keys(suite: Suite, master: [u8], seed: [u8]) -> (Keys, Keys) {
     let iv = if suite == .ChaCha20Poly1305 { 12u64 } else { 4u64 }
     let block = prf(suite.hash(), master, "key expansion", seed, 2 * (key + iv))
     let ivs = block[2 * key..block.len()]
-    (old_half(suite, block[0..key], ivs[0..iv]), old_half(suite, block[key..2 * key], ivs[iv..2 * iv]))
-}
-
-priv fn old_half(suite: Suite, key: [u8], salt: [u8]) -> Keys {
-    let iv = salt.to_vec()
-    while iv.len() < 12 { iv.push(0) }
-    Keys { suite, key: key.to_vec(), iv, sequence: 0 }
+    (suite.keys(block[0..key], ivs[0..iv]), suite.keys(block[key..2 * key], ivs[iv..2 * iv]))
 }
 
 pub fn Keys.seal_old(mut k: Keys, kind: u8, content: [u8]) -> Vec<u8> {
     let extra = k.old_extra(kind, content.len())
     let nonce = k.next_nonce()
-    let body = content.to_vec()
-    let tag = k.suite.seal(k.key, nonce, extra, mut body)
-    let out: Vec<u8> = if k.suite == .ChaCha20Poly1305 { [] } else { nonce[4..12].to_vec() }
-    out.push_bytes(body)
-    out.push_bytes(tag)
+    let out: Vec<u8> = Vec.with_capacity(content.len() + 24)
+    if k.suite != .ChaCha20Poly1305 { out.push_bytes(nonce[4..12]) }
+    k.cipher.seal(nonce, extra, content, [], mut out)
     out
 }
 
 pub fn Keys.open_old(mut k: Keys, kind: u8, sealed: [u8]) -> Option<Vec<u8>> {
     let start: u64 = if k.suite == .ChaCha20Poly1305 { 0 } else { 8 }
     if sealed.len() < start + 16 { return .None }
-    let end = sealed.len() - 16
-    let extra = k.old_extra(kind, end - start)
+    let extra = k.old_extra(kind, sealed.len() - start - 16)
     let nonce = k.next_nonce()
     for i in 0..start { nonce[4 + i] = sealed[i] }
-    let body = sealed[start..end].to_vec()
-    if k.suite.open(k.key, nonce, extra, mut body, sealed[end..sealed.len()]) { .Some(body) } else { .None }
+    let body: Vec<u8> = Vec.new()
+    if k.cipher.open(nonce, extra, sealed[start..sealed.len()], mut body) { .Some(body) } else { .None }
 }
 
 priv fn Keys.old_extra(k: Keys, kind: u8, length: u64) -> Vec<u8> {

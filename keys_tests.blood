@@ -10,7 +10,12 @@ test "keys rfc 8448 schedule" {
     assert blood_tls.hex(server) == "b67b7d690cc16c4e75e54213cb2d37b4e9c912bcded9105d42befd59d391ad38"
     let keys = Keys.new(.Aes128Gcm, server)
     assert blood_tls.hex(keys.iv) == "5d313eb2671276ee13000b30"
-    assert blood_tls.hex(keys.key) == "3fce516009c21727d0f2e4e86ee403bc"
+    let wanted: Vec<u8> = Vec.new()
+    let cipher = blood_tls.cipher.Cipher.aes_gcm(blood_tls.testing.unhex("3fce516009c21727d0f2e4e86ee403bc"))
+    cipher.seal(keys.iv, "extra", "content", [], mut wanted)
+    let sealed: Vec<u8> = Vec.new()
+    keys.seal("extra", "content", [], mut sealed)
+    assert sealed == wanted
     assert blood_tls.hex(master_secret(.Sha256, secret)) == "18df06843d13a08bf2a449844c5f8a478001bc4d4c627984d5a41da8d0402919"
 }
 
@@ -47,5 +52,31 @@ test "keys tls12 records open once and unchanged" {
         let (late, _) = old_keys(suite, blood_tls.testing.repeated(1, 48), seed)
         assert late.open_old(22, first) is .None
         assert late.open_old(23, first[0..15]) is .None
+    }
+}
+
+test "keys a refused record leaves nothing behind" {
+    for suite in [Suite.Aes128Gcm, Suite.Aes256Gcm, Suite.ChaCha20Poly1305] {
+        for length in [1u64, 5000] {
+            let plain = blood_tls.testing.counting(1, length)
+            let sealed: Vec<u8> = []
+            let writer = Keys.new(suite, blood_tls.testing.repeated(1, 48))
+            writer.seal("extra", plain, [23], mut sealed)
+            let out: Vec<u8> = [1, 2, 3]
+            sealed[length] ^= 1
+            let first = Keys.new(suite, blood_tls.testing.repeated(1, 48))
+            assert !first.open("extra", sealed, mut out)
+            assert out == [1, 2, 3]
+            sealed[length] ^= 1
+            let second = Keys.new(suite, blood_tls.testing.repeated(1, 48))
+            assert second.open("extra", sealed, mut out)
+            assert out.len() == length + 4 && out[0..3] == [1, 2, 3] && out[3..length + 3] == plain && out[length + 3] == 23
+
+            let (ours, _) = old_keys(suite, blood_tls.testing.repeated(1, 48), blood_tls.testing.repeated(2, 64))
+            let (theirs, _) = old_keys(suite, blood_tls.testing.repeated(1, 48), blood_tls.testing.repeated(2, 64))
+            let record = ours.seal_old(23, plain)
+            record[record.len() - 1] ^= 1
+            assert theirs.open_old(23, record) is .None
+        }
     }
 }

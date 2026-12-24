@@ -174,7 +174,7 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
     }
     let expected = blood_tls.keys.finished(hash, server_secret, hash.digest(transcript))
     let finish = tls.message([20])?
-    if !blood_tls.poly1305.equal(finish[4..finish.len()], expected) {
+    if !std.crypto.ct_eq(finish[4..finish.len()], expected) {
         fail blood_tls.Failed { why: "wrong server Finished" }
     }
     transcript.push_bytes(finish)
@@ -346,21 +346,20 @@ priv fn Tls.receive(mut t: Tls) -> (u8, Vec<u8>) needs { Wire } fails { blood_tl
         if t.reading is .None { return (header[0], body) }
         if t.version == .Old { return (header[0], open_old(mut t.reading, header[0], body)?) }
         if header[0] != DATA || length < 17 { fail blood_tls.Failed { why: "unencrypted record" } }
-        let tag = body[length - 16..length].to_vec()
-        body.truncate(length - 16)
-        if !open(mut t.reading, header, mut body, tag) {
+        let content: Vec<u8> = Vec.new()
+        if !open(mut t.reading, header, body, mut content) {
             fail blood_tls.Failed { why: "record fails authentication" }
         }
-        while body.try_pop() is .Some(last) {
-            if last != 0 { return (last, body) }
+        while content.try_pop() is .Some(last) {
+            if last != 0 { return (last, content) }
         }
         fail blood_tls.Failed { why: "record without a type" }
     }
 }
 
-priv fn open(mut slot: Option<blood_tls.keys.Keys>, header: [u8], mut body: Vec<u8>, tag: [u8]) -> bool {
+priv fn open(mut slot: Option<blood_tls.keys.Keys>, header: [u8], sealed: [u8], mut out: Vec<u8>) -> bool {
     let .Some(keys) = std.mem.take(mut slot) else { return false }
-    let is_ours = keys.open(header, mut body, tag)
+    let is_ours = keys.open(header, sealed, mut out)
     slot = .Some(keys)
     is_ours
 }
@@ -392,14 +391,10 @@ fn Tls.seal(mut t: Tls, kind: u8, content: [u8], mut out: Vec<u8>) fails { blood
         t.writing = .Some(keys)
         return
     }
-    let body = content.to_vec()
-    body.push(kind)
     let header: Vec<u8> = [DATA, 3, 3]
-    header.push_u16_be((body.len() + 16).to_u16())
-    let tag = keys.seal(header, mut body)
+    header.push_u16_be((content.len() + 17).to_u16())
     out.push_bytes(header)
-    out.push_bytes(body)
-    out.push_bytes(tag)
+    keys.seal(header, content, [kind], mut out)
     t.writing = .Some(keys)
 }
 
