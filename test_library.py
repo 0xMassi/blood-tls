@@ -272,6 +272,7 @@ with tempfile.TemporaryDirectory() as folder:
     for idle in ("0", "9000"):
         case(f"other authorities share nothing, idle {idle}", lambda last: last.startswith("000 certificate is not from a trusted authority") and len(seen) == 1, *in_turn, "--idle", idle, page, "--roots", other[0], page)
         case(f"another proxy shares nothing, idle {idle}", lambda last: last.startswith("200") and opened[0] == fresh and opened[1:].count(fresh) == 2 and len(opened) == 5, *in_turn, "--idle", idle, page, "--proxy", f"127.0.0.1:{proxy}", page, "--proxy", f"127.0.0.1:{serve(tunnel)}", page)
+        case(f"a fetch that wants the public logs shares nothing, idle {idle}", used(fresh, fresh), *in_turn, "--idle", idle, page, "--logs", page)
         case(f"a kept connection to a private address is refused to who may not open one, idle {idle}", lambda last: last == "000 connect: refused by the host: private address" and len(seen) == 1, *in_turn, "--idle", idle, page, "--no-private", page)
         case(f"another browser shares nothing, idle {idle}", used(fresh, fresh, *[resumed] * (idle == "0")), *in_turn, "--idle", idle, page, "--safari", page, "--chrome", page)
         case(f"Safari twice, idle {idle}", used(*[fresh] * (1 + (idle == "0"))), *in_turn, "--idle", idle, "--safari", *[page] * 2)

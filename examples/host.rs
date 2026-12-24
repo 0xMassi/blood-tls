@@ -30,9 +30,10 @@ struct Calls {
 
 #[link(name = "blood_tls")]
 unsafe extern "C" {
-    fn blood_tls_fetch_2(
+    fn blood_tls_fetch(
         calls: *const Calls,
         browser: u32,
+        wants_proofs: u32,
         limit: u32,
         method: *const u8,
         method_length: usize,
@@ -54,6 +55,7 @@ unsafe extern "C" {
 #[derive(Clone, Default)]
 struct Options {
     browser: u32,
+    wants_proofs: bool,
     limit: u32,
     total: Duration,
     cancel: Option<Duration>,
@@ -341,9 +343,10 @@ fn fetch(url: &str, options: &Options, pool: &Pool, cancel: &Cancel) -> (Vec<Hop
     let (keep, take) = if options.is_fresh { (None, None) } else { (Some(keep as _), Some(take as _)) };
     let calls = Calls { context: (&raw mut host).cast(), open, close, keep, take, send, receive, is_ready, arrived, failed };
     let is_done = unsafe {
-        blood_tls_fetch_2(
+        blood_tls_fetch(
             &calls,
             options.browser,
+            options.wants_proofs.into(),
             options.limit,
             options.method.as_ptr(),
             options.method.len(),
@@ -400,6 +403,7 @@ fn main() {
         match arg.as_str() {
             "--safari" => options.browser = 1,
             "--chrome" => options.browser = 0,
+            "--logs" => options.wants_proofs = true,
             "--fresh" => options.is_fresh = true,
             "--idle" => options.idle = Duration::from_millis(value().parse().expect("a number")),
             "--roots" => options.roots = read_roots(&value()),
