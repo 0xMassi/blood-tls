@@ -1,6 +1,7 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
@@ -8,11 +9,27 @@ use std::time::{Duration, Instant};
 
 const CONNECT: Duration = Duration::from_secs(5);
 const READ: Duration = Duration::from_secs(20);
-const PAUSE: Duration = Duration::from_millis(1);
+const PAUSE: Duration = Duration::from_millis(20);
 const MAX_RECEIVED: usize = 64 << 20;
 const THREADS: usize = 24;
 const MAX_SAME: usize = 6;
 const MAX_KEPT: usize = 256;
+
+const MSG_PEEK: i32 = 2;
+#[cfg(target_os = "macos")]
+const MSG_DONTWAIT: i32 = 0x80;
+#[cfg(target_os = "linux")]
+const MSG_DONTWAIT: i32 = 0x40;
+
+unsafe extern "C" {
+    #[link_name = "recv"]
+    fn socket_receive(socket: i32, into: *mut u8, length: usize, flags: i32) -> isize;
+}
+
+fn peek_at_once(stream: &TcpStream) -> std::io::Result<usize> {
+    let count = unsafe { socket_receive(stream.as_raw_fd(), [0].as_mut_ptr(), 1, MSG_PEEK | MSG_DONTWAIT) };
+    usize::try_from(count).map_err(|_| std::io::Error::last_os_error())
+}
 
 #[repr(C)]
 struct Calls {
@@ -169,7 +186,7 @@ impl Host<'_> {
             let wait = self.left(CONNECT).ok_or("out of time")?;
             match TcpStream::connect_timeout(address, wait) {
                 Ok(stream) => {
-                    stream.set_nodelay(true).map_err(|e| e.to_string())?;
+                    stream.set_nodelay(true).and_then(|()| stream.set_write_timeout(Some(PAUSE))).map_err(|e| e.to_string())?;
                     let stream = Arc::new(stream);
                     self.cancel.watch(&stream);
                     return Ok(stream);
@@ -191,7 +208,7 @@ impl Host<'_> {
                     data = &data[count..];
                     since = Instant::now();
                 }
-                Err(error) if error.kind() == ErrorKind::WouldBlock => std::thread::sleep(PAUSE),
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {}
                 Err(error) => return Err(error.to_string()),
             }
         }
@@ -308,9 +325,7 @@ extern "C" fn take(context: *mut c_void, key: *const u8, key_length: usize, into
 extern "C" fn send(context: *mut c_void, id: i64, start: *const u8, length: usize) -> i64 {
     let (host, data) = unsafe { (host(context), bytes(start, length)) };
     let Some(stream) = host.streams[id as usize].clone() else { return -1 };
-    let written = stream.set_nonblocking(true).map_err(|e| e.to_string()).and_then(|()| host.write(&stream, data));
-    let _ = stream.set_nonblocking(false);
-    match written {
+    match host.write(&stream, data) {
         Ok(()) => 0,
         Err(why) => host.refuse(&why),
     }
@@ -340,10 +355,15 @@ extern "C" fn receive(context: *mut c_void, id: i64, start: *mut u8, length: usi
 
 extern "C" fn is_ready(context: *mut c_void, id: i64, patience: u64) -> i64 {
     let host = unsafe { host(context) };
-    let wait = host.left(Duration::from_nanos(patience.max(1000)));
     let Some(stream) = host.streams[id as usize].as_deref() else { return 0 };
-    let mut byte = [0];
-    match stream.set_read_timeout(Some(wait.unwrap_or(Duration::from_micros(1)))).and_then(|()| stream.peek(&mut byte)) {
+    let mut found = peek_at_once(stream);
+    if patience > 0
+        && matches!(&found, Err(error) if error.kind() == ErrorKind::WouldBlock)
+        && let Some(wait) = host.left(Duration::from_nanos(patience.max(1000)))
+    {
+        found = stream.set_read_timeout(Some(wait)).and_then(|()| stream.peek(&mut [0]));
+    }
+    match found {
         Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => 0,
         _ => 1,
     }
