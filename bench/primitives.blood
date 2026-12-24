@@ -12,7 +12,10 @@ priv const SEALED: str = "742c823aa15fb35bf9c41d36c4505b59550c68cd44b7e9c29c3d33
 struct Inputs {
     data: Vec<u8>,
     key: Vec<u8>,
-    nonce: Vec<u8>,
+    nonce: [u8; 12],
+    aes: blood_tls.cipher.Cipher,
+    chacha: blood_tls.cipher.Cipher,
+    out: Vec<u8>,
     peer: Vec<u8>,
     peer256: Vec<u8>,
     kem: blood_tls.mlkem.Secret,
@@ -38,23 +41,25 @@ priv fn run(which: u64, mut s: Inputs, i: u64) -> bool {
     match which {
         0 => {
             s.data[0] = salt
-            let out = blood_tls.sha256.digest(s.data)
+            let out = std.crypto.sha256(s.data)
             out[0].black_box() == out[0]
         }
         1 => {
             s.data[0] = salt
-            let out = blood_tls.sha512.digest_384(s.data)
+            let out = std.crypto.sha384(s.data)
             out[0].black_box() == out[0]
         }
         2 => {
             s.nonce[0] = salt
-            let out = blood_tls.aesgcm.seal(s.key[0..16], s.nonce, [], mut s.data)
-            out[0].black_box() == out[0]
+            s.out.clear()
+            s.aes.seal(s.nonce, [], s.data, [], mut s.out)
+            s.out[0].black_box() == s.out[0]
         }
         3 => {
             s.nonce[0] = salt
-            let out = blood_tls.chacha20poly1305.seal(s.key, s.nonce, [], mut s.data)
-            out[0].black_box() == out[0]
+            s.out.clear()
+            s.chacha.seal(s.nonce, [], s.data, [], mut s.out)
+            s.out[0].black_box() == s.out[0]
         }
         4 => {
             s.key[1] = salt
@@ -89,7 +94,10 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, NotFound } {
     let s = Inputs {
         data: blood_tls.testing.counting(0, 16384),
         key: blood_tls.testing.counting(1, 32),
-        nonce: blood_tls.testing.counting(9, 12),
+        nonce: [9; 12],
+        aes: blood_tls.cipher.Cipher.aes_gcm(blood_tls.testing.counting(1, 16)),
+        chacha: blood_tls.cipher.Cipher.chacha20_poly1305(blood_tls.testing.counting(1, 32)),
+        out: [],
         peer: blood_tls.x25519.public_key(blood_tls.testing.repeated(4, 32)).to_vec(),
         peer256: blood_tls.p256.public_key(blood_tls.testing.repeated(7, 32)).to_vec(),
         kem: blood_tls.mlkem.Secret.new(blood_tls.testing.counting(1, 32), blood_tls.testing.counting(101, 32)),
