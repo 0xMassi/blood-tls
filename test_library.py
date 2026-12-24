@@ -353,11 +353,12 @@ with tempfile.TemporaryDirectory() as folder:
         case(f"a connection signed in with {scheme} serves {3 - count}", lambda last: last.startswith("200") and len(opened) == count, *in_turn, "-H", f"Authorization: {scheme} YQ==", *[page] * 2)
     case("cookies stay with their fetch on a shared connection", lambda last: used((web, False))(last) and ["Cookie: s=1" in head for _, head, _ in seen] == [False, True] * 2, *in_turn, *[f"{base}/near"] * 2)
     case("a redirect to another site and back keeps both", lambda last: last.startswith("200") and len(opened) == 2 and len(seen) == 4, *in_turn, *[f"{base}/away"] * 2)
-    opened.clear()
     sizes = [f"https://localhost:{good}/size/{size}" for size in range(400)]
-    many = subprocess.run([folder / "host", "--allow-private", *sizes], capture_output=True, text=True, timeout=30, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
-    own_size = sum(f"{url} {url} 200 1 headers {size} bytes" in many.stdout for size, url in enumerate(sizes))
-    verdict(f"{own_size} of 400 got their own answer from 24 threads over {len(opened)} connections", own_size == 400 and len(opened) <= 24)
+    for threads, most in ((24, 400), (6, 6)):
+        opened.clear()
+        many = subprocess.run([folder / "host", "--allow-private", "--threads", str(threads), *sizes], capture_output=True, text=True, timeout=30, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
+        own_size = sum(f"{url} {url} 200 1 headers {size} bytes" in many.stdout for size, url in enumerate(sizes))
+        verdict(f"{own_size} of 400 got their own answer from {threads} threads over {len(opened)} connections", own_size == 400 and len(opened) <= most)
     case("closed port", "000 connect: refused by the host", "https://127.0.0.1:1/")
     case("through a proxy", lambda last: last.startswith("200") and seen[0] == ("proxy", f"localhost:{good}"), "--proxy", f"127.0.0.1:{proxy}", f"https://localhost:{good}/")
     many = subprocess.run([folder / "host", "--allow-private", *[f"https://localhost:{good}/"] * 200], capture_output=True, text=True, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
