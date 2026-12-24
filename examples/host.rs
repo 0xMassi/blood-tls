@@ -200,7 +200,9 @@ extern "C" fn open(context: *mut c_void, name: *const u8, length: usize, port: u
 }
 
 extern "C" fn close(context: *mut c_void, id: i64) {
-    unsafe { host(context) }.streams[id as usize] = None;
+    if let Some(stream) = unsafe { host(context) }.streams[id as usize].take() {
+        let _ = stream.shutdown(Shutdown::Both);
+    }
 }
 
 extern "C" fn send(context: *mut c_void, id: i64, start: *const u8, length: usize) -> i64 {

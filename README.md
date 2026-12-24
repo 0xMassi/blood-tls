@@ -19,7 +19,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 146 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 148 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
@@ -58,7 +58,7 @@ breaks the client on purpose in 21 ways and checks that the fuzz tests or the ho
 
 On Linux the library is called `libblood_tls.so` and the path is `$ORIGIN`. I have only run it on macOS.
 
-The library exports one function, `blood_tls_fetch`. It never opens a socket. It asks the program that loaded it to open, read, write and close each connection, so DNS, private addresses, proxies and time limits stay in one place on the Rust side. `examples/host.rs` does all of that with nothing but Rust's standard library: it refuses private addresses on every redirect, stops at a total time limit, goes through an HTTP proxy, and runs 24 threads.
+The library exports one function, `blood_tls_fetch`. It never opens a socket. It asks the program that loaded it to open, read, write and close each connection, so DNS, private addresses, proxies and time limits stay in one place on the Rust side. `examples/host.rs` does all of that with nothing but Rust's standard library: it refuses private addresses on every redirect, stops at a total time limit, goes through an HTTP proxy, and runs 24 threads. Another thread can cancel a call: it shuts the socket down, which wakes a read that is waiting. A name lookup and a connect cannot be woken, and each ends at its own limit.
 
 The caller passes the trusted authorities as PEM text, the redirect limit, and any extra request headers. `Authorization` and cookies are dropped when a redirect leaves the site. Other extra headers go along.
 
@@ -66,7 +66,7 @@ If Blood code fails one of its own checks, the call returns 0 with a reason and 
 
     ./test_library.py
 
-builds both halves and runs 26 cases against local servers in about 3 seconds.
+builds both halves and runs 30 cases against local servers in about 3 seconds.
 
 As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
@@ -79,7 +79,7 @@ As a library it checks revocation only when the server staples the answer. The c
 - Certificate chains up to a trusted root: signatures, dates, usage and the site's name
 - Revocation, for every certificate below the root: the answer the server staples, then the authority's list, then a question to its OCSP responder. If none of them settles it, the connection fails, unless the certificate names no source and lives a week or less.
 - HTTP/2 with HPACK, HTTP/1.1, and brotli
-- Cookies, carried from one redirect to the next and forgotten at exit
+- Cookies, carried from one redirect to the next and forgotten at exit. A site cannot set one for a domain that strangers share, such as `co.uk` or `github.io`. The list of those is built in, dated 2026-12-23, and `./suffixes.py public_suffix_list.dat > suffixes.blood` renews it from [the published file](https://publicsuffix.org/list/public_suffix_list.dat).
 - As Chrome, a shorter handshake when a redirect returns to a site it has just left, with the session ticket that site gave
 - As Chrome, one connection for all redirects on the same site: from my connection a hop on httpbin.org takes 107 ms, against 360 ms on a new connection
 - The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser (see below), or of Safari 26.3, tested against recordings of the network code Safari uses
@@ -89,7 +89,6 @@ Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers, hashes and 
 ## What it leaves out
 
 - Certificate Transparency. Browsers refuse a certificate that no public log has seen, and this client does not look.
-- The list of shared domains. A site under `co.uk` can set a cookie for all of `co.uk`, for the length of one run.
 - Older TLS 1.2 ciphers (CBC and RSA key exchange), which it refuses.
 - TLS 1.2 session tickets, which Chrome uses.
 - POST. It sends only GET.
