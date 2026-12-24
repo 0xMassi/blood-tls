@@ -51,7 +51,7 @@ fn old_hello(message: [u8], session: [u8], offered: u64 = 0) -> OldHello fails {
     hello
 }
 
-fn Tls.finish_old(mut t: Tls, move transcript: Vec<u8>, answer: [u8], entropy: blood_tls.hello.Entropy, host: str, trust: blood_tls.x509.Trust, offer: Option<blood_tls.hello.Ticket>) needs { Wire } fails { blood_tls.Failed } {
+fn Tls.finish_old(mut t: Tls, move transcript: Vec<u8>, answer: [u8], entropy: blood_tls.hello.Entropy, host: str, trust: blood_tls.x509.Trust, packed: [u8], offer: Option<blood_tls.hello.Ticket>) needs { Wire } fails { blood_tls.Failed } {
     let hello = old_hello(answer, entropy.session, if offer is .Some(ticket) { ticket.cipher } else { 0 })?
     let hash = hello.suite.hash()
     t.version = .Old
@@ -100,7 +100,7 @@ fn Tls.finish_old(mut t: Tls, move transcript: Vec<u8>, answer: [u8], entropy: b
     let reader = blood_tls.reader.Reader.new(entries, 0)
     let chain: Vec<Vec<u8>> = Vec.new()
     while reader.left() > 0 { chain.push(reader.list(3)?) }
-    let (key, links) = blood_tls.x509.verify_chain(chain, trust, host)?
+    let (key, links) = blood_tls.x509.verify_chain(chain, trust, host, packed)?
     t.links = links
     t.staple = staple
     t.leaf = chain[0].clone()

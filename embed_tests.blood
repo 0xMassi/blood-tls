@@ -7,11 +7,12 @@ test "embed packed authorities come back whole" {
     let packed = pack_roots("${PEM}${BROKEN}${PEM}")
     assert packed.len() == 42
     assert packed[0..32] == std.crypto.sha256(packed[32..42])
-    assert cut_roots(packed)? == [[0x30, 3, 2, 1, 5], [0x30, 3, 2, 1, 5]]
+    check_roots(packed)?
+    assert packed[32..42] == [0x30, 3, 2, 1, 5, 0x30, 3, 2, 1, 5]
     for length in 33..42 {
         if length == 37 { continue }
         let is_refused = try {
-            let _ = cut_roots(packed[0..length])?
+            check_roots(packed[0..length])?
             false
         } catch { Failed { .. } => true }
         assert is_refused

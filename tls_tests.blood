@@ -205,7 +205,19 @@ test "tls server proves it owns its certificate" {
     let others: Vec<Vec<u8>> = [[], broken, blood_tls.testing.unhex(LEAF), namesake]
     assert !is_accepted(certificates, good, 7, "example.com", blood_tls.x509.Trust { roots: others.clone(), now: trust.now })
     others.push(root)
+    let packed: Vec<u8> = blood_tls.testing.unhex(LEAF)
+    for i in 3..5 { packed.push_bytes(others[i]) }
+    let size = others[4].len()
     assert is_accepted(certificates, good, 7, "example.com", blood_tls.x509.Trust { roots: others, now: trust.now })
+    let bare = blood_tls.x509.Trust { roots: [], now: trust.now }
+    let chain: Vec<Vec<u8>> = [blood_tls.testing.unhex(LEAF)]
+    for (length, is_known) in [(packed.len(), true), (packed.len() - 1, false), (packed.len() - size, false)] {
+        let known = try {
+            let _ = blood_tls.x509.verify_chain(chain, bare, "example.com", packed[0..length])?
+            true
+        } catch { blood_tls.Failed { .. } => false }
+        assert known == is_known
+    }
     assert !is_accepted(certificates, good, 7, "example.com", blood_tls.x509.Trust { roots: trust.roots.clone(), now: 0 })
 }
 

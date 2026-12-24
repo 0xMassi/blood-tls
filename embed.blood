@@ -81,14 +81,11 @@ fn pack_roots(pem: str) -> Vec<u8> {
     out
 }
 
-fn cut_roots(packed: [u8]) -> Vec<Vec<u8>> fails { Failed } {
-    let out: Vec<Vec<u8>> = Vec.new()
+fn check_roots(packed: [u8]) fails { Failed } {
     let der = blood_tls.der.Der.new(blood_tls.der.Span { from: std.num.min(DIGEST, packed.len()), to: packed.len() })
     while !der.is_empty() {
-        let root = try { der.next(packed)? } catch { blood_tls.der.Malformed {} => fail Failed { why: "authorities are not from blood_tls_roots" } }
-        out.push(root.whole.of(packed).to_vec())
+        try { let _ = der.next(packed)? } catch { blood_tls.der.Malformed {} => fail Failed { why: "authorities are not from blood_tls_roots" } }
     }
-    out
 }
 
 @export("blood_tls_fetch")
@@ -98,7 +95,8 @@ pub fn blood_tls_fetch(calls: Calls, browser: u32, wants_proofs: u32, limit: u32
             let trip = prepare(browser, wants_proofs != 0, limit.to_u64(), method, url, headers, body)?
             let is_pooled = calls.keep != 0 && calls.take != 0 && !trip.signs_connection()
             if roots.len() > 0 && roots.len() < DIGEST { fail Failed { why: "authorities are not from blood_tls_roots" } }
-            let trust = roots[0..std.num.min(DIGEST, roots.len())].to_vec()
+            let start = std.num.min(DIGEST, roots.len())
+            let trust = roots[0..start].to_vec()
             trust.push_bytes([browser.to_u8(), if wants_proofs != 0 { 1 } else { 0 }])
             let state: Vec<u8> = Vec.filled(if is_pooled { MAX_STATE } else { 0 }, 0u8)
             let may_reuse = is_pooled
@@ -117,7 +115,7 @@ pub fn blood_tls_fetch(calls: Calls, browser: u32, wants_proofs: u32, limit: u32
                     if line is .None { Host.close(calls.close, calls.context, connection) }
                 }
                 if line is .None {
-                    if target.is_secure && trip.trust.roots.is_empty() { trip.trust.roots = cut_roots(roots)? }
+                    if target.is_secure { check_roots(roots)? }
                     if is_pooled && target.is_secure && Host.take(calls.take, calls.context, ticket_key(host, port, trust), mut state) >= 0 { trip.add_ticket(state) }
                     connection = Host.open(calls.open, calls.context, host, port.to_u32())
                     if connection < 0 { fail Failed { why: "connect: refused by the host" } }
@@ -125,7 +123,7 @@ pub fn blood_tls_fetch(calls: Calls, browser: u32, wants_proofs: u32, limit: u32
                 let is_kept = false
                 defer if !is_kept { Host.close(calls.close, calls.context, connection) }
                 steps.push(std.sys.Clock.now())
-                let last = provide { Through(calls, connection), Reporter(calls) } { trip.ride(move target, move steps, mut line)? }
+                let last = provide { Through(calls, connection), Reporter(calls) } { trip.ride(move target, move steps, mut line, roots[start..roots.len()])? }
                 if is_pooled && line is .Some(open) {
                     let rest = provide { Through(calls, connection) } { trip.rest(move open, host, port) }
                     if rest is .Some(bytes) && bytes.len() <= MAX_STATE {

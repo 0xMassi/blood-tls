@@ -83,13 +83,13 @@ priv fn is_text(value: str) -> bool {
     true
 }
 
-pub fn Trip.ride(mut trip: Trip, move target: blood_tls.http.Url, move steps: Vec<u64>, mut line: Option<Line>) -> Option<blood_tls.http.Response> needs { Guide, blood_tls.tls.Wire, std.sys.Clock, std.sys.Random } fails { blood_tls.Failed } {
+pub fn Trip.ride(mut trip: Trip, move target: blood_tls.http.Url, move steps: Vec<u64>, mut line: Option<Line>, packed: [u8] = blood_tls.x509.NONE) -> Option<blood_tls.http.Response> needs { Guide, blood_tls.tls.Wire, std.sys.Clock, std.sys.Random } fails { blood_tls.Failed } {
     let is_reused = line is .Some(_)
     let open = if std.mem.take(mut line) is .Some(kept) {
         steps = Vec.filled(5, std.sys.Clock.now())
         kept
     } else {
-        trip.connect(target, mut steps)?
+        trip.connect(target, packed, mut steps)?
     }
     loop {
         let response = try { ask(trip, mut open.tls, mut open.exchange, target, mut steps)? } catch {
@@ -127,7 +127,7 @@ pub fn Trip.ride(mut trip: Trip, move target: blood_tls.http.Url, move steps: Ve
     }
 }
 
-priv fn Trip.connect(mut trip: Trip, target: blood_tls.http.Url, mut steps: Vec<u64>) -> Line needs { Guide, blood_tls.tls.Wire, std.sys.Clock, std.sys.Random } fails { blood_tls.Failed } {
+priv fn Trip.connect(mut trip: Trip, target: blood_tls.http.Url, packed: [u8], mut steps: Vec<u64>) -> Line needs { Guide, blood_tls.tls.Wire, std.sys.Clock, std.sys.Random } fails { blood_tls.Failed } {
     let until = trip.trust.now + TRUSTED
     let offer: Option<blood_tls.hello.Ticket> = .None
     if trip.take_ticket(target, std.sys.Clock.now()) is .Some(kept) {
@@ -146,7 +146,7 @@ priv fn Trip.connect(mut trip: Trip, target: blood_tls.http.Url, mut steps: Vec<
             kem: blood_tls.mlkem.Secret.new(dice.take(32)?, dice.take(32)?),
             kem_point: dice.take(32)?,
         }
-        blood_tls.tls.Tls.connect(trip.browser, target.host, entropy, trip.trust, offer)?
+        blood_tls.tls.Tls.connect(trip.browser, target.host, entropy, trip.trust, offer, packed)?
     } else {
         blood_tls.tls.Tls.plain()
     }

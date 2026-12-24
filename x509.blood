@@ -19,6 +19,7 @@ priv const PERMITTED: u8 = 0xa0
 priv const EXCLUDED: u8 = 0xa1
 priv const MAX_INTERMEDIATES: u64 = 6
 priv const MAX_SIGNATURES: u64 = 50
+pub const NONE: [u8; 0] = []
 
 pub struct Trust { pub roots: Vec<Vec<u8>>, pub now: i64, pub wants_proofs: bool = false }
 
@@ -77,7 +78,7 @@ pub struct Extensions {
 @derive(Copy)
 pub struct Extension { pub object: blood_tls.der.Span, pub is_critical: bool, pub value: blood_tls.der.Span }
 
-pub fn verify_chain(chain: Vec<Vec<u8>>, trust: Trust, host: str) -> (PublicKey, Vec<Link>) fails { blood_tls.Failed } {
+pub fn verify_chain(chain: Vec<Vec<u8>>, trust: Trust, host: str, packed: [u8] = blood_tls.x509.NONE) -> (PublicKey, Vec<Link>) fails { blood_tls.Failed } {
     if chain.len() == 0 { fail blood_tls.Failed { why: "no certificate" } }
     let leaf = try { parse(chain[0])? } catch {
         blood_tls.der.Malformed {} => fail blood_tls.Failed { why: "malformed certificate" }
@@ -104,17 +105,24 @@ pub fn verify_chain(chain: Vec<Vec<u8>>, trust: Trust, host: str) -> (PublicKey,
         intermediates.push(parsed)
     }
     let roots: Vec<Certificate> = Vec.new()
-    for root in trust.roots {
-        try {
-            let name = read_subject(root)?.of(root)
-            if leaf.issuer.of(leaf.bytes) == name || intermediates.any(|c| c.issuer.of(c.bytes) == name) { roots.push(parse(root)?) }
-        } catch { blood_tls.der.Malformed {} => continue }
+    for root in trust.roots { take_root(root, leaf, intermediates, mut roots) }
+    let rest = blood_tls.der.Der.new(blood_tls.der.Span.all(packed))
+    while !rest.is_empty() {
+        let root = try { rest.next(packed)?.whole } catch { blood_tls.der.Malformed {} => break }
+        take_root(root.of(packed), leaf, intermediates, mut roots)
     }
     let signatures: u64 = 0
     let .Some(links) = reach_root(roots, intermediates, trust.now, leaf, leaf, [], mut signatures) else {
         fail blood_tls.Failed { why: "certificate is not from a trusted authority" }
     }
     (key, links)
+}
+
+priv fn take_root(root: [u8], leaf: Certificate, intermediates: Vec<Certificate>, mut roots: Vec<Certificate>) {
+    try {
+        let name = read_subject(root)?.of(root)
+        if leaf.issuer.of(leaf.bytes) == name || intermediates.any(|c| c.issuer.of(c.bytes) == name) { roots.push(parse(root)?) }
+    } catch { blood_tls.der.Malformed {} => return }
 }
 
 priv fn reach_root(roots: Vec<Certificate>, intermediates: Vec<Certificate>, now: i64, leaf: Certificate, child: Certificate, path: Vec<u64>, mut signatures: u64) -> Option<Vec<Link>> {

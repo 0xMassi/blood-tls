@@ -166,7 +166,7 @@ pub fn Packed.unpack(p: Packed) -> Tls {
     tls
 }
 
-pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_tls.hello.Entropy, trust: blood_tls.x509.Trust, move offer: Option<blood_tls.hello.Ticket> = .None) -> Tls needs { Wire } fails { blood_tls.Failed } {
+pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_tls.hello.Entropy, trust: blood_tls.x509.Trust, move offer: Option<blood_tls.hello.Ticket> = .None, packed: [u8] = blood_tls.x509.NONE) -> Tls needs { Wire } fails { blood_tls.Failed } {
     let tls = Tls.new()
     if browser != .Chrome { offer = .None }
     let transcript = blood_tls.hello.client_hello(browser, host, entropy, .None, offer)
@@ -174,7 +174,7 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
     send_hello(1, transcript)?
     let answer = tls.message([2])?
     if !blood_tls.hello.speaks_tls13(answer)? {
-        tls.finish_old(transcript, answer, entropy, host, trust, offer)?
+        tls.finish_old(transcript, answer, entropy, host, trust, packed, offer)?
         return tls
     }
     tls.version = .New
@@ -235,7 +235,7 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
         transcript.push_bytes(certificates)
         if certificates[0] == 25 { certificates = unpack_certificates(browser, certificates)? }
         let proof = tls.message([15])?
-        let (links, staple, leaf, proofs) = authenticate(certificates, proof, hash.digest(transcript), host, trust)?
+        let (links, staple, leaf, proofs) = authenticate(certificates, proof, hash.digest(transcript), host, trust, packed)?
         tls.links = links
         tls.staple = staple
         tls.leaf = leaf
@@ -547,7 +547,7 @@ fn unpack_certificates(browser: blood_tls.hello.Browser, message: [u8]) -> Vec<u
     out
 }
 
-fn authenticate(certificates: [u8], proof: [u8], seen: [u8], host: str, trust: blood_tls.x509.Trust) -> (Vec<blood_tls.x509.Link>, Option<Vec<u8>>, Vec<u8>, Vec<u8>) fails { blood_tls.Failed } {
+fn authenticate(certificates: [u8], proof: [u8], seen: [u8], host: str, trust: blood_tls.x509.Trust, packed: [u8] = blood_tls.x509.NONE) -> (Vec<blood_tls.x509.Link>, Option<Vec<u8>>, Vec<u8>, Vec<u8>) fails { blood_tls.Failed } {
     let outer = blood_tls.reader.Reader.new(certificates, 4)
     if outer.number(1)? != 0 { fail blood_tls.Failed { why: "wrong certificate context" } }
     let entries = outer.list(3)?
@@ -565,7 +565,7 @@ fn authenticate(certificates: [u8], proof: [u8], seen: [u8], host: str, trust: b
             proofs = sent
         }
     }
-    let (key, links) = blood_tls.x509.verify_chain(chain, trust, host)?
+    let (key, links) = blood_tls.x509.verify_chain(chain, trust, host, packed)?
 
     let last = blood_tls.reader.Reader.new(proof, 4)
     let scheme = last.number(2)?
