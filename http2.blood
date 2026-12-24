@@ -50,6 +50,8 @@ pub struct Exchange {
     pub is_closing: bool,
     pub parting: Vec<u8>,
     buffer: Vec<u8>,
+    open: u64,
+    rest: Vec<u8>,
     received: u64,
     is_greeted: bool,
     decoder: blood_tls.hpack.Decoder,
@@ -93,6 +95,8 @@ pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
         is_closing: false,
         parting: [],
         buffer: [],
+        open: 0,
+        rest: [],
         received: 0,
         is_greeted: false,
         decoder: blood_tls.hpack.Decoder.new(),
@@ -306,25 +310,55 @@ priv fn Exchange.consumed(mut e: Exchange, size: u64, is_live: bool, now: u64, m
 priv fn Exchange.read(mut e: Exchange, part: [u8], mut reply: Vec<u8>) -> Option<blood_tls.http.Response> fails { blood_tls.Failed } {
     e.received += part.len()
     if e.received > 2 * blood_tls.http.MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
-    e.buffer.push_bytes(part)
-    let empty: Vec<u8> = Vec.new()
-    let buffer = std.mem.replace(mut e.buffer, move empty)
+    if e.rest.len() > 0 {
+        let held = std.mem.take(mut e.rest)
+        let response = e.scan(held, mut reply)?
+        if response is .Some(_) {
+            e.rest.push_bytes(part)
+            return response
+        }
+    }
+    e.scan(part, mut reply)?
+}
+
+priv fn Exchange.scan(mut e: Exchange, part: [u8], mut reply: Vec<u8>) -> Option<blood_tls.http.Response> fails { blood_tls.Failed } {
     let at: u64 = 0
-    while buffer.len() - at >= 9 {
-        let length = blood_tls.number(buffer[at..at + 3])
-        if length > MAX_FRAME { fail blood_tls.Failed { why: "frame too long" } }
-        let end = at + 9 + length
-        if buffer.len() < end { break }
-        let stream = blood_tls.number(buffer[at + 5..at + 9]) & 0x7fffffff
-        let is_done = e.frame(buffer[at + 3], buffer[at + 4], stream, buffer[at + 9..end], mut reply)?
-        at = end
+    while at < part.len() {
+        if e.open == 0 {
+            let missing: u64 = 9
+            if e.buffer.len() >= 9 { missing += blood_tls.number(e.buffer[0..3]) }
+            let end = std.num.min(part.len(), at + missing - e.buffer.len())
+            e.buffer.push_bytes(part[at..end])
+            at = end
+            if e.buffer.len() < 9 { break }
+            let length = blood_tls.number(e.buffer[0..3])
+            if length > MAX_FRAME { fail blood_tls.Failed { why: "frame too long" } }
+            if e.buffer[3] == DATA && e.buffer[4] & PADDED == 0 { e.open = length }
+            if e.open > 0 || e.buffer.len() < 9 + length { continue }
+        }
+        let head = std.mem.take(mut e.buffer)
+        let stream = blood_tls.number(head[5..9]) & 0x7fffffff
+        let is_done = false
+        if e.open > 0 {
+            let end = std.num.min(part.len(), at + e.open)
+            e.open -= end - at
+            is_done = e.frame(DATA, if e.open == 0 { head[4] } else { 0 }, stream, part[at..end], mut reply)?
+            at = end
+            if e.open > 0 {
+                e.buffer = head
+                continue
+            }
+        } else {
+            is_done = e.frame(head[3], head[4], stream, head[9..head.len()], mut reply)?
+        }
+        head.clear()
+        e.buffer = head
         if is_done {
-            e.buffer.push_bytes(buffer[at..buffer.len()])
+            e.rest.push_bytes(part[at..part.len()])
             e.is_done = true
             return .Some(e.finish()?)
         }
     }
-    e.buffer.push_bytes(buffer[at..buffer.len()])
     .None
 }
 
