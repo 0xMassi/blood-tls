@@ -19,7 +19,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 114 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 145 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
@@ -29,6 +29,26 @@ runs 96 more cases against real OpenSSL servers: TLS 1.2 and 1.3, bad chains, re
     reliability/wycheproof.py WYCHEPROOF_FOLDER
 
 runs the cryptography against 40 files of Wycheproof, 10,364 cases built to catch the usual mistakes, in a few seconds. On 2026-12-24 there were no wrong accepts, no wrong refusals and no crashes. 281 cases were not run, because the client never asks for them (AES-192, SHA-1 signatures, nonces that are not 96 bits). To check the runner itself I removed six checks from the client one at a time, such as the AES tag and the test that a point is on its curve, and it caught all six.
+
+    cd reliability/hostile && go build -o hostile . && ./hostile blood=PATH_TO_BLOOD_TLS
+
+serves 79 answers from a server that misbehaves or is merely unusual, and checks that the client accepts the honest ones, refuses the others, and ends within 8 seconds and 256 MB. On 2026-12-24:
+
+| of 79 cases | Blood | Rust twin | reqwest | curl | Go net/http |
+|---|---|---|---|---|---|
+| right | 76 | 54 | 66 | 64 | 66 |
+| accepts what it should refuse | 0 | 17 | 4 | 9 | 5 |
+| refuses what it should accept | 0 | 3 | 0 | 0 | 0 |
+| never ends | 3 | 4 | 6 | 4 | 6 |
+| over 256 MB | 0 | 0 | 3 | 0 | 0 |
+| crashes | 0 | 1 | 0 | 0 | 0 |
+| does not apply | 0 | 0 | 0 | 2 | 2 |
+
+Read that table with care. I wrote the cases and then fixed Blood until it passed them: the version before got 53 right. The others ran with their defaults, and reqwest, Go and curl leave time limits to their caller. The three cases Blood still fails are a server that sends one byte a second, endless session tickets, and endless empty records.
+
+    reliability/breaks.py 1000
+
+breaks the client on purpose in 21 ways and checks that the fuzz tests or the hostile server notice. They catch all 21, in about 40 seconds.
 
 ## Use it from Rust
 
@@ -115,6 +135,8 @@ The large table is from before the new public-key code. After it, on a busier ma
 | P-384 make key, us | 117 | 30.4 | 206 | 74.1 | 75.3 | 207 |
 
 The handshake rows differ by less than their own spread, so they show no winner.
+
+The whole command used to wait for the disk after it saved the page. It no longer does: 13.95 ms before and 5.08 after for a 20 KB page, medians of 100 alternating runs, new public-key code in both.
 
     bench/scoreboard.py
 
