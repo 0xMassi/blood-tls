@@ -129,7 +129,7 @@ def run(command, seconds, **options):
 
 
 def main():
-    count = sys.argv[1] if len(sys.argv) > 1 else "500"
+    count = sys.argv[1] if len(sys.argv) > 1 else "1000"
     wanted = re.compile(sys.argv[2] if len(sys.argv) > 2 else "")
     with tempfile.TemporaryDirectory() as work:
         judge = pathlib.Path(work) / "judge"
