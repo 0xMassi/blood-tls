@@ -1,0 +1,133 @@
+namespace blood_tls.cipher
+
+priv fn nonce(text: str) -> [u8; 12] {
+    let out: [u8; 12] = [0; 12]
+    let _ = std.slice.copy_bytes(mut out, blood_tls.testing.unhex(text))
+    out
+}
+
+priv fn agrees(cipher: Cipher, iv: str, extra: str, plain: str, sealed: str) -> bool {
+    let content = blood_tls.testing.unhex(plain)
+    let out: Vec<u8> = []
+    cipher.seal(nonce(iv), blood_tls.testing.unhex(extra), content, [], mut out)
+    let opened: Vec<u8> = []
+    blood_tls.hex(out) == sealed && cipher.open(nonce(iv), blood_tls.testing.unhex(extra), out, mut opened) && opened == content
+}
+
+priv fn refuses_changes(cipher: Cipher) -> bool {
+    let kept: Vec<u8> = [1, 2, 3]
+    for length in [0u64, 1, 15, 16, 17, 64, 65, 127, 128, 129, 300, 16385] {
+        let plain = blood_tls.testing.counting(3, length)
+        let sealed: Vec<u8> = []
+        cipher.seal([9; 12], "extra", plain, [], mut sealed)
+        let out = kept.clone()
+        let step = if length > 300 { 997u64 } else { 1u64 }
+        let at: u64 = 0
+        while at < sealed.len() {
+            sealed[at] ^= 128
+            if cipher.open([9; 12], "extra", sealed, mut out) || out != kept { return false }
+            sealed[at] ^= 128
+            at += step
+        }
+        for i in 0..16 {
+            sealed[length + i] ^= 1
+            if cipher.open([9; 12], "extra", sealed, mut out) || out != kept { return false }
+            sealed[length + i] ^= 1
+        }
+        if cipher.open([9; 12], "extrb", sealed, mut out) || out != kept { return false }
+        if cipher.open([8; 12], "extra", sealed, mut out) || out != kept { return false }
+        if cipher.open([9; 12], "extra", sealed[0..sealed.len() - 1], mut out) || out != kept { return false }
+        if cipher.open([9; 12], "extra", sealed[0..15], mut out) || out != kept { return false }
+        if !cipher.open([9; 12], "extra", sealed, mut out) || out[0..3] != kept || out[3..out.len()] != plain { return false }
+    }
+    true
+}
+
+priv fn joins_the_last_part(cipher: Cipher) -> bool {
+    for length in 0..300 {
+        let plain = blood_tls.testing.counting(5, length + 1)
+        let whole: Vec<u8> = [7]
+        let parts: Vec<u8> = [7]
+        cipher.seal([2; 12], "extra", plain, [], mut whole)
+        cipher.seal([2; 12], "extra", plain[0..length], plain[length..length + 1], mut parts)
+        if whole != parts { return false }
+    }
+    true
+}
+
+test "cipher aes gcm refuses changes and leaves the output alone" {
+    assert refuses_changes(Cipher.aes_gcm(blood_tls.testing.repeated(7, 16)))
+    assert refuses_changes(Cipher.aes_gcm(blood_tls.testing.repeated(7, 32)))
+}
+
+test "cipher chacha20 poly1305 refuses changes and leaves the output alone" {
+    assert refuses_changes(Cipher.chacha20_poly1305(blood_tls.testing.repeated(7, 32)))
+}
+
+test "cipher seals the last part as if it were joined" {
+    assert joins_the_last_part(Cipher.aes_gcm(blood_tls.testing.repeated(7, 16)))
+    assert joins_the_last_part(Cipher.aes_gcm(blood_tls.testing.repeated(7, 32)))
+    assert joins_the_last_part(Cipher.chacha20_poly1305(blood_tls.testing.repeated(7, 32)))
+}
+
+test "cipher aes gcm specification cases" {
+    let zeros = "00000000000000000000000000000000"
+    assert agrees(Cipher.aes_gcm(blood_tls.testing.unhex(zeros)), "000000000000000000000000", "", "", "58e2fccefa7e3061367f1d57a4e7455a")
+    let half = "feffe9928665731c6d6a8f9467308308"
+    let extra = "feedfacedeadbeeffeedfacedeadbeefabaddad2"
+    let plain = "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39"
+    assert agrees(Cipher.aes_gcm(blood_tls.testing.unhex(half)), "cafebabefacedbaddecaf888", extra, plain, "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e0915bc94fbc3221a5db94fae95ae7121a47")
+    assert agrees(Cipher.aes_gcm(blood_tls.testing.unhex("${half}${half}")), "cafebabefacedbaddecaf888", extra, plain, "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b")
+}
+
+test "cipher chacha20 poly1305 rfc 8439" {
+    let plain = blood_tls.hex("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
+    assert agrees(Cipher.chacha20_poly1305(blood_tls.testing.counting(0x80, 32)), "070000004041424344454647", "50515253c0c1c2c3c4c5c6c7", plain, "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691")
+}
+
+test "cipher chacha20 poly1305 every length to 200" {
+    let cipher = Cipher.chacha20_poly1305(blood_tls.testing.counting(0x80, 32))
+    let all: Vec<u8> = []
+    for n in 0..201 { cipher.seal([n.to_u8(); 12], blood_tls.testing.counting(1, n % 37), blood_tls.testing.counting(n.to_u8(), n), [], mut all) }
+    assert blood_tls.hex(std.crypto.sha256(all)) == "202493592ae773193e350d130d6f0dc1b0e9a3b139eefb39ed41ed3544a9dc2b"
+}
+
+test "cipher chacha20 rfc 8439" {
+    let key: [u8; 32] = [0; 32]
+    let _ = std.slice.copy_bytes(mut key, blood_tls.testing.counting(0, 32))
+    let block: [u8; 64] = [0; 64]
+    std.crypto.chacha20_block(key, 1, nonce("000000090000004a00000000"), mut block)
+    assert blood_tls.hex(block) == "10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e"
+    let out: [u8; 114] = [0; 114]
+    std.crypto.chacha20_xor_into(key, 1, nonce("000000000000004a00000000"), "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.", mut out)?
+    assert blood_tls.hex(out) == "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d"
+}
+
+priv fn mac(key: [u8], message: [u8]) -> str {
+    let kept: [u8; 32] = [0; 32]
+    let _ = std.slice.copy_bytes(mut kept, key)
+    let out: [u8; 16] = [0; 16]
+    std.crypto.poly1305_mac(kept, message, mut out)
+    blood_tls.hex(out)
+}
+
+priv fn mac_of(r: str, pad: str, message: str) -> str { mac(blood_tls.testing.unhex("${r}${pad}"), blood_tls.testing.unhex(message)) }
+
+test "cipher poly1305 rfc 8439" {
+    assert mac(blood_tls.testing.unhex("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b"), "Cryptographic Forum Research Group") == "a8061dc1305136c6c22b8baf0c0127a9"
+    let zero = "00000000000000000000000000000000"
+    let one = "01000000000000000000000000000000"
+    let two = "02000000000000000000000000000000"
+    let full = "ffffffffffffffffffffffffffffffff"
+    assert mac_of(two, zero, full) == "03000000000000000000000000000000"
+    assert mac_of(two, full, two) == "03000000000000000000000000000000"
+    assert mac_of(one, zero, "${full}f0ffffffffffffffffffffffffffffff11000000000000000000000000000000") == "05000000000000000000000000000000"
+    assert mac_of(one, zero, "${full}fbfefefefefefefefefefefefefefefe01010101010101010101010101010101") == zero
+    assert mac_of(two, zero, "fdffffffffffffffffffffffffffffff") == "faffffffffffffffffffffffffffffff"
+}
+
+test "cipher poly1305 largest key and message" {
+    let all: Vec<u8> = []
+    for n in 0..131 { all.push_bytes(blood_tls.testing.unhex(mac(blood_tls.testing.repeated(255, 32), blood_tls.testing.repeated(255, n)))) }
+    assert blood_tls.hex(std.crypto.sha256(all)) == "40517a25ffaed5763c3f2fd89936c732e07cb094249626c435e557750c7ccb57"
+}

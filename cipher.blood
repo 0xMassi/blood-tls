@@ -1,0 +1,46 @@
+namespace blood_tls.cipher
+
+pub enum Cipher { AesGcm(std.crypto.AesGcmKey), ChaCha20Poly1305([u8; 32]) }
+
+pub fn Cipher.aes_gcm(key: [u8]) -> Cipher {
+    let schedule = std.crypto.AesGcmKey.wipe_blank()
+    let is_ready = try {
+        schedule.init_in_place(key)?
+        true
+    } catch { _ => false }
+    assert is_ready
+    .AesGcm(schedule)
+}
+
+pub fn Cipher.chacha20_poly1305(key: [u8]) -> Cipher {
+    assert key.len() == 32
+    let kept: [u8; 32] = [0; 32]
+    let _ = std.slice.copy_bytes(mut kept, key)
+    .ChaCha20Poly1305(kept)
+}
+
+pub fn Cipher.seal(c: Cipher, nonce: [u8; 12], extra: [u8], content: [u8], last: [u8], mut out: Vec<u8>) {
+    let sealed = std.bytes.Bytes.from_vec(std.mem.take(mut out))
+    let is_sealed = try {
+        match c {
+            .AesGcm(key) => key.seal_spans(nonce, extra, content, [], last, mut sealed)?
+            .ChaCha20Poly1305(key) => std.crypto.chacha20_poly1305_seal_spans(key, nonce, extra, content, [], last, mut sealed)?
+        }
+        true
+    } catch { _ => false }
+    assert is_sealed
+    out = sealed.into_vec()
+}
+
+pub fn Cipher.open(c: Cipher, nonce: [u8; 12], extra: [u8], sealed: [u8], mut out: Vec<u8>) -> bool {
+    let opened = std.bytes.Bytes.from_vec(std.mem.take(mut out))
+    let is_ours = try {
+        match c {
+            .AesGcm(key) => key.open(nonce, extra, sealed, mut opened)?
+            .ChaCha20Poly1305(key) => std.crypto.chacha20_poly1305_open(key, nonce, extra, sealed, mut opened)?
+        }
+        true
+    } catch { _ => false }
+    out = opened.into_vec()
+    is_ours
+}
