@@ -1,0 +1,108 @@
+namespace blood_tls.timing
+
+priv const NAMES: [str; 8] = [
+    "X25519 public key", "X25519 shared secret", "P-256 public key", "P-256 shared secret", "P-384 public key",
+    "P-384 shared secret", "ML-KEM-768 open, any key", "ML-KEM-768 open, forged or not",
+]
+priv const KEPT: [u64; 4] = [100, 95, 75, 50]
+priv const LIMIT: f64 = 4.5
+
+struct Inputs {
+    secret: Vec<u8>,
+    kem: blood_tls.mlkem.Secret,
+    sealed: [u8; 1088],
+    peer: [u8; 32],
+    peer256: [u8; 65],
+    peer384: Vec<u8>,
+}
+
+@inline(never)
+priv fn work(which: u64, s: Inputs) -> bool {
+    match which {
+        0 => blood_tls.x25519.public_key(s.secret[0..32])[0].black_box() == 0
+        1 => blood_tls.x25519.shared_secret(s.secret[0..32], s.peer).is_some()
+        2 => blood_tls.p256.public_key(s.secret[0..32])[0].black_box() == 0
+        3 => blood_tls.p256.shared_secret(s.secret[0..32], s.peer256).is_some()
+        4 => blood_tls.ecdsa.public_key(.P384, s.secret).is_some()
+        5 => blood_tls.ecdsa.shared_secret(.P384, s.secret, s.peer384).is_some()
+        _ => s.kem.open(s.sealed).is_some()
+    }
+}
+
+priv fn measure(which: u64, mut s: Inputs, count: u64, mut dice: std.crypto.Shake256) -> [Vec<u64>; 2] {
+    let fixed: [u8; 48] = [0; 48]
+    fixed[31] = 1
+    fixed[47] = 1
+    let good = s.sealed
+    let times: [Vec<u64>; 2] = [Vec.new(), Vec.new()]
+    for _ in 0..count {
+        let roll: [u8; 51] = [0; 51]
+        dice.squeeze(mut roll)
+        let side = roll[48] & 1
+        for i in 0..48 { s.secret[i] = std.crypto.ct_select_u8(side, roll[i], fixed[i]) }
+        if which == 6 { s.kem = blood_tls.mlkem.Secret.new(s.secret[0..32], s.secret[0..32]) }
+        if which == 7 {
+            s.sealed = good
+            s.sealed[(roll[49].to_u64() * 256 + roll[50].to_u64()) % 1088] ^= side
+        }
+        let start = std.perf.now_ns()
+        let _ = work(which, s).black_box()
+        times[side.to_u64()].push(std.perf.now_ns() - start)
+    }
+    s.sealed = good
+    times
+}
+
+priv fn mean(times: [u64], most: u64) -> (f64, f64) {
+    let (count, sum, squares) = (0.0f64, 0.0f64, 0.0f64)
+    for time in times {
+        if time <= most {
+            let value = time.to_f64()
+            count += 1.0
+            sum += value
+            squares += value * value
+        }
+    }
+    let average = sum / count
+    (average, (squares / count - average * average) / count)
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let dice = std.crypto.Shake256.new()
+    dice.update(std.sys.Random.bytes(32)?)
+    let kem = blood_tls.mlkem.Secret.new(blood_tls.testing.repeated(1, 32), blood_tls.testing.repeated(2, 32))
+    let message = blood_tls.testing.repeated(3, 32)
+    let bound = message.clone()
+    bound.push_bytes(kem.digest)
+    let sealed = kem.seal(message, std.crypto.sha3_512(bound)[32..64])
+    let s = Inputs {
+        secret: blood_tls.testing.repeated(0, 48),
+        kem,
+        sealed,
+        peer: blood_tls.x25519.public_key(blood_tls.testing.repeated(4, 32)),
+        peer256: blood_tls.p256.public_key(blood_tls.testing.repeated(4, 32)),
+        peer384: blood_tls.ecdsa.public_key(.P384, blood_tls.testing.repeated(4, 48)) ?? [],
+    }
+    std.sys.Stdio.write_out("| secret | fixed, ns | random, ns | t, all | t, fastest 95% | 75% | 50% |\n|---|---|---|---|---|---|---|\n")?
+    let leaks: u8 = 0
+    for which in 0..NAMES.len() {
+        let _ = measure(which, mut s, 500, mut dice)
+        let times = measure(which, mut s, 20000, mut dice)
+        let sorted = times[0].clone()
+        sorted.append_copy(times[1])
+        sorted.sort()
+        let (fixed, _) = mean(times[0], std.u64.MAX)
+        let (random, _) = mean(times[1], std.u64.MAX)
+        let line = "| ${NAMES[which]} | ${std.text.fmt_f64_fixed(fixed, 0)} | ${std.text.fmt_f64_fixed(random, 0)} |"
+        for kept in KEPT {
+            let most = sorted[sorted.len() * kept / 100 - 1]
+            let (left, left_error) = mean(times[0], most)
+            let (right, right_error) = mean(times[1], most)
+            let t = (left - right) / (left_error + right_error).sqrt()
+            if t.abs() > LIMIT { leaks = 1 }
+            line.push(" ${std.text.fmt_f64_fixed(t, 1)} |")
+        }
+        std.sys.Stdio.write_out("${line}\n")?
+    }
+    leaks
+}
