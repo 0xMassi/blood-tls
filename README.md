@@ -39,7 +39,7 @@ If Blood code fails one of its own checks, the call returns 0 with a reason and 
 
     ./test_library.py
 
-builds both halves and runs 25 cases against local servers in about 3 seconds.
+builds both halves and runs 24 cases against local servers in about 3 seconds.
 
 As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
@@ -78,6 +78,8 @@ I have not checked the cryptography for timing leaks. The P-384 key exchange cer
 
 builds both clients, runs everything below in about a minute, and writes each measurement to `bench/results.csv`. Values are medians. I ran it five times while the client grew, and the handshake and download numbers moved by 5% or less. A sixth run, after TLS 1.2 and the library went in, gave 1.12 ms, 142 MB/s and 246 MB/s, and a binary of 1235 KB.
 
+On 2026-12-24 I moved from Blood 0.0.20 to 0.0.22, after building the same source with both and alternating their runs. ChaCha20 downloads went from 227 to 259 MB/s and AES ones from 126 to 135 (9 runs each). Handshakes (100 runs) and the cryptography below (5 runs) stayed within 2%, apart from X25519, which got 5% faster. The binary grew from 1235 to 1251 KB. The machine was busier than the day before, so compare those numbers only with each other.
+
 Blood checks integer overflow in release builds. Rust with `-O` does not, so the second Rust column adds `-C overflow-checks=on`, the setting Blood's own guide recommends for comparisons.
 
 ### Whole client, on one machine
@@ -113,7 +115,7 @@ Each client checks two ECDSA signatures in that handshake. With timers around ea
 
 Both sides are plain portable code. Neither uses the CPU's AES or SHA instructions, which production TLS libraries do.
 
-One known difference in the source: Rust multiplies big numbers through `u128`, which Blood does not have, so the Blood version carries by hand. I suspect that and Blood's allocator explain its lead on RSA and ECDSA, but I have not tested either guess. I have not found out why Rust is slower on the two hashes. Building Rust with one codegen unit or for the native CPU did not close the gap.
+One known difference in the source: Rust multiplies big numbers through `u128`. Blood has no `u128`, so it multiplies with `std.u64.mul_wide` and adds the carries itself. I suspect that and Blood's allocator explain its lead on RSA and ECDSA, but I have not tested either guess. I have not found out why Rust is slower on the two hashes. Building Rust with one codegen unit or for the native CPU did not close the gap.
 
 ### Real sites, ms, Rust / Blood (10 runs each, alternating, home connection)
 
@@ -173,9 +175,9 @@ leboncoin opened earlier the same day for both clients as Chrome and for the Rus
 
 tls.peet.ws reports the same JA4, peetprint and HTTP/2 fingerprint for the Rust and Blood clients, in both profiles. rattle-tls recorded the Chrome ones (JA4 `t13d1517h2_8daaf6152771_cb7bf5808d99`) from a real Chrome 158.
 
-## Notes on Blood 0.0.20
+## Notes on Blood
 
-- The compiler wires system services such as stdout into the package's declared entry only. A second program in the same package passes `blood check`, then `blood build` stops with `unsupported generics`. `bench/compare.py` works around it by building a copy with a different entry.
+- Blood 0.0.20 refused to build a second program in the same package that uses a system service such as stdout: `blood check` passed and `blood build` stopped with `unsupported generics`. Blood 0.0.22 builds it. `bench/compare.py` still builds a copy with a different entry.
 - The overflow checks caught a real bug here. A certificate message shorter than its header made a length go negative, and the program stopped instead of reading on.
 
 ## License
