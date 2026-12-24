@@ -26,12 +26,12 @@ fn read_pem(text: str) -> Vec<Vec<u8>> {
     let current = ""
     let is_inside = false
     for line in std.text.split_views(text, "\n") {
-        let line = line.trim()
+        let line = line.trim_view()
         if line == "-----BEGIN CERTIFICATE-----" {
-            current = ""
+            current.clear()
             is_inside = true
         } else if line == "-----END CERTIFICATE-----" {
-            if is_inside && decode_base64(current) is .Some(bytes) { out.push(bytes) }
+            if is_inside && decode(current) is .Some(bytes) { out.push(bytes) }
             is_inside = false
         } else if is_inside {
             current.push(line)
@@ -40,36 +40,6 @@ fn read_pem(text: str) -> Vec<Vec<u8>> {
     out
 }
 
-fn decode_base64(text: str) -> Option<Vec<u8>> {
-    let out: Vec<u8> = Vec.with_capacity(text.len() / 4 * 3)
-    let bits: u32 = 0
-    let count: u32 = 0
-    let one: u32 = 1
-    let end = text.len()
-    while end > 0 && text.byte(end - 1) == 61 { end -= 1 }
-    for i in 0..end {
-        let byte = text.byte(i)
-        let value: u8 = 0
-        if byte >= 65 && byte <= 90 {
-            value = byte - 65
-        } else if byte >= 97 && byte <= 122 {
-            value = byte - 71
-        } else if byte >= 48 && byte <= 57 {
-            value = byte + 4
-        } else if byte == 43 {
-            value = 62
-        } else if byte == 47 {
-            value = 63
-        } else {
-            return .None
-        }
-        bits = (bits << 6) | value.to_u32()
-        count += 6
-        if count >= 8 {
-            count -= 8
-            out.push((bits >> count).to_u8())
-            bits &= (one << count) - 1
-        }
-    }
-    .Some(out)
+priv fn decode(text: str) -> Option<Vec<u8>> {
+    try { .Some(std.enc.base64_decode_vec_with(text, .Standard, .Lenient)?) } catch { std.Malformed { .. } => .None }
 }
