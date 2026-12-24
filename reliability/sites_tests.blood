@@ -1,0 +1,46 @@
+namespace blood_tls.cookies
+
+priv const PARTS: [str; 16] = ["com", "co", "uk", "jp", "kobe", "city", "ck", "www", "github", "io", "a", "b", "Shop", "CO", "ac", "x-y"]
+
+priv fn some_host(mut t: std.Tape) -> str {
+    let out = PARTS[t.pick(16)]
+    for _ in 0..t.pick(4) { out = "${PARTS[t.pick(16)]}.${out}" }
+    out
+}
+
+test "sites keep strangers apart natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let host = some_host(mut t)
+    let own = site(host)
+    assert is_within(std.text.ascii_lower_str(host), own)
+    assert site(own) == own
+    assert site("x9q.${host}") == if is_shared_suffix(host) || is_shared_suffix("x9q.${host}") { "x9q.${std.text.ascii_lower_str(host)}" } else { own }
+    assert site("${host}.") == "${own}."
+}
+
+test "sites never share cookies natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let host = std.text.ascii_lower_str(some_host(mut t))
+    let other = std.text.ascii_lower_str(if t.pick(2) == 0 { some_host(mut t) } else { "${PARTS[t.pick(16)]}.${host}" })
+    let dot = ["", "."][t.pick(2)]
+    let whole = "${host}${dot}"
+    let labels = std.text.split(whole, ".")
+    let from = t.pick(labels.len())
+    let domain = ""
+    for i in from..labels.len() { domain = if i == from { labels[i].clone() } else { "${domain}.${labels[i]}" } }
+    let kept = Jar.new()
+    kept.keep("a=1; Path=/; Domain=${["", "."][t.pick(2)]}${domain}", whole, "/", 0)
+    let stranger = "${other}${dot}"
+    if kept.header(stranger, "/") != "" { assert stranger == whole || is_same_site(host, other) || is_shared_suffix("x9q.${host}") }
+}
+
+test "sites with shared names below them take no cookies from there" {
+    for (host, domain, other) in [
+        ("bank.c.kobe.jp", "kobe.jp", "shop.d.kobe.jp"), ("city.kobe.jp", "kobe.jp", "shop.d.kobe.jp"), ("bank.co.uk.", "co.uk.", "shop.co.uk."),
+        ("a.b.elb.amazonaws.com", "elb.amazonaws.com", "c.d.elb.amazonaws.com"),
+    ] {
+        let kept = Jar.new()
+        kept.keep("a=1; Path=/; Domain=${domain}", host, "/", 0)
+        assert kept.header(other, "/") == ""
+    }
+}
