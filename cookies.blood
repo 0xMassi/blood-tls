@@ -54,6 +54,7 @@ pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64, is_secure
     let prefix = std.text.ascii_lower_str(cookie.name)
     if prefix.starts_with("__secure-") && !cookie.is_secure { return }
     if prefix.starts_with("__host-") && (!cookie.is_secure || !is_rooted || has_domain) { return }
+    if !is_secure && j.cookies.any({ old => old.is_secure && old.name == cookie.name && is_below(cookie.path, old.path) && (is_within(old.domain, cookie.domain) || is_within(cookie.domain, old.domain)) }) { return }
     for i in 0..j.cookies.len() {
         let old = j.cookies[i]
         if old.name == cookie.name && old.domain == cookie.domain && old.path == cookie.path {

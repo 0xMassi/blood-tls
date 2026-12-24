@@ -126,3 +126,18 @@ test "cookies with a prefix keep its promise" {
         assert (jar.header("a.b", "/") != "") == is_kept
     }
 }
+
+test "cookies from plain http do not cover a secure one" {
+    for (line, host, path, is_kept) in [
+        ("id=evil", "www.shop.com", "/in/x", false),
+        ("id=evil; Domain=shop.com; Path=/in/deep", "x.shop.com", "/", false),
+        ("id=evil", "shop.com", "/out/x", true),
+        ("id=evil", "other.com", "/in/x", true),
+        ("other=1", "www.shop.com", "/in/x", true),
+    ] {
+        let jar = Jar.new()
+        jar.keep("id=good; Secure; Domain=shop.com; Path=/in", "shop.com", "/", NOW)
+        jar.keep(line, host, path, NOW, false)
+        assert (jar.cookies.len() == 2) == is_kept
+    }
+}
