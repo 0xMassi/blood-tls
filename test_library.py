@@ -59,7 +59,7 @@ def frame(kind, flags, stream, body):
     return len(body).to_bytes(3, "big") + bytes([kind, flags]) + stream.to_bytes(4, "big") + body
 
 
-def answer_two(connection, _):
+def answer_two(connection, port, refusal=b""):
     data = b""
 
     def take(count):
@@ -79,6 +79,9 @@ def answer_two(connection, _):
         head = take(9)
         body = take(int.from_bytes(head[:3], "big"))
         kind, flags, stream = head[3], head[4], int.from_bytes(head[5:], "big")
+        if kind == 1 and stream > 1 and refusal and [at for at, _ in opened].count(port) == 1:
+            connection.sendall(refusal)
+            return
         if kind == 1:
             bodies[stream] = b""
             blocks = body
@@ -90,6 +93,10 @@ def answer_two(connection, _):
         if kind in (0, 1) and flags & 1:
             seen.append((stream, blocks, bodies[stream]))
             connection.sendall(frame(1, 5, stream, b"\x88"))
+
+
+def refuse(kind, stream, body):
+    return lambda connection, port: answer_two(connection, port, frame(kind, 0, stream, body))
 
 
 def copy(source, target):
@@ -293,6 +300,13 @@ with tempfile.TemporaryDirectory() as folder:
         polite = f"{scheme}://localhost:{port}/"
         case(f"GET is sent again when the server says goodbye instead, {scheme}", lambda last: last.startswith("200") and len(opened) == 2, *in_turn, f"{polite}polite", polite)
         case(f"POST is not, {scheme}", lambda last: last.startswith("000") and len(opened) == 1, *in_turn, f"{polite}polite", *form, polite)
+    for name, kind, stream, body in (("REFUSED_STREAM", 3, 3, (7).to_bytes(4, "big")), ("GOAWAY below it", 7, 0, (1).to_bytes(4, "big") + bytes(4))):
+        for method in ("GET", "POST"):
+            address = f"https://localhost:{serve(refuse(kind, stream, body), contexts[3])}/"
+            case(f"{method} is sent again after {name}", lambda last: last.startswith("200") and len(opened) == 2, *in_turn, address, "-X", method, address)
+    for name, kind, stream, body in (("another reset", 3, 3, (2).to_bytes(4, "big")), ("GOAWAY that counts it", 7, 0, (3).to_bytes(4, "big") + bytes(4))):
+        address = f"https://localhost:{serve(refuse(kind, stream, body), contexts[3])}/"
+        case(f"POST is not sent again after {name}", lambda last: last.startswith("000") and len(opened) == 1, *in_turn, address, "-X", "POST", address)
     case("a GET cut off in its answer is not sent again", lambda last: last.startswith("000") and opened == [fresh], *in_turn, page, f"{page}cut")
     case("a connection with bytes left over is not kept", used(fresh, resumed), *in_turn, f"{page}extra", page)
     for scheme, count in (("Negotiate", 2), ("ntlm", 2), ("Bearer", 1)):

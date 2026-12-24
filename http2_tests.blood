@@ -500,3 +500,20 @@ test "http2 posts are what browsers sent" {
         if size == 0 { assert sent.len() == 1 } else { assert uploaded(sent[1]) == (split, true) }
     }
 }
+test "http2 only a request the server never read is refused" {
+    let answered = ok("", "")
+    for (item, is_refused) in [
+        (frame(RESET, 0, 1, [0, 0, 0, 7]), true),
+        (frame(RESET, 0, 1, [0, 0, 0, 2]), false),
+        (frame(GO_AWAY, 0, 0, [0, 0, 0, 0, 0, 0, 0, 0]), true),
+        (frame(GO_AWAY, 0, 0, [0, 0, 0, 1, 0, 0, 0, 2]), false),
+    ] {
+        for is_answered in [false, true] {
+            let exchange = asked(.Chrome)
+            let reply: Vec<u8> = Vec.new()
+            let input = if is_answered { frames([frame(HEADERS, END_HEADERS, 1, answered), item.clone()]) } else { frames([item.clone()]) }
+            assert attempt(mut exchange, input, mut reply) == .None
+            assert exchange.is_refused == (is_refused && !is_answered)
+        }
+    }
+}

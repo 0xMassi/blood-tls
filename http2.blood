@@ -53,6 +53,7 @@ pub struct Exchange {
     stream: u64,
     is_done: bool,
     pub is_closing: bool,
+    pub is_refused: bool,
     pub parting: Vec<u8>,
     buffer: Vec<u8>,
     open: u64,
@@ -102,6 +103,7 @@ pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
         stream: 0,
         is_done: false,
         is_closing: false,
+        is_refused: false,
         parting: [],
         buffer: [],
         open: 0,
@@ -434,6 +436,7 @@ priv fn Exchange.frame(mut e: Exchange, kind: u8, flags: u8, stream: u64, body: 
     }
     if kind == RESET {
         if is_stale { return false }
+        e.is_refused = e.status == 0 && body == [0, 0, 0, 7]
         fail blood_tls.Failed { why: "server gave up on the request" }
     }
     if kind == PUSH { fail blood_tls.Failed { why: "server pushed, though told not to" } }
@@ -473,6 +476,7 @@ priv fn Exchange.frame(mut e: Exchange, kind: u8, flags: u8, stream: u64, body: 
     } else if kind == GO_AWAY {
         if body.len() < 8 { fail malformed() }
         let last = blood_tls.number(body[0..4]) & 0x7fffffff
+        e.is_refused = last < e.stream && !e.is_done && e.status == 0
         if last < e.stream && !e.is_done || blood_tls.number(body[4..8]) != 0 {
             fail blood_tls.Failed { why: "server closed the connection" }
         }

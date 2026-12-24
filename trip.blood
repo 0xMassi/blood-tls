@@ -93,7 +93,7 @@ pub fn Trip.ride(mut trip: Trip, move target: blood_tls.http.Url, move steps: Ve
     loop {
         let response = try { ask(trip, mut open.tls, mut open.exchange, target, mut steps)? } catch {
             blood_tls.Failed { why } => {
-                if is_reused && steps.len() == 5 && trip.can_repeat() { return .None }
+                if is_reused && steps.len() == 5 && (open.exchange.is_refused || trip.can_repeat()) { return .None }
                 fail blood_tls.Failed { why }
             }
         }
