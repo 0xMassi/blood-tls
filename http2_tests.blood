@@ -319,6 +319,29 @@ test "http2 connections carry more than one request" {
     assert attempt(mut exchange, frame(0, 0, 5, []), mut reply) == .None
 }
 
+test "http2 chrome asks a quiet server if it is still there" {
+    let second: u64 = 1000000000
+    let ping = "000008060000000000000000000000000"
+    for browser in [blood_tls.hello.Browser.Chrome, .Safari] {
+        let exchange = Exchange.new(browser)
+        let reply: Vec<u8> = Vec.new()
+        let page = frames([frame(1, 5, 1, [0x88])])
+        let sent: Vec<str> = Vec.new()
+        for (at, answered) in [(0u64, 0u64), (10, 11), (22, 23), (50, 51), (62, 63)] {
+            let parts = exchange.request("a.b", "/", "", false, at * second)?
+            sent.push(if parts.len() > 1 { blood_tls.hex(parts[1]) } else { "" })
+            page[page.len() - 2] = exchange.stream.to_u8()
+            let _ = exchange.take(page, false, answered * second, mut reply)?
+            if at == 50 { let _ = exchange.take(frame(6, 1, 0, [0, 0, 0, 0, 0, 0, 0, 1]), false, 61 * second, mut reply)? }
+        }
+        if browser == .Chrome {
+            assert sent[1..5].to_vec() == ["", "${ping}1", "", "${ping}2"]
+        } else {
+            assert sent == ["", "", "", "", ""]
+        }
+    }
+}
+
 test "http2 closing servers are left after the response" {
     let exchange = asked(.Chrome)
     let reply: Vec<u8> = Vec.new()

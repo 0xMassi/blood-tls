@@ -27,6 +27,7 @@ priv const PIPE: u64 = 2097152
 priv const WAIT: u64 = 5000000000
 priv const CHROME_UPLOAD: u64 = 16375
 priv const SAFARI_UPLOAD: u64 = 16374
+priv const QUIET: u64 = 10000000000
 
 priv fn windows(browser: blood_tls.hello.Browser) -> (u64, u64) {
     match browser {
@@ -87,6 +88,9 @@ pub struct Exchange {
     outbox: Vec<u8>,
     start: i64,
     room: Vec<i64>,
+    heard: u64,
+    pings: u64,
+    is_pinging: bool,
 }
 
 pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
@@ -136,6 +140,9 @@ pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
         outbox: [],
         start: START_WINDOW.to_i64(),
         room: [START_WINDOW.to_i64(), 0],
+        heard: 0,
+        pings: 0,
+        is_pinging: false,
     }
 }
 
@@ -157,6 +164,7 @@ pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str
         count.push_u32_be(growth.to_u32())
         write_frame(WINDOW_UPDATE, 0, 0, count, mut start)
         e.last[0] = now
+        e.heard = now
         e.stream = 1
     } else {
         e.stream += 2
@@ -200,6 +208,15 @@ pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str
         start.push_bytes(frame)
         out.push(start)
     }
+    if is_chrome && now - e.heard > QUIET && !e.is_pinging {
+        e.pings += 1
+        e.is_pinging = true
+        let count: Vec<u8> = Vec.new()
+        count.push_u64_be(e.pings)
+        let ping: Vec<u8> = Vec.new()
+        write_frame(PING, 0, 0, count, mut ping)
+        out.push(ping)
+    }
     let upload: Vec<u8> = Vec.new()
     e.pour(mut upload)
     if upload.len() > 0 { out.push(upload) }
@@ -226,6 +243,7 @@ priv fn Exchange.widen(mut e: Exchange, level: u64, by: i64) fails { blood_tls.F
 }
 
 pub fn Exchange.take(mut e: Exchange, part: [u8], has_more: bool, now: u64, mut reply: Vec<u8>) -> Option<blood_tls.http.Response> fails { blood_tls.Failed } {
+    if !e.is_done { e.heard = now }
     let response = e.read(part, mut reply)?
     e.count(part, has_more, now, mut reply)
     e.pour(mut reply)
@@ -469,7 +487,7 @@ priv fn Exchange.frame(mut e: Exchange, kind: u8, flags: u8, stream: u64, body: 
         if stream == 0 || stream == e.stream && !e.is_done { e.widen(if stream == 0 { 0 } else { 1 }, more.to_i64())? }
     } else if kind == PING {
         if body.len() != 8 { fail malformed() }
-        if flags & ACK == 0 { write_frame(PING, ACK, 0, body, mut reply) }
+        if flags & ACK == 0 { write_frame(PING, ACK, 0, body, mut reply) } else { e.is_pinging = false }
     } else if kind == GO_AWAY {
         if body.len() < 8 { fail malformed() }
         let last = blood_tls.number(body[0..4]) & 0x7fffffff
