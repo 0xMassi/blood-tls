@@ -1,0 +1,91 @@
+namespace blood_tls.trip
+
+test "tickets go back only to their own server natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let hosts = ["a.b", "b", "x.a.b"]
+    let trust = blood_tls.x509.Trust { roots: [], now: 1000 }
+    let trip = Trip.new(.Chrome, trust, "https://a.b/", 5, [])?
+    let second: u64 = 1000000000
+    let now = 500 * second
+    for i in 0..t.pick(12) {
+        let ticket = blood_tls.hostile.ticket()
+        ticket.life = [0u64, 1, 100, 400][t.pick(4)]
+        ticket.label = [i.to_u8()]
+        trip.tickets.push(Kept { host: hosts[t.pick(3)].clone(), port: [443u16, 8443][t.pick(2)], born: [0u64, 200, 499, 500, 501][t.pick(5)] * second, until: [999i64, 1000, 1001][t.pick(3)], ticket })
+    }
+    let target = blood_tls.http.Url { host: hosts[t.pick(3)].clone(), port: [443u16, 8443][t.pick(2)], path: "/" }
+    let wanted: Option<Vec<u8>> = .None
+    let old = trip.tickets.len()
+    for kept in trip.tickets {
+        if kept.host != target.host || kept.port != target.port || kept.until <= 1000 || kept.born > now { continue }
+        if (now - kept.born) / second < kept.ticket.life { wanted = .Some(kept.ticket.label.clone()) }
+    }
+    let found: Option<Vec<u8>> = if trip.take_ticket(target, now) is .Some(kept) {
+        assert kept.ticket.age == (now - kept.born) / 1000000
+        .Some(kept.ticket.label.clone())
+    } else {
+        .None
+    }
+    assert found == wanted
+    assert trip.tickets.len() < old || found is .None
+    for kept in trip.tickets { assert found != .Some(kept.ticket.label.clone()) }
+}
+
+layer Failing(move input: Vec<u8>, broken: u64, sent: std.sync.Atomic<u64>): blood_tls.tls.Wire {
+    fn send(_bytes: [u8]) fails { blood_tls.Failed } {
+        if sent.fetch_add(1, .Relaxed) >= broken { fail blood_tls.Failed { why: "send: broken" } }
+    }
+
+    fn receive(from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
+        let end = std.num.min(input.len(), from + 40)
+        into.push_bytes(input[from..end])
+        end - from
+    }
+
+    fn is_ready(from: u64, _patience: u64) -> bool fails { blood_tls.Failed } { from < input.len() }
+}
+
+test "tickets of safari are for TLS 1.2 sessions only natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let browser = [blood_tls.hello.Browser.Chrome, .Safari][t.pick(2)]
+    let trip = Trip.new(browser, blood_tls.x509.Trust { roots: [], now: 0 }, "https://a.b/", 5, [])?
+    let line = Line { tls: blood_tls.tls.Tls.plain(), exchange: blood_tls.http2.Exchange.new(browser), until: 9 }
+    let wanted: u64 = 0
+    for _ in 0..t.pick(5) {
+        let ticket = blood_tls.hostile.ticket()
+        ticket.is_session = t.pick(2) == 0
+        if browser == .Chrome || ticket.is_session { wanted += 1 }
+        line.tls.tickets.push(ticket)
+    }
+    provide { std.sys.Clock.Fixed } { trip.keep_tickets(mut line, "a.b", 443) }
+    assert trip.tickets.len() == wanted && line.tls.tickets.is_empty()
+    for kept in trip.tickets { assert kept.host == "a.b" && kept.port == 443 && kept.until == 9 }
+}
+
+test "an answer to a broken upload is the last one" {
+    for speaks_http2 in [true, false] {
+        for broken in [0u64, 1, 100] {
+            if broken == 1 && !speaks_http2 { continue }
+            let trust = blood_tls.x509.Trust { roots: [], now: 1000 }
+            let trip = Trip.new(.Chrome, trust, "https://a.b/", 5, [], "POST", blood_tls.testing.repeated(9, 5000))?
+            let tls = blood_tls.tls.Tls.plain()
+            tls.speaks_http2 = speaks_http2
+            let exchange = blood_tls.http2.Exchange.new(.Chrome)
+            let input = std.bytes.of_str("HTTP/1.1 413 No\r\nContent-Length: 2\r\n\r\nno")
+            if speaks_http2 {
+                input = blood_tls.hostile.frame(4, 0, 0, [])
+                input.push_bytes(blood_tls.hostile.frame(6, 0, 0, blood_tls.testing.repeated(1, 8)))
+                input.push_bytes(blood_tls.hostile.frame(1, 4, 1, [0x88]))
+                input.push_bytes(blood_tls.hostile.frame(0, 1, 1, "no"))
+            }
+            let steps: Vec<u64> = Vec.filled(5, 0)
+            let target = blood_tls.http.split_url("https://a.b/")?
+            provide { Failing(input.clone(), broken, std.sync.Atomic.new(0)), std.sys.Clock.Live } {
+                let response = ask(trip, mut tls, mut exchange, target, mut steps)?
+                assert response.body == b"no"
+                let stays_open = if speaks_http2 { !exchange.is_closing } else { response.stays_open }
+                assert stays_open == (broken == 100)
+            }
+        }
+    }
+}

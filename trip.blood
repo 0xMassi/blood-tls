@@ -262,14 +262,14 @@ pub fn Trip.signs_connection(t: Trip) -> bool {
     false
 }
 
-priv fn Trip.keep_tickets(mut t: Trip, mut line: Line, host: str, port: u16) needs { std.sys.Clock } {
+fn Trip.keep_tickets(mut t: Trip, mut line: Line, host: str, port: u16) needs { std.sys.Clock } {
     while line.tls.tickets.try_remove(0) is .Some(ticket) {
         if t.browser != .Chrome && !ticket.is_session { continue }
         t.tickets.push(Kept { host: host.clone(), port, born: std.sys.Clock.now(), until: line.until, ticket })
     }
 }
 
-priv fn Trip.take_ticket(mut t: Trip, target: blood_tls.http.Url, now: u64) -> Option<Kept> {
+fn Trip.take_ticket(mut t: Trip, target: blood_tls.http.Url, now: u64) -> Option<Kept> {
     let i = t.tickets.len()
     while i > 0 {
         i -= 1
@@ -282,7 +282,7 @@ priv fn Trip.take_ticket(mut t: Trip, target: blood_tls.http.Url, now: u64) -> O
     .None
 }
 
-priv fn ask(trip: Trip, mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http2.Exchange, target: blood_tls.http.Url, mut steps: Vec<u64>) -> blood_tls.http.Response needs { blood_tls.tls.Wire, std.sys.Clock } fails { blood_tls.Failed } {
+fn ask(trip: Trip, mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http2.Exchange, target: blood_tls.http.Url, mut steps: Vec<u64>) -> blood_tls.http.Response needs { blood_tls.tls.Wire, std.sys.Clock } fails { blood_tls.Failed } {
     let cookies = trip.jar.header(target.host, target.path, target.is_secure)
     let is_redirected = trip.hops > 0
     if !tls.speaks_http2 {
