@@ -3,6 +3,7 @@ namespace blood_tls.tls
 priv const OLD_LIFE: u64 = 7200
 
 struct OldHello {
+    session: Vec<u8>,
     cipher: u64,
     is_resumed: bool,
     suite: blood_tls.keys.Suite,
@@ -18,7 +19,8 @@ fn old_hello(message: [u8], session: [u8], offered: u64 = 0) -> OldHello fails {
     if reader.number(2)? != 0x0303 { fail blood_tls.Failed { why: "server speaks no TLS 1.2 or 1.3" } }
     let random = reader.take(32)?
     if random[24..31] == b"DOWNGRD" { fail blood_tls.Failed { why: "someone forced the server down to TLS 1.2" } }
-    let is_resumed = reader.list(1)? == session
+    let chosen = reader.list(1)?
+    let is_resumed = chosen == session
     let cipher = reader.number(2)?
     let (suite, is_ecdsa): (blood_tls.keys.Suite, bool) = match cipher {
         0xc02b => (.Aes128Gcm, true)
@@ -33,7 +35,7 @@ fn old_hello(message: [u8], session: [u8], offered: u64 = 0) -> OldHello fails {
     let list: Vec<u8> = Vec.new()
     if reader.left() > 0 { list = reader.list(2)? }
     if reader.left() > 0 { fail blood_tls.Failed { why: "bytes after ServerHello" } }
-    let hello = OldHello { cipher, is_resumed, suite, is_ecdsa, random, is_bound: false, speaks_http2: false, proofs: [] }
+    let hello = OldHello { session: chosen, cipher, is_resumed, suite, is_ecdsa, random, is_bound: false, speaks_http2: false, proofs: [] }
     for extension in blood_tls.hello.read_extensions(list, [0, 5, 10, 11, 16, 18, 23, 35, 0xff01])? {
         let body = extension.body
         match extension.kind {
@@ -51,7 +53,7 @@ fn old_hello(message: [u8], session: [u8], offered: u64 = 0) -> OldHello fails {
     hello
 }
 
-fn Tls.finish_old(mut t: Tls, move transcript: Vec<u8>, answer: [u8], entropy: blood_tls.hello.Entropy, host: str, trust: blood_tls.x509.Trust, packed: [u8], offer: Option<blood_tls.hello.Ticket>) needs { Wire } fails { blood_tls.Failed } {
+fn Tls.finish_old(mut t: Tls, move transcript: Vec<u8>, answer: [u8], entropy: blood_tls.hello.Entropy, host: str, trust: blood_tls.x509.Trust, packed: [u8], offer: Option<blood_tls.hello.Ticket>, may_repeat: bool) needs { Wire } fails { blood_tls.Failed } {
     let hello = old_hello(answer, entropy.session, if offer is .Some(ticket) { ticket.cipher } else { 0 })?
     let hash = hello.suite.hash()
     t.version = .Old
@@ -64,7 +66,7 @@ fn Tls.finish_old(mut t: Tls, move transcript: Vec<u8>, answer: [u8], entropy: b
         t.writing = .Some(writing)
         t.next = .Some(reading)
         t.hear_finished(mut transcript, hello, ticket.secret)?
-        if t.tickets.is_empty() {
+        if t.tickets.is_empty() && may_repeat {
             let kept = ticket.clone()
             kept.life -= ticket.age / 1000
             t.tickets.push(kept)
@@ -155,7 +157,7 @@ priv fn Tls.hear_finished(mut t: Tls, mut transcript: Vec<u8>, hello: OldHello, 
         let hint = reader.number(4)?
         let label = reader.list(2)?
         if reader.left() > 0 { fail blood_tls.Failed { why: "malformed session ticket" } }
-        if hello.is_bound && !label.is_empty() {
+        if !label.is_empty() {
             let life = if hint == 0 { OLD_LIFE } else { std.num.min(hint, OLD_LIFE) }
             t.tickets.push(blood_tls.hello.Ticket { hash, secret: master.clone(), label, mask: 0, life, age: 0, cipher: hello.cipher })
         }
@@ -168,6 +170,10 @@ priv fn Tls.hear_finished(mut t: Tls, mut transcript: Vec<u8>, hello: OldHello, 
     }
     transcript.push_bytes(reply)
     t.at_record_boundary()?
+    if t.tickets.is_empty() && !hello.is_resumed && hello.session.len() > 0 && hello.session.len() <= 32 {
+        t.tickets.push(blood_tls.hello.Ticket { hash, secret: master.clone(), label: hello.session.clone(), mask: 0, life: OLD_LIFE, age: 0, cipher: hello.cipher, is_session: true })
+    }
+    if !hello.is_bound { t.tickets.clear() }
 }
 
 fn read_exchange(message: [u8], randoms: [u8], key: blood_tls.x509.PublicKey, is_ecdsa: bool) -> (u64, Vec<u8>) fails { blood_tls.Failed } {

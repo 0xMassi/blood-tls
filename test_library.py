@@ -196,14 +196,19 @@ with tempfile.TemporaryDirectory() as folder:
     trusted, other = certificate(folder, "trusted"), certificate(folder, "other")
     web = serve(answer)
     proxy = serve(tunnel)
-    contexts = [ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER) for _ in range(4)]
-    for context, pair in zip(contexts, (trusted, other, trusted, trusted)):
+    contexts = [ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER) for _ in range(5)]
+    for context, pair in zip(contexts, (trusted, other, trusted, trusted, trusted)):
         context.load_cert_chain(*pair[1:])
     contexts[2].maximum_version = ssl.TLSVersion.TLSv1_2
     contexts[3].set_alpn_protocols(["h2"])
+    contexts[4].maximum_version = ssl.TLSVersion.TLSv1_2
+    contexts[4].options |= ssl.OP_NO_TICKET
+    for context in (contexts[2], contexts[4]):
+        context.options |= ssl.OP_IGNORE_UNEXPECTED_EOF
     two = serve(answer_two, contexts[3])
     dripping = serve(drip)
     good, bad, old = (serve(answer, context) for context in contexts[:3])
+    named = serve(answer, contexts[4])
     failures = 0
 
     def verdict(name, is_right, detail=""):
@@ -322,6 +327,9 @@ with tempfile.TemporaryDirectory() as folder:
     case("an idle connection is closed, its ticket used", used(fresh, resumed, resumed), *in_turn, "--idle", "0", *[page] * 3)
     case("the same over HTTP/2", used((two, False), (two, True)), *in_turn, "--idle", "0", *[page_two] * 2)
     case("TLS 1.2 with a ticket", used((old, False), (old, True), (old, True)), *in_turn, "--idle", "0", *[f"https://localhost:{old}/"] * 3)
+    case("TLS 1.2 with a session id", used((named, False), (named, True), (named, True)), *in_turn, "--idle", "0", *[f"https://localhost:{named}/"] * 3)
+    for port in (old, named):
+        case("TLS 1.2 as Safari, each session id once", used((port, False), (port, True), (port, False)), *in_turn, "--idle", "0", "--safari", *[f"https://localhost:{port}/"] * 3)
     case("TLS 1.2 on one connection", used((old, False)), *in_turn, *[f"https://localhost:{old}/"] * 3)
     case("TLS 1.2 ticket under other authorities", lambda last: last.startswith("000 certificate is not from a trusted authority") and len(seen) == 1, *in_turn, "--idle", "0", f"https://localhost:{old}/", "--roots", other[0], f"https://localhost:{old}/")
     for idle in ("0", "9000"):

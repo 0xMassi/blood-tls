@@ -168,13 +168,13 @@ pub fn Packed.unpack(p: Packed) -> Tls {
 
 pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_tls.hello.Entropy, trust: blood_tls.x509.Trust, move offer: Option<blood_tls.hello.Ticket> = .None, packed: [u8] = blood_tls.x509.NONE) -> Tls needs { Wire } fails { blood_tls.Failed } {
     let tls = Tls.new()
-    if browser != .Chrome { offer = .None }
+    if browser != .Chrome && !(offer is .Some(ticket) && ticket.is_session) { offer = .None }
     let transcript = blood_tls.hello.client_hello(browser, host, entropy, .None, offer)
     if offer is .Some(ticket) { ticket.bind(mut transcript, []) }
     send_hello(1, transcript)?
     let answer = tls.message([2])?
     if !blood_tls.hello.speaks_tls13(answer)? {
-        tls.finish_old(transcript, answer, entropy, host, trust, packed, offer)?
+        tls.finish_old(transcript, answer, entropy, host, trust, packed, offer, browser == .Chrome)?
         return tls
     }
     tls.version = .New

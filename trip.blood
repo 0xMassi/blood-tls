@@ -139,7 +139,7 @@ priv fn Trip.connect(mut trip: Trip, target: blood_tls.http.Url, packed: [u8], m
         let dice = blood_tls.reader.Reader.new(noise, 0)
         let entropy = blood_tls.hello.Entropy {
             random: dice.take(32)?,
-            session: dice.take(32)?,
+            session: if offer is .Some(ticket) && ticket.is_session { ticket.label.clone() } else { dice.take(32)? },
             secret: dice.take(32)?,
             late_secret: dice.take(48)?,
             grease: dice.take(32)?,
@@ -257,7 +257,7 @@ pub fn Trip.signs_connection(t: Trip) -> bool {
 
 priv fn Trip.keep_tickets(mut t: Trip, mut line: Line, host: str, port: u16) needs { std.sys.Clock } {
     while line.tls.tickets.try_remove(0) is .Some(ticket) {
-        if t.browser != .Chrome { continue }
+        if t.browser != .Chrome && !ticket.is_session { continue }
         t.tickets.push(Kept { host: host.clone(), port, born: std.sys.Clock.now(), until: line.until, ticket })
     }
 }

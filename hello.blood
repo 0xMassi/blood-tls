@@ -60,6 +60,7 @@ pub struct Ticket {
     pub life: u64,
     pub age: u64,
     pub cipher: u64 = 0,
+    pub is_session: bool = false,
 }
 
 pub struct Retry { pub group: u64, pub cookie: Vec<u8> }
@@ -154,7 +155,7 @@ priv fn chrome_hello(host: str, entropy: Entropy, retry: Option<Retry>, offer: O
     list.push(Extension { kind: 18, body: [] })
     list.push(Extension { kind: 23, body: [] })
     list.push(Extension { kind: 27, body: [2, 0, 2] })
-    list.push(Extension { kind: 35, body: if offer is .Some(ticket) && ticket.cipher != 0 { ticket.label.clone() } else { [] } })
+    list.push(Extension { kind: 35, body: if offer is .Some(ticket) && ticket.cipher != 0 && !ticket.is_session { ticket.label.clone() } else { [] } })
     list.push(Extension { kind: 43, body: blood_tls.prefixed(1, versions) })
     list.push(Extension { kind: 44, body: blood_tls.prefixed(2, cookie) })
     list.push(Extension { kind: 45, body: [1, 1] })

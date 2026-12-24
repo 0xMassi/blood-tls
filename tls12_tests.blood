@@ -167,6 +167,17 @@ test "tls12 a ticket resumes with its own secret and nothing else" {
     }
 }
 
+test "tls12 a session id resumes like a ticket" {
+    let ticket = old_ticket(7)
+    ticket.label = blood_tls.hello.fixed().session
+    ticket.is_session = true
+    let good = resumed_by(ticket)
+    assert visit(good.clone(), .Some(ticket.clone())) == "hello"
+    assert visit(good.clone()) == "server resumed what we did not offer"
+    ticket.secret[0] ^= 1
+    assert visit(good.clone(), .Some(ticket.clone())) == "record fails authentication"
+}
+
 test "tls12 warnings are heard a few times" {
     let warning = "15030300020170"
     let calm = session("${warning}${warning}${warning}${warning}${TURN}${FINISH}${PAGE}")
