@@ -22,7 +22,7 @@ BREAKS = [
     ("cut frames", "http2.blood", "if e.buffer[3] == DATA && e.buffer[4] & PADDED == 0 {", "if e.buffer[3] == DATA {"),
     ("packed", "brotli.blood", "        if length > limit - out.len() { fail blood_tls.Failed { why: \"unpacked data too long\" } }\n", ""),
     ("addresses", "http.blood", "        if byte > 32 && byte < 127 {", "        if byte > 32 {"),
-    ("jar", "cookies.blood", " || !is_printable(line)", ""),
+    ("jar", "cookies.blood", " || !is_sound(line)", ""),
     ("limits below", "x509.blood", " && (start == 0 || name[start - 1] == 46 || base.len() > 0 && base[0] == 46)", ""),
     ("limits wildcard", "x509.blood", "    if is_any_match && name.len() > 2", "    if false && name.len() > 2"),
     ("limits first name", "x509.blood", "            if is_limited && is_inside == (tag == EXCLUDED) { return false }", "            if is_limited { return is_inside != (tag == EXCLUDED) }"),
