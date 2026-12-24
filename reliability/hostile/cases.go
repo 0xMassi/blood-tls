@@ -320,13 +320,23 @@ func brotliBomb() []byte {
 	return out
 }
 
+func twice(pack func() []byte) func() []byte {
+	return func() []byte {
+		var out bytes.Buffer
+		writer, _ := gzip.NewWriterLevel(&out, 9)
+		writer.Write(pack())
+		writer.Close()
+		return out.Bytes()
+	}
+}
+
 func explode(coding string, pack func() []byte) *play {
 	var packed []byte
 	var once sync.Once
 	return &play{
 		name: "1 GB in a small " + coding + " body", rfc: "9110 17.6", wish: bounded, isHTTP: true, coding: coding, bytes: bomb,
 		reply: func(s *session) error {
-			if !bytes.Contains(bytes.ToLower(s.request), []byte(coding)) {
+			if !bytes.Contains(bytes.ToLower(s.request), []byte(strings.Split(coding, ",")[0])) {
 				s.isSkipped = true
 				return honest(s)
 			}
@@ -378,8 +388,9 @@ func plays() []*play {
 		{name: "Certificate twice", rfc: "8446 4.4", wish: refuse, order: "ECCVF"},
 		{name: "Finished twice", rfc: "8446 4.4.4", wish: refuse, order: "ECVFF"},
 		{name: "page data before Finished", rfc: "8446 4.4.4", wish: refuse, order: "ECV-F", between: func(s *session) error { return s.record(data, []byte("x")) }},
-		{name: "TLS 1.2 with the downgrade mark", rfc: "8446 4.1.3", wish: refuse, start: func(s *session) error { return s.downgrade("DOWNGRD\x01") }},
-		{name: "TLS 1.2 with the TLS 1.1 mark", rfc: "8446 4.1.3", wish: refuse, start: func(s *session) error { return s.downgrade("DOWNGRD\x00") }},
+		{name: "TLS 1.2 with the downgrade mark", rfc: "8446 4.1.3", wish: refuse, start: func(s *session) error { return s.downgrade("DOWNGRD\x01", 16) }},
+		{name: "TLS 1.2 with the TLS 1.1 mark", rfc: "8446 4.1.3", wish: refuse, start: func(s *session) error { return s.downgrade("DOWNGRD\x00", 16) }},
+		{name: "TLS 1.2 with a session id of 33 bytes", rfc: "5246 7.4.1.3", wish: refuse, start: func(s *session) error { return s.downgrade("12345678", 33) }},
 		{name: "extension we did not ask for", rfc: "8446 4.2", wish: refuse, extensions: unknown},
 		{name: "key_share in EncryptedExtensions", rfc: "8446 4.2", wish: refuse, extensions: extension(51, []byte{0, 29})},
 		{name: "repeated extension", rfc: "8446 4.2", wish: refuse, extensions: append(extension(10, []byte{0, 2, 0, 29}), extension(10, []byte{0, 2, 0, 29})...)},
@@ -507,6 +518,7 @@ func plays() []*play {
 			return s.goodbye()
 		}},
 		explode("gzip", gzipBomb),
+		explode("gzip, gzip", twice(gzipBomb)),
 		explode("br", brotliBomb),
 		explode("zstd", zstdBomb),
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -532,14 +533,14 @@ func (s *session) protocol() string {
 	return "http/1.1"
 }
 
-func (s *session) downgrade(tail string) error {
+func (s *session) downgrade(tail string, size int) error {
 	if err := s.readHello(); err != nil {
 		return err
 	}
 	random := make([]byte, 32)
 	rand.Read(random)
 	copy(random[24:], tail)
-	s.id = random[:16]
+	s.id = bytes.Repeat(random[:1], size)
 	hello := s.serverHello(random, 0xc02b, append(extension(0xff01, []byte{0}), extension(23, nil)...))
 	ours, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
