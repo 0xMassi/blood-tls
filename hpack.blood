@@ -220,7 +220,7 @@ pub fn Encoder.encode(mut e: Encoder, name: str, value: str, mut out: Vec<u8>) {
         if index == 0 { index = STATIC.len() + i + 1 }
     }
     let is_secret = !e.is_chrome && name == "cookie"
-    let is_kept = !is_secret && (e.is_chrome || entry.cost() <= e.limit) && (!name.starts_with(":") || name == ":authority")
+    let is_kept = !is_secret && (e.is_chrome || name != "content-length") && (e.is_chrome || entry.cost() <= e.limit) && (!name.starts_with(":") || name == ":authority")
     if is_kept {
         write_number(0x40, 6, index, mut out)
     } else {

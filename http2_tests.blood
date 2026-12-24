@@ -388,3 +388,115 @@ test "http2 header blocks that unpack to much more are bounded" {
     while attempt(mut exchange, again, mut reply) is .Some(_) { count += 1 }
     assert count < 600
 }
+
+test "http2 post is chromes" {
+    let extra: Vec<(str, str)> = [("Referer", "https://localhost:29004/start"), ("Content-Type", "application/x-www-form-urlencoded")]
+    let asked = blood_tls.http.Asked { method: "POST", body: std.bytes.of_str("a=bbbbb"), origin: "https://localhost:29004", site: "same-origin" }
+    let exchange = Exchange.new(.Chrome)
+    let _ = exchange.request("localhost:29004", "/start", "", false, 0)?
+    let first = exchange.request("localhost:29004", "/post?x=1", "", false, 0, extra, asked)?
+    assert first.len() == 2
+    assert blood_tls.hex(first[0]) == "00007b01240000000380000000ff83cb87048762b3a13fe798035c01375887a47e561cc5801fcccbcac95f981d75d0620d263d4c795bc78f0b4a7b295adb282d443c8593c940853d8698d57f909d29ad1718628390744e7426e09f001ac97f098840e92ac7b0d31aafc8c673949d29ad1718628390744e7426e09f001a61091d89c6c5c4"
+    assert blood_tls.hex(first[1]) == "000007000100000003613d6262626262"
+    let again = exchange.request("localhost:29004", "/after", "", true, 0, extra, asked)?
+    assert blood_tls.hex(again[0]) == "00002001240000000580000000ff83d18704856072a4b67fc3c2cdc1ccc0cbbfc9c7d0cfcebec6c5c4"
+    assert blood_tls.hex(again[1]) == "000007000100000005613d6262626262"
+}
+
+priv fn uploaded(parts: [u8]) -> (Vec<u64>, bool) {
+    let sizes: Vec<u64> = Vec.new()
+    let at: u64 = 0
+    let is_last = false
+    while at < parts.len() {
+        if parts[at + 3] == DATA { sizes.push(blood_tls.number(parts[at..at + 3])) }
+        is_last = parts[at + 3] == DATA && parts[at + 4] == END_STREAM
+        at += 9 + blood_tls.number(parts[at..at + 3])
+    }
+    (sizes, is_last)
+}
+
+priv fn uploading(size: u64) -> Exchange fails { blood_tls.Failed } {
+    let exchange = Exchange.new(.Chrome)
+    let asked = blood_tls.http.Asked { method: "POST", body: blood_tls.testing.repeated(98, size), origin: "https://a.b" }
+    let sent = exchange.request("a.b", "/", "", false, 0, [], asked)?
+    let (sizes, is_last) = uploaded(sent[2])
+    assert sizes == [16375, 16375, 16375, 16375, 35]
+    assert !is_last
+    exchange
+}
+
+test "http2 uploads wait for room" {
+    let exchange = uploading(100000)?
+    let reply: Vec<u8> = Vec.new()
+    let _ = exchange.take(frame(4, 0, 0, [0, 4, 0, 1, 0, 9]), false, 0, mut reply)?
+    assert uploaded(reply).0.len() == 0
+    reply.clear()
+    let _ = exchange.take(frame(8, 0, 0, [0, 0, 0, 20]), false, 0, mut reply)?
+    assert uploaded(reply) == ([10], false)
+    reply.clear()
+    let _ = exchange.take(frame(8, 0, 1, [0, 1, 0, 0]), false, 0, mut reply)?
+    assert uploaded(reply) == ([10], false)
+    reply.clear()
+    let _ = exchange.take(frame(8, 0, 0, [0, 2, 0, 0]), false, 0, mut reply)?
+    assert uploaded(reply) == ([16375, 16375, 1695], true)
+}
+
+test "http2 an early answer ends the upload" {
+    let exchange = uploading(100000)?
+    let reply: Vec<u8> = Vec.new()
+    assert attempt(mut exchange, frames([frame(1, 5, 1, [0x88])]), mut reply) == page("")
+    assert blood_tls.hex(exchange.parting) == "00000403000000000100000008"
+    let next = exchange.request("a.b", "/", "", false, 0)?
+    assert next.len() == 2
+    assert blood_tls.hex(next[0]) == "00000403000000000100000008"
+}
+
+test "http2 windows out of bounds are refused" {
+    for bad in [
+        frame(8, 0, 0, [0, 0, 1]), frame(8, 0, 0, [0x7f, 0xff, 0xff, 0xff]), frame(8, 0, 1, [0x7f, 0xff, 0xff, 0xff]),
+        frame(4, 0, 0, [0, 4, 0x80, 0, 0, 0]),
+    ] {
+        assert whole(frames([bad.clone()])) == .None
+    }
+    let exchange = uploading(100000)?
+    let reply: Vec<u8> = Vec.new()
+    let _ = exchange.take(frame(4, 0, 0, [0, 4, 0, 0, 0, 0]), false, 0, mut reply)?
+    let _ = exchange.take(frame(8, 0, 0, [0, 1, 0, 0]), false, 0, mut reply)?
+    reply.clear()
+    let _ = exchange.take(frame(8, 0, 1, [0, 0, 255, 255]), false, 0, mut reply)?
+    assert uploaded(reply).0.len() == 0
+    let _ = exchange.take(frame(8, 0, 1, [0, 0, 0, 1]), false, 0, mut reply)?
+    assert uploaded(reply) == ([1], false)
+}
+
+test "http2 head answers have no body" {
+    let exchange = Exchange.new(.Chrome)
+    let _ = exchange.request("a.b", "/", "", false, 0, [], blood_tls.http.Asked { method: "HEAD" })?
+    let reply: Vec<u8> = Vec.new()
+    assert attempt(mut exchange, frames([frame(1, 5, 1, ok("content-length", "5"))]), mut reply) == page("")
+}
+
+test "http2 posts are what browsers sent" {
+    let recorded: Vec<(blood_tls.hello.Browser, str, str, u64, str)> = [
+        (.Chrome, "30800", "application/x-www-form-urlencoded", 24, "00008401240000000380000000ff83cb8704886253d94ff9e600ff5c0232345887a47e561cc5801fcccbcac95f981d75d0620d263d4c795bc78f0b4a7b295adb282d443c8593c940853d8698d57f909d29ad1718628390744e7426e3207800c97f098840e92ac7b0d31aafc8c673949d29ad1718628390744e7426e320780061091d89c6c5608594d6213007c5"),
+        (.Chrome, "30806", "application/json", 7, "00008301240000000380000000db83cb87048760759bfcf3007f5c0137c9c7cb5f8b1d75d0620d263d4c7441eacb53032a2f2a40853d8698d57f919d29ad1718628390744e7426e320780e7f7f098840e92ac7b0d31aaf7f098321ec477f08842d35a7d773959d29ad1718628390744e7426e320780e30848ec4ffc8c7608594d62130077f0885b600fd286f"),
+        (.Chrome, "30812", "", 0, "00007401250000000380000000db83cb87048760759bfcf3007f5c0130c9c7cbca53032a2f2a40853d8698d57f909d29ad1718628390744e7426e32078227f088840e92ac7b0d31aaf7f088321ec477f07842d35a7d773949d29ad1718628390744e7426e320782261091d89c7c6608594d62130077f0785b600fd286f"),
+        (.Chrome, "30818", "application/json", 20000, "00008601240000000380000000db83cb87048760759bfcf3007f5c841000007fc9c7cb5f8b1d75d0620d263d4c7441eacb53032a2f2a40853d8698d57f919d29ad1718628390744e7426e320782f7f7f098840e92ac7b0d31aaf7f098321ec477f08842d35a7d773959d29ad1718628390744e7426e320782f30848ec4ffc8c7608594d62130077f0885b600fd286f"),
+        (.Safari, "30850", "application/x-www-form-urlencoded", 24, "0000760104000000038387c604886253d94ff9e600ffc35f981d75d0620d263d4c795bc78f0b4a7b295adb282d443c859340853d8698d57f919d29ad1718628390744e7426e32079b07f7f058840e92ac7b0d31aafc4c773959d29ad1718628390744e7426e32079b030848ec4ffc90f0d023234c4c3c21f118594d6213007"),
+        (.Safari, "30856", "application/json", 7, "00007d0104000000038387c6048760759bfcf3007f53032a2f2a5f8b1d75d0620d263d4c7441ea40853d8698d57f919d29ad1718628390744e7426e32079b73f7f068840e92ac7b0d31aaf7f068321ec47c973959d29ad1718628390744e7426e32079b7184247627f7f0c842d35a7d70f0d0137c77f0785b6067e9437c61f118594d6213007"),
+        (.Safari, "30862", "", 0, "0000700105000000038387c6048760759bfcf3007f7f038840e92ac7b0d31aaf53032a2f2a40853d8698d57f919d29ad1718628390744e7426e32079c17f7f058321ec47c873959d29ad1718628390744e7426e32079c130848ec4ff7f0b842d35a7d70f0d0130c67f0685b6067e9437c51f118594d6213007"),
+        (.Safari, "30868", "application/json", 20000, "0000800104000000038387c6048760759bfcf3007f53032a2f2a5f8b1d75d0620d263d4c7441ea40853d8698d57f919d29ad1718628390744e7426e32079c7bf7f068840e92ac7b0d31aaf7f068321ec47c973959d29ad1718628390744e7426e32079c7984247627f7f0c842d35a7d70f0d841000007fc77f0785b6067e9437c61f118594d6213007"),
+    ]
+    for (browser, port, kind, size, wanted) in recorded {
+        let extra: Vec<(str, str)> = [("Referer", "https://localhost:${port}/start")]
+        if kind != "" { extra.push(("Content-Type", kind.clone())) }
+        let is_form = kind.contains("form")
+        let asked = blood_tls.http.Asked { method: "POST", body: blood_tls.testing.repeated(120, size), origin: "https://localhost:${port}", site: "same-origin", is_fetch: !is_form }
+        let exchange = Exchange.new(browser)
+        let _ = exchange.request("localhost:${port}", "/start", "", false, 0)?
+        let sent = exchange.request("localhost:${port}", if is_form { "/form?x=1" } else { "/api?x=1" }, "first=1", false, 0, extra, asked)?
+        assert blood_tls.hex(sent[0]) == wanted
+        let split: Vec<u64> = if size < 20000 { [size] } else if browser == .Chrome { [16375, 3625] } else { [16374, 3626] }
+        if size == 0 { assert sent.len() == 1 } else { assert uploaded(sent[1]) == (split, true) }
+    }
+}
