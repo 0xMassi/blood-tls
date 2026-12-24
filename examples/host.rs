@@ -257,7 +257,7 @@ extern "C" fn close(context: *mut c_void, id: i64) {
 }
 
 fn full_key(host: &Host, key: &[u8]) -> Vec<u8> {
-    [host.options.proxy.as_deref().unwrap_or("").as_bytes(), b" ", key].concat()
+    [&[host.options.allow_private.into()], host.options.proxy.as_deref().unwrap_or("").as_bytes(), b" ", key].concat()
 }
 
 extern "C" fn keep(context: *mut c_void, id: i64, key: *const u8, key_length: usize, state: *const u8, state_length: usize) {
@@ -405,6 +405,7 @@ fn main() {
             "--roots" => options.roots = read_roots(&value()),
             "--threads" => threads = value().parse().expect("a number"),
             "--allow-private" => options.allow_private = true,
+            "--no-private" => options.allow_private = false,
             "--limit" => options.limit = value().parse().expect("a number"),
             "--total" => options.total = Duration::from_secs(value().parse().expect("a number")),
             "--cancel" => options.cancel = Some(Duration::from_millis(value().parse().expect("a number"))),

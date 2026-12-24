@@ -62,7 +62,7 @@ The library exports one function, `blood_tls_fetch_2`. It never opens a socket. 
 
 A connection can serve the next fetch to the same site. When a fetch ends well, the library hands the host a key and a few hundred bytes that describe the open connection, and asks for them back before it opens a new one. Session tickets travel the same way. The key covers the site, the browser profile and the trusted authorities, so a caller with other authorities never rides on a connection it would have refused. Three things are the host's job:
 
-- Add the proxy to the key, as `examples/host.rs` does. The library never sees it.
+- Add to the key every rule of yours that decides whether a connection may be opened. The library never sees them. `examples/host.rs` adds the proxy and whether private addresses are allowed: without the second, a fetch that must refuse a private address would be handed a connection another fetch had opened to it.
 - Add an identity to the key if two callers must look like strangers. Cookies and headers never stay with a connection, but the site can tell that two requests came over the same one.
 - Keep those bytes in memory only. They hold the keys of the connection.
 
