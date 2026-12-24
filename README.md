@@ -255,24 +255,21 @@ Four of the seven have no DNS record. Two gave up on the request and one closed 
 
 An answer is not always the page: 66 were 403 and 39 were 404. I compared the refusals with webclaw's current client. Four sites opened for it and not for this one as Chrome: Docker Hub, Gartner, Wikiloc and Apartment Therapy. As Safari this client opened three of them, all but Gartner. A headless Chrome 158 on the same machine ended on a block page at three as well, all but Wikiloc. webclaw's client presents itself as Chrome 145, and those sites let that through.
 
-## Sites that judge the client (2026-12-23, home connection)
+## Sites that judge the client (2026-12-24, home connection)
 
-    bench/hard.py PATH_TO_RATTLE_TLS
+    bench/hard.py FOLDER_FOR_PAGES --who NAME
 
-asks the 18 sites from rattle-tls's `bench/hard.txt` twice with curl and with both profiles of the Rust client and this one, and writes `bench/hard.csv`. Blood and Rust got the same result from each site.
+asks the 18 sites in `bench/hard.txt` once as Chrome and once as Safari. It counts the visits and stops at five per site per day. `--client PATH` sends another program instead. `bench/hard.csv` has the results for this client and rattle-tls, judged by reading the pages, because a refusal often comes with status 200.
 
 | site | as Chrome | as Safari |
 |---|---|---|
 | bestbuy, chatgpt, crunchbase, indeed, instagram, linkedin, nike, ticketmaster, walmart, zalando, zillow | page | page |
-| glassdoor, reuters | refused | page |
-| leboncoin | page, then refused | refused (see below) |
-| adidas | JavaScript challenge | refused |
-| amazon | JavaScript challenge | JavaScript challenge |
-| etsy, g2 | refused | refused |
+| glassdoor | wants JavaScript | page |
+| adidas, amazon, etsy, g2, reuters | wants JavaScript | wants JavaScript |
 
-leboncoin opened earlier the same day for both clients as Chrome and for the Rust client as Safari. After dozens of visits from my address it began to refuse every client, so `hard.csv` shows it closed, and I have not seen Blood's Safari profile open it.
+That is 11 of 17 as Chrome and 12 of 17 as Safari. rattle-tls got the same pages, except that it did not ask reuters as Safari. The day before, reuters gave its page to both clients as Safari. leboncoin was not asked: after dozens of visits on 2026-12-23 it refuses every client from my address.
 
-**A better TLS layer will not open the last four.** I also tried adidas, amazon, etsy and g2 as Firefox and as Safari on iOS, and none of them opened. The first two want a browser that runs their JavaScript. rattle-tls recorded etsy and g2 refusing a real Chrome as well.
+**A better TLS layer will not open adidas, amazon, etsy or g2.** I also tried them as Firefox and as Safari on iOS, and none of them opened. The first two want a browser that runs their JavaScript. rattle-tls recorded etsy and g2 refusing a real Chrome as well.
 
 tls.peet.ws reports the same JA4, peetprint and HTTP/2 fingerprint for the Rust and Blood clients, in both profiles. rattle-tls recorded the Chrome ones (JA4 `t13d1517h2_8daaf6152771_cb7bf5808d99`) from a real Chrome 158.
 
