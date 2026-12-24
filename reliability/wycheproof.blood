@@ -10,7 +10,7 @@ struct Tally {
     wrong_refusals: Vec<str> = [],
 }
 
-enum Answer { Accepted, Refused, Skipped }
+enum Answer { Accepted, Garbled, Refused, Skipped }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.json.Bad, NotFound } {
     let path = std.os.args()[0]
@@ -37,6 +37,10 @@ priv fn Tally.count(mut t: Tally, expected: str, id: u64, answer: Answer) {
             "valid" => t.accepted += 1
             "invalid" => t.wrong_accepts.push("${id}")
             _ => t.lenient_accepted += 1
+        }
+        .Garbled => match expected {
+            "invalid" => t.wrong_accepts.push("${id}")
+            _ => t.wrong_refusals.push("${id}")
         }
         .Refused => match expected {
             "valid" => t.wrong_refusals.push("${id}")
@@ -70,6 +74,8 @@ priv fn expect(group: std.json.Cursor, case: std.json.Cursor) -> str fails { std
 }
 
 priv fn answer(is_accepted: bool) -> Answer { if is_accepted { .Accepted } else { .Refused } }
+
+priv fn accepted(is_right: bool) -> Answer { if is_right { .Accepted } else { .Garbled } }
 
 priv fn bytes(from: std.json.Cursor, name: str) -> Vec<u8> fails { std.json.Bad } {
     blood_tls.testing.unhex(from.field(name)?.as_str()?)
@@ -121,7 +127,7 @@ priv fn run(algorithm: str, group: std.json.Cursor, case: std.json.Cursor) -> An
             let secret = blood_tls.mlkem.Secret.new(seed[0..32], seed[32..64])
             if case.get_field("ek")? is .Some(_) && secret.public != bytes(case, "ek")? { return .Refused }
             let .Some(key) = secret.open(bytes(case, "c")?) else { return .Refused }
-            answer(key.to_vec() == bytes(case, "K")?)
+            accepted(key.to_vec() == bytes(case, "K")?)
         }
         "MLKEMKeyGen" => {
             let seed = bytes(case, "seed")?
@@ -146,13 +152,14 @@ priv fn run_aead(algorithm: str, case: std.json.Cursor) -> Answer fails { std.js
         blood_tls.aesgcm.open(key, nonce, extra, mut data, tag)
     }
     if !is_open { return .Refused }
-    if data != plain { return .Refused }
+    if case.field("result")?.as_str()? == "invalid" { return .Accepted }
+    if data != plain { return .Garbled }
     let made = if is_chacha {
         blood_tls.chacha20poly1305.seal(key, nonce, extra, mut data)
     } else {
         blood_tls.aesgcm.seal(key, nonce, extra, mut data)
     }
-    answer(data == bytes(case, "ct")? && made.to_vec() == tag)
+    accepted(data == bytes(case, "ct")? && made.to_vec() == tag)
 }
 
 priv fn run_mac(algorithm: str, group: std.json.Cursor, case: std.json.Cursor) -> Answer fails { std.json.Bad, NotFound } {
@@ -175,5 +182,5 @@ priv fn agree(group: u64, size: u64, case: std.json.Cursor) -> Answer fails { st
     let padded: Vec<u8> = Vec.filled(size - secret.len(), 0)
     padded.push_bytes(secret)
     let .Some(shared) = blood_tls.hello.shared_secret(group, padded, bytes(case, "public")?) else { return .Refused }
-    answer(shared == bytes(case, "shared")?)
+    accepted(shared == bytes(case, "shared")?)
 }

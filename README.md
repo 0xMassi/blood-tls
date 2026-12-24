@@ -23,6 +23,11 @@ runs the 99 tests, which use published vectors for the cryptography, scripted se
 
 runs 96 more cases against real OpenSSL servers: TLS 1.2 and 1.3, bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 96.
 
+    git clone https://github.com/C2SP/wycheproof WYCHEPROOF_FOLDER
+    reliability/wycheproof.py WYCHEPROOF_FOLDER
+
+runs the cryptography against 40 files of Wycheproof, 10,364 cases built to catch the usual mistakes, in a few seconds. On 2026-12-24 there were no wrong accepts, no wrong refusals and no crashes. 281 cases were not run, because the client never asks for them (AES-192, SHA-1 signatures, nonces that are not 96 bits). To check the runner itself I removed six checks from the client one at a time, such as the AES tag and the test that a point is on its curve, and it caught all six.
+
 ## Use it from Rust
 
     blood build . --emit cdylib -o libblood_tls.dylib
