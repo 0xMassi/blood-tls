@@ -31,7 +31,7 @@ def main():
     vectors = pathlib.Path(sys.argv[1]) / "testvectors_v1"
     with tempfile.TemporaryDirectory() as work:
         runner = f"{work}/runner"
-        subprocess.run(["blood", "build", "blood_tls.wycheproof.main", "-o", runner], cwd=here, check=True, stdout=sys.stderr)
+        subprocess.run(["blood", "build", "blood_tls.wycheproof.main", "--lto", "thin", "-o", runner], cwd=here, check=True, stdout=sys.stderr)
 
         def check(name):
             path = vectors / f"{name}_test.json"

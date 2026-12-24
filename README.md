@@ -10,8 +10,10 @@ A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMas
 
 ## Use
 
-    blood build -o blood-tls
+    blood build --lto thin -o blood-tls
     ./blood-tls https://example.com/ body.html
+
+`--lto thin` lets the compiler work across files. On 2026-12-24 it cut a fetch from 3,872 to 2,864 thousand instructions, and the build takes about 15 seconds. The speeds below without a note are from builds without it.
 
 `--safari` as the first argument sends Safari 26.3's handshake and headers in place of Chrome's. `--total SECONDS` ends the whole run after that time, 600 seconds unless you say otherwise. A name lookup cannot be interrupted, so it may overrun.
 
@@ -56,7 +58,7 @@ compares P-256, P-384, X25519, ML-KEM and RSA with the same calculations in Pyth
 
 ## Use it from Rust
 
-    blood build . --emit cdylib -o libblood_tls.dylib
+    blood build . --lto thin --emit cdylib -o libblood_tls.dylib
     rustc --edition 2024 -O examples/host.rs -L . -C link-arg=-Wl,-rpath,@loader_path
     ./host https://example.com/ https://www.cloudflare.com/
 
@@ -108,7 +110,7 @@ Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers, hashes and 
 - Profiles other than Chrome and Safari.
 - Authorities limited to something other than host names, such as an organisation, which it refuses rather than checks.
 
-    blood build blood_tls.timing.main -o timing && ./timing
+    blood build blood_tls.timing.main --lto thin -o timing && ./timing
 
 times each operation that holds a secret, on one fixed secret and on random ones, and fails if a t-test can tell them apart (|t| above 4.5). On 2026-12-24 the old code failed for P-384, P-256 and ML-KEM, with |t| up to 1593. The new code stays below 2 (measured on this Mac only). That is a test, not a proof.
 

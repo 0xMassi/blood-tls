@@ -153,8 +153,8 @@ def certificate(folder, name):
 with tempfile.TemporaryDirectory() as folder:
     folder = pathlib.Path(folder)
     library = "libblood_tls.dylib" if sys.platform == "darwin" else "libblood_tls.so"
-    subprocess.run(["blood", "build", "-o", str(folder / "blood-tls")], check=True, stdout=subprocess.DEVNULL, cwd=HERE)
-    subprocess.run(["blood", "build", ".", "--emit", "cdylib", "-o", str(folder / library)], check=True, stdout=subprocess.DEVNULL, cwd=HERE)
+    subprocess.run(["blood", "build", "--lto", "thin", "-o", str(folder / "blood-tls")], check=True, stdout=subprocess.DEVNULL, cwd=HERE)
+    subprocess.run(["blood", "build", ".", "--lto", "thin", "--emit", "cdylib", "-o", str(folder / library)], check=True, stdout=subprocess.DEVNULL, cwd=HERE)
     subprocess.run(["rustc", "--edition", "2024", "-O", str(HERE / "examples/host.rs"), "-L", str(folder), "-C", f"link-arg=-Wl,-rpath,{folder}", "-o", str(folder / "host")], check=True)
     trusted, other = certificate(folder, "trusted"), certificate(folder, "other")
     web = serve(answer)

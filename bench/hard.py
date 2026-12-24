@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecu
     if arguments.client:
         shutil.copy(arguments.client, work / "client")
     else:
-        subprocess.run(["blood", "build", "-o", work / "client"], check=True, capture_output=True, cwd=here.parent)
+        subprocess.run(["blood", "build", "--lto", "thin", "-o", work / "client"], check=True, capture_output=True, cwd=here.parent)
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow(["url", "profile", "code", "bytes", "text", "title", "marks", "error"])
     for rows in pool.map(visit, urls, [work] * len(urls)):
