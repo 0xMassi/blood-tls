@@ -21,7 +21,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 202 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 213 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
@@ -50,7 +50,7 @@ Read that table with care. I wrote the cases and then fixed Blood until it passe
 
     reliability/breaks.py 1000
 
-breaks the client on purpose in 62 ways and checks that the fuzz tests, the hostile server or the two programs below notice. They catch all 62. It takes a few minutes, and a second argument picks some of them, such as `'^fuzz'`.
+breaks the client on purpose in 84 ways and checks that the fuzz tests, the hostile server or the two programs below notice. They catch all 84. It takes a few minutes, and a second argument picks some of them, such as `'^fuzz'`.
 
     reliability/soak.py 60
 
