@@ -60,13 +60,34 @@ fetches from 24 threads that share a pool of kept connections, against six serve
 
 compares P-256, P-384, X25519, ML-KEM and RSA with the same calculations in Python's own integers, on random numbers and on the awkward ones near a limit. On 2026-12-24 there was no wrong answer in 511,145 cases.
 
+## On Linux
+
+I run it on macOS. On 2026-12-24 I also ran it on Debian 13, with Blood 0.0.22 and OpenSSL 3.5:
+
+| | arm64 | x86-64, emulated by qemu 10 |
+|---|---|---|
+| `blood test` | 199 of 199 | 199 of 199, built with `BLOOD_CPU=generic` |
+| `test_servers.sh`, as Chrome and as Safari | 116 of 116, twice | 116 of 116, twice |
+| `test_library.py` | 126 of 126 | 126 of 126 |
+| Wycheproof, 10,364 cases | none wrong | none wrong |
+| `arithmetic.py` | 172,190 cases, none wrong | 145,311 cases, none wrong |
+| `soak.py 20` | 8,040 fetches, none wrong, 24 MB | 2,040 fetches at a quarter of the rate, none wrong, 40 MB |
+| the 79 answers of the hostile server | 78 right, as on macOS | 77 right |
+| the timing test below | passes, \|t\| up to 2.3 | not run: an emulator's times say nothing about a real CPU |
+
+The x86-64 programs were built on arm64 with `--target x86_64-unknown-linux-gnu`. The second hostile answer they miss is endless HTTP/2 settings, which took more than 8 seconds in the emulator with other tests beside it and 3.4 alone. The hostile server's own memory check does not work on Linux yet. Measured apart, on arm64, the client never went over 99 MB.
+
+I have not run it on a real x86-64 machine, so I have no speeds for one and do not know whether its timing gives a secret away there. I have not run `breaks.py` on Linux.
+
+On x86-64 Blood builds for CPUs with AVX2. On an older one the program ends at once with an illegal instruction. `BLOOD_CPU=generic blood build --lto thin -o blood-tls` makes one that runs there too: on an emulated CPU without AVX2 it fetched a real page and got no Wycheproof case wrong.
+
 ## Use it from Rust
 
     blood build . --lto thin --emit cdylib -o libblood_tls.dylib
     rustc --edition 2024 -O examples/host.rs -L . -C link-arg=-Wl,-rpath,@loader_path
     ./host https://example.com/ https://www.cloudflare.com/
 
-On Linux the library is called `libblood_tls.so` and the path is `$ORIGIN`. I have only run it on macOS.
+On Linux the library is called `libblood_tls.so` and the link argument is `'link-arg=-Wl,-rpath,$ORIGIN'`.
 
 The library exports two functions. `blood_tls_roots` turns the PEM text of the trusted authorities into bytes that the program keeps and shares between its threads, and `blood_tls_fetch` takes those bytes and does the rest. It never opens a socket. It asks the program that loaded it to open, read, write and close each connection, so DNS, private addresses, proxies and time limits stay in one place on the Rust side. `examples/host.rs` does all of that with nothing but Rust's standard library: it refuses private addresses on every redirect, stops at a total time limit, goes through an HTTP proxy, and runs 24 threads. Another thread can cancel a call: it shuts the socket down, which wakes a read that is waiting. A name lookup and a connect cannot be woken, and each ends at its own limit.
 
@@ -143,7 +164,7 @@ A page sent in HTTP/1.1 chunks used to be read again from the start after every 
 
 The standard library checks an AES tag before it decrypts. For ChaCha20 it decrypts while it checks, and wipes the result if the tag is wrong. The caller never sees it either way.
 
-On a CPU without AES instructions the standard library falls back to portable code. I read its source, and it does not look up memory by secret values, but I have not run it on such a machine.
+On a CPU without AES instructions the standard library falls back to portable code. I read its source, and it does not look up memory by secret values. On 2026-12-24 I ran it on an emulated x86-64 CPU with the AES, carry-less multiply and SHA instructions switched off: no wrong answer in the 10,364 Wycheproof cases, and all 116 server cases pass. I have not timed it.
 
 ## Against rustls, Go, OpenSSL and BoringSSL (2026-12-24, Apple M4 Pro)
 
