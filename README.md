@@ -19,11 +19,11 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 160 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 175 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
-runs 99 more cases against real OpenSSL servers: TLS 1.2 and 1.3, bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 99.
+runs 104 more cases against real OpenSSL servers: TLS 1.2 and 1.3, bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 104.
 
     git clone https://github.com/C2SP/wycheproof WYCHEPROOF_FOLDER
     reliability/wycheproof.py WYCHEPROOF_FOLDER
@@ -48,7 +48,11 @@ Read that table with care. I wrote the cases and then fixed Blood until it passe
 
     reliability/breaks.py 1000
 
-breaks the client on purpose in 21 ways and checks that the fuzz tests or the hostile server notice. They catch all 21, in about 40 seconds.
+breaks the client on purpose in 34 ways and checks that the fuzz tests, the hostile server or the comparison below notice. They catch all 34, in about 70 seconds.
+
+    reliability/arithmetic.py 60
+
+compares P-256, P-384, X25519, ML-KEM and RSA with the same calculations in Python's own integers, on random numbers and on the awkward ones near a limit. On 2026-12-24 there was no wrong answer in 511,145 cases.
 
 ## Use it from Rust
 
@@ -74,7 +78,7 @@ If Blood code fails one of its own checks, the call returns 0 with a reason and 
 
     ./test_library.py
 
-builds both halves and runs 59 cases against local servers in about 3 seconds.
+builds both halves and runs 93 cases against local servers in a few seconds.
 
 As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
@@ -99,7 +103,7 @@ Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers, hashes and 
 ## What it leaves out
 
 - Older TLS 1.2 ciphers (CBC and RSA key exchange), which it refuses.
-- POST. It sends only GET.
+- Request bodies from the command line, which sends only GET. The library also sends HEAD, POST, PUT, PATCH and DELETE.
 - Connections kept open between two runs of the command. Only the library keeps them.
 - Profiles other than Chrome and Safari.
 - Authorities limited to something other than host names, such as an organisation, which it refuses rather than checks.
