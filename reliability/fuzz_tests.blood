@@ -1,0 +1,35 @@
+namespace blood_tls.fuzz
+
+priv fn damage(mut t: std.Tape, good: [u8]) -> Vec<u8> {
+    let out = good.to_vec()
+    for _ in 0..t.pick(6) {
+        let at = t.pick(out.len() + 1)
+        let size = std.num.min(t.pick(9), out.len() - at)
+        match t.pick(6) {
+            0 => { if at < out.len() { out[at] ^= 1 << t.pick(8).to_u8() } }
+            1 => { if at < out.len() { out[at] = t.pick(256).to_u8() } }
+            2 => { if at < out.len() { out[at] = [0u8, 1, 127, 128, 254, 255][t.pick(6)] } }
+            3 => out.truncate(at)
+            4 => {
+                let rest = out[at + size..out.len()].to_vec()
+                out.truncate(at)
+                out.push_bytes(rest)
+            }
+            _ => {
+                let rest = out[at..out.len()].to_vec()
+                out.push_bytes(rest[0..size])
+                out.truncate(at + size)
+                out.push_bytes(rest)
+            }
+        }
+    }
+    out
+}
+
+test "fuzz hpack blocks" (seed: u64, mut t: std.Tape) {
+    let decoder = blood_tls.hpack.Decoder.new()
+    for _ in 0..3 {
+        let block = damage(mut t, t.bytes(40))
+        let _ = try { decoder.decode(block)? } catch { blood_tls.Failed { .. } => return }
+    }
+}

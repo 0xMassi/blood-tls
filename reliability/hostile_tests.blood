@@ -1,0 +1,283 @@
+namespace blood_tls.hostile
+
+pub layer Script(move input: Vec<u8>): blood_tls.tls.Wire {
+    fn send(_bytes: [u8]) fails { blood_tls.Failed } {}
+
+    fn receive(from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
+        into.push_bytes(input[from..input.len()])
+        input.len() - from
+    }
+
+    fn is_ready(from: u64, _patience: u64) -> bool fails { blood_tls.Failed } { from < input.len() }
+}
+
+pub struct Server { out: Vec<u8>, suite: blood_tls.keys.Suite, secret: Vec<u8>, keys: blood_tls.keys.Keys }
+
+pub fn ticket() -> blood_tls.hello.Ticket {
+    blood_tls.hello.Ticket { hash: .Sha256, secret: blood_tls.testing.repeated(5, 32), label: [1, 2, 3], mask: 0, life: 30, age: 0 }
+}
+
+pub fn Server.record(mut s: Server, kind: u8, content: [u8]) {
+    let body = content.to_vec()
+    body.push(kind)
+    let header: Vec<u8> = [23, 3, 3]
+    header.push_u16_be((body.len() + 16).to_u16())
+    let tag = s.keys.seal(header, mut body)
+    s.out.push_bytes(header)
+    s.out.push_bytes(body)
+    s.out.push_bytes(tag)
+}
+
+pub fn Server.next_keys(mut s: Server) {
+    s.secret = blood_tls.keys.derive(.Sha256, s.secret, "traffic upd", [])
+    s.keys = blood_tls.keys.Keys.new(s.suite, s.secret)
+}
+
+pub fn message(kind: u8, body: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [kind]
+    out.push_bytes(blood_tls.prefixed(3, body))
+    out
+}
+
+pub struct Turn {
+    pub greeting: Vec<u8> = [],
+    pub extensions: Vec<u8> = [0, 0],
+    pub between: Vec<(u8, Vec<u8>)> = [],
+    pub finish_flip: u8 = 0,
+    pub after_finish: Vec<u8> = [],
+}
+
+pub fn serve(turn: Turn) -> Server {
+    let entropy = blood_tls.hello.fixed()
+    let hash = blood_tls.hash.Hash.Sha256
+    let suite = blood_tls.keys.Suite.ChaCha20Poly1305
+    let offer = ticket()
+    let transcript = blood_tls.hello.client_hello(.Chrome, "example.com", entropy, .None, .Some(ticket()))
+    offer.bind(mut transcript, [])
+    let secret = blood_tls.testing.repeated(4, 32)
+    let first = blood_tls.hello.answer(3, 29, blood_tls.x25519.public_key(secret))
+    let extensions = first[76..first.len()].to_vec()
+    extensions.push_bytes([0, 41, 0, 2, 0, 0])
+    extensions.push_bytes(turn.greeting)
+    let hello = blood_tls.hello.server_message(blood_tls.testing.repeated(9, 32), 3, extensions)
+    transcript.push_bytes(hello)
+    let shared = blood_tls.hello.shared_secret(29, secret, blood_tls.x25519.public_key(entropy.secret)) ?? []
+    let handshake = blood_tls.keys.handshake_secret(hash, .Some(offer.secret.clone()), shared)
+    let server_secret = blood_tls.keys.derive(hash, handshake, "s hs traffic", hash.digest(transcript))
+    let out: Vec<u8> = [22, 3, 3]
+    out.push_bytes(blood_tls.prefixed(2, hello))
+    let s = Server { out, suite, secret: server_secret.clone(), keys: blood_tls.keys.Keys.new(suite, server_secret) }
+    let protocol = message(8, turn.extensions)
+    s.record(22, protocol)
+    transcript.push_bytes(protocol)
+    for (kind, content) in turn.between { s.record(kind, content) }
+    let finish = message(20, blood_tls.keys.finished(hash, server_secret, hash.digest(transcript)))
+    transcript.push_bytes(finish)
+    finish[4] ^= turn.finish_flip
+    finish.push_bytes(turn.after_finish)
+    s.record(22, finish)
+    let master = blood_tls.keys.master_secret(hash, handshake)
+    s.secret = blood_tls.keys.derive(hash, master, "s ap traffic", hash.digest(transcript))
+    s.keys = blood_tls.keys.Keys.new(suite, s.secret)
+    s
+}
+
+pub fn visit(move input: Vec<u8>) -> str {
+    let trust = blood_tls.x509.Trust { roots: [], now: 0 }
+    provide { Script(move input) } {
+        try {
+            let tls = blood_tls.tls.Tls.connect(.Chrome, "example.com", blood_tls.hello.fixed(), trust, .Some(ticket()))?
+            let got = "read "
+            while tls.read()? is .Some(part) { got.push(std.text.from_utf8_lossy(part)) }
+            got
+        } catch { blood_tls.Failed { why } => why }
+    }
+}
+
+priv fn ended(mut s: Server) -> str {
+    s.record(23, "hello")
+    s.record(21, [1, 0])
+    visit(s.out.clone())
+}
+
+priv fn turned(turn: Turn) -> str {
+    let s = serve(turn)
+    ended(mut s)
+}
+
+test "hostile an honest server is heard" {
+    assert turned(Turn {}) == "read hello"
+    assert turned(Turn { finish_flip: 1 }) == "wrong server Finished"
+    let s = serve(Turn {})
+    s.record(23, "hello")
+    assert visit(s.out.clone()) == "receive: UnexpectedEof"
+}
+
+test "hostile rfc 8446 4.6.3 key updates are followed" {
+    let s = serve(Turn {})
+    s.record(23, "one ")
+    s.record(22, [24, 0, 0, 1, 0])
+    s.next_keys()
+    assert ended(mut s) == "read one hello"
+}
+
+test "hostile rfc 8446 4.6.3 malformed key updates are refused" {
+    for bad in [message(24, [2]), message(24, []), message(24, [0, 0])] {
+        let s = serve(Turn {})
+        s.record(22, bad)
+        s.next_keys()
+        assert !ended(mut s).starts_with("read")
+    }
+}
+
+test "hostile rfc 8446 5 key change bytes after the handshake are refused" {
+    let s = serve(Turn {})
+    s.out.push_bytes([20, 3, 3, 0, 1, 1])
+    assert !ended(mut s).starts_with("read")
+}
+
+test "hostile rfc 8446 5.1 empty handshake records are refused" {
+    let s = serve(Turn {})
+    s.record(22, [])
+    assert !ended(mut s).starts_with("read")
+    assert !turned(Turn { between: [(22, [])] }).starts_with("read")
+}
+
+test "hostile rfc 8446 5.1 handshake messages are not interleaved" {
+    let s = serve(Turn {})
+    s.record(22, [4, 0, 0])
+    assert !ended(mut s).starts_with("read")
+}
+
+test "hostile rfc 8446 5.2 records longer than 16384 are refused" {
+    let whole = serve(Turn {})
+    whole.record(23, blood_tls.testing.repeated(97, 16384))
+    assert ended(mut whole).starts_with("read a")
+    let long = serve(Turn {})
+    long.record(23, blood_tls.testing.repeated(97, 16385))
+    assert !ended(mut long).starts_with("read")
+}
+
+test "hostile rfc 8446 4.2 extensions we did not ask for are refused" {
+    assert turned(Turn { extensions: [0, 4, 0, 0, 0, 0] }) == "read hello"
+    assert !turned(Turn { extensions: [0, 4, 0x55, 0x55, 0, 0] }).starts_with("read")
+    assert !turned(Turn { extensions: [0, 6, 0, 51, 0, 2, 0, 29] }).starts_with("read")
+    assert !turned(Turn { greeting: [0x55, 0x55, 0, 0] }).starts_with("read")
+}
+
+test "hostile rfc 8446 4.2 repeated extensions are refused" {
+    let twice = b"\x00\x12\x00\x10\x00\x05\x00\x03\x02h2\x00\x10\x00\x05\x00\x03\x02h2".to_vec()
+    assert !turned(Turn { extensions: twice }).starts_with("read")
+    assert !turned(Turn { greeting: [0, 43, 0, 2, 3, 4] }).starts_with("read")
+}
+
+test "hostile rfc 8446 5.1 nothing follows Finished under the old keys" {
+    assert !turned(Turn { after_finish: [4, 0, 0, 0] }).starts_with("read")
+    assert !turned(Turn { between: [(23, [97])] }).starts_with("read")
+}
+
+test "hostile rfc 8446 6 a stream cut anywhere is an error" {
+    let s = serve(Turn {})
+    s.record(23, "hello")
+    let whole = s.out.clone()
+    s.record(21, [1, 0])
+    for length in 0..s.out.len() { assert !visit(s.out[0..length].to_vec()).starts_with("read") }
+    assert visit(whole) == "receive: UnexpectedEof"
+}
+
+pub fn frame(kind: u8, flags: u8, stream: u64, body: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    blood_tls.http2.write_frame(kind, flags, stream, body, mut out)
+    out
+}
+
+pub fn literal(name: [u8], value: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [0]
+    out.push_bytes(blood_tls.prefixed(1, name))
+    out.push_bytes(blood_tls.prefixed(1, value))
+    out
+}
+
+pub fn exchange(list: Vec<Vec<u8>>) -> str {
+    let exchange = blood_tls.http2.Exchange.new(.Chrome)
+    let input = frame(4, 0, 0, [])
+    for item in list { input.push_bytes(item) }
+    let reply: Vec<u8> = Vec.new()
+    try {
+        let _ = exchange.request("a.b", "/", "", false, 0)?
+        if exchange.take(input, false, 0, mut reply)? is .Some(response) { "read ${std.text.from_utf8_lossy(response.body)}" } else { "waits" }
+    } catch { blood_tls.Failed { why } => why }
+}
+
+priv fn page(name: [u8], value: [u8]) -> str {
+    let block: Vec<u8> = [0x88]
+    block.push_bytes(literal(name, value))
+    exchange([frame(1, 4, 1, block), frame(0, 1, 1, "hi")])
+}
+
+test "hostile rfc 9113 8.2.1 header fields hold no control characters" {
+    assert page("x-a", "b c") == "read hi"
+    for bad in ["b\r\nset-cookie: c", "b\n", "\rb", "b\u{0}"] { assert !page("x-a", bad).starts_with("read") }
+}
+
+test "hostile rfc 9113 8.2.1 header names are lowercase tokens" {
+    for bad in ["X-A", "x a", "x:a", "", "x\r\na"] { assert !page(bad, "b").starts_with("read") }
+}
+
+test "hostile rfc 9113 8.3 pseudo headers come first and are known" {
+    for bad in [":path", ":unknown"] { assert !page(bad, "/").starts_with("read") }
+    let late = literal("x-a", "b")
+    late.push(0x88)
+    assert !exchange([frame(1, 4, 1, late), frame(0, 1, 1, "hi")]).starts_with("read")
+}
+
+test "hostile rfc 9113 6.9 window updates move the window" {
+    let head = frame(1, 4, 1, [0x88])
+    let body = frame(0, 1, 1, "hi")
+    assert exchange([head.clone(), frame(8, 0, 0, [0, 0, 0, 1]), body.clone()]) == "read hi"
+    assert !exchange([head.clone(), frame(8, 0, 0, [0, 0, 0, 0]), body.clone()]).starts_with("read")
+    assert !exchange([head.clone(), frame(8, 0, 0, [0, 0, 1]), body.clone()]).starts_with("read")
+}
+
+test "hostile rfc 9113 6.5.2 settings stay in their ranges" {
+    let head = frame(1, 5, 1, [0x88])
+    for bad in [[0u8, 4, 128, 0, 0, 0], [0u8, 5, 0, 0, 0, 1], [0u8, 2, 0, 0, 0, 2]] {
+        assert !exchange([frame(4, 0, 0, bad), head.clone()]).starts_with("read")
+    }
+}
+
+priv fn plain(text: [u8], is_closed: bool) -> str {
+    try {
+        if blood_tls.http.parse(text, is_closed)? is .Some(response) { "read ${std.text.from_utf8_lossy(response.body)}" } else { "waits" }
+    } catch { blood_tls.Failed { why } => why }
+}
+
+test "hostile rfc 9112 6.3 two different lengths are refused" {
+    assert plain("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nhi", false) == "read hi"
+    assert !plain("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 2\r\n\r\nhi", false).starts_with("read")
+    for bad in ["+2", "-2", "2 2", "0x2", "2_", "2,3", ""] {
+        assert !plain("HTTP/1.1 200 OK\r\nContent-Length: ${bad}\r\n\r\nhi", false).starts_with("read")
+    }
+}
+
+test "hostile rfc 9112 6.1 chunks inside another coding are not the page" {
+    for coding in ["gzip, chunked", "chunked, gzip", "x"] {
+        assert !plain("HTTP/1.1 200 OK\r\nTransfer-Encoding: ${coding}\r\n\r\n2\r\nhi\r\n0\r\n\r\n", true).starts_with("read 2")
+    }
+}
+
+priv fn is_clean(text: str) -> bool {
+    try {
+        let .Some(response) = blood_tls.http.parse(text, false)? else { return false }
+        for (_, value) in response.headers {
+            if value.contains("\r") || value.contains("\n") || value.contains("\u{0}") { return false }
+        }
+        true
+    } catch { blood_tls.Failed { .. } => true }
+}
+
+test "hostile rfc 9110 5.5 control characters in header values are refused or replaced" {
+    for bad in ["b\rset-cookie: c", "b\nset-cookie: c", "b\u{0}c"] {
+        assert is_clean("HTTP/1.1 200 OK\r\nX-A: ${bad}\r\nContent-Length: 2\r\n\r\nhi")
+    }
+}
