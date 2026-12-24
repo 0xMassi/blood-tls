@@ -188,12 +188,9 @@ test "http redirects lead somewhere" {
     assert attempt(moved, false) == .Some(.Some(Response { status: 302, location: .Some("/x"), body: [], stays_open: true }))
 }
 
-test "http request of safari has its own order" {
-    let sent = request(.Safari, split("https://a.b").get()?, "", false)
-    assert sent.starts_with("GET / HTTP/1.1\r\nHost: a.b\r\nSec-Fetch-Dest: document\r\n")
-    assert sent.contains("Version/18.4 Safari/605.1.15\r\n")
-    assert !sent.contains("Priority")
-    assert blood_tls.hex(sent[sent.len() - 62..sent.len()]) == blood_tls.hex("Accept-Encoding: gzip, deflate, br\r\nConnection: keep-alive\r\n\r\n")
+test "http request is safaris" {
+    assert request(.Safari, split("https://localhost:30609/start").get()?, "", false) == "GET /start HTTP/1.1\r\nHost: localhost:30609\r\nSec-Fetch-Dest: document\r\nUser-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.3 Safari/605.1.15\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nSec-Fetch-Site: none\r\nSec-Fetch-Mode: navigate\r\nAccept-Language: en-US,en;q=0.9\r\nPriority: u=0, i\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nConnection: keep-alive\r\n\r\n"
+    assert request(.Safari, split("https://localhost:30611/next?x=1").get()?, "first=1; second=two", true) == "GET /next?x=1 HTTP/1.1\r\nHost: localhost:30611\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nSec-Fetch-Site: none\r\nSec-Fetch-Mode: navigate\r\nUser-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.3 Safari/605.1.15\r\nAccept-Language: en-US,en;q=0.9\r\nSec-Fetch-Dest: document\r\nPriority: u=0, i\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nCookie: first=1; second=two\r\nConnection: keep-alive\r\n\r\n"
 }
 
 test "http cookies travel both ways" {
@@ -201,7 +198,6 @@ test "http cookies travel both ways" {
     let cookies = ["a=1", "b=2; Path=/"]
     assert attempt(text, false) == .Some(.Some(Response { status: 302, location: .Some("/x"), cookies: cookies.to_vec(), body: [], stays_open: true }))
     assert request(.Chrome, split("https://a.b").get()?, "a=1; b=2", false).ends_with("Accept-Language: en-US,en;q=0.9\r\nCookie: a=1; b=2\r\n\r\n")
-    assert request(.Safari, split("https://a.b").get()?, "a=1; b=2", false).ends_with("br\r\nCookie: a=1; b=2\r\nConnection: keep-alive\r\n\r\n")
 }
 
 test "http connections stay open unless told otherwise" {

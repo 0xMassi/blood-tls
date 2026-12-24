@@ -21,13 +21,13 @@ priv const CHROME: [(str, str); 12] = [
 
 priv const SAFARI: [(str, str); 8] = [
     ("Sec-Fetch-Dest", "document"),
-    ("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15"),
+    ("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.3 Safari/605.1.15"),
     ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
     ("Sec-Fetch-Site", "none"),
     ("Sec-Fetch-Mode", "navigate"),
     ("Accept-Language", "en-US,en;q=0.9"),
     ("Priority", "u=0, i"),
-    ("Accept-Encoding", "gzip, deflate, br"),
+    ("Accept-Encoding", "gzip, deflate, br, zstd"),
 ]
 
 pub fn is_move(status: u64) -> bool {
@@ -49,7 +49,12 @@ pub fn headers(browser: blood_tls.hello.Browser, is_redirected: bool, extra: Vec
 }
 
 priv fn standard_headers(browser: blood_tls.hello.Browser, is_redirected: bool) -> Vec<(str, str)> {
-    if browser == .Safari { return SAFARI.to_vec() }
+    if browser == .Safari {
+        let order: [u64; 8] = if is_redirected { [2, 3, 4, 1, 5, 0, 6, 7] } else { [0, 1, 2, 3, 4, 5, 6, 7] }
+        let out: Vec<(str, str)> = Vec.new()
+        for i in order { out.push(SAFARI[i].clone()) }
+        return out
+    }
     let first: u64 = if is_redirected { 3 } else { 0 }
     let out: Vec<(str, str)> = Vec.new()
     for i in first..10 { out.push(CHROME[i].clone()) }
@@ -178,7 +183,7 @@ pub fn request(browser: blood_tls.hello.Browser, target: Url, cookies: str, is_r
     let out = "GET ${target.path} HTTP/1.1\r\nHost: ${target.authority()}\r\n"
     if browser == .Chrome { out.push("Connection: keep-alive\r\n") }
     for (name, value) in headers(browser, is_redirected, extra) {
-        if name == "Priority" || !target.is_secure && std.text.ascii_lower_str(name).starts_with("sec-") { continue }
+        if !target.is_secure && std.text.ascii_lower_str(name).starts_with("sec-") { continue }
         let value = if name == "Accept-Encoding" && !target.is_secure { "gzip, deflate" } else { value.clone() }
         out.push("${name}: ${value}\r\n")
     }
