@@ -69,6 +69,14 @@ def openssl(*args):
     subprocess.run(["openssl", *args], check=True, capture_output=True)
 
 
+def drip(connection, _):
+    connection.recv(4096)
+    connection.sendall(b"\x16\x03\x03\x01\x00")
+    for _ in range(60):
+        connection.sendall(b"\x02")
+        time.sleep(0.2)
+
+
 def certificate(folder, name):
     root, root_key, site, site_key = (str(folder / f"{name}-{part}.pem") for part in ("root", "root-key", "site", "site-key"))
     key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2"]
@@ -80,6 +88,7 @@ def certificate(folder, name):
 with tempfile.TemporaryDirectory() as folder:
     folder = pathlib.Path(folder)
     library = "libblood_tls.dylib" if sys.platform == "darwin" else "libblood_tls.so"
+    subprocess.run(["blood", "build", "-o", str(folder / "blood-tls")], check=True, stdout=subprocess.DEVNULL, cwd=HERE)
     subprocess.run(["blood", "build", ".", "--emit", "cdylib", "-o", str(folder / library)], check=True, stdout=subprocess.DEVNULL, cwd=HERE)
     subprocess.run(["rustc", "--edition", "2024", "-O", str(HERE / "examples/host.rs"), "-L", str(folder), "-C", f"link-arg=-Wl,-rpath,{folder}", "-o", str(folder / "host")], check=True)
     trusted, other = certificate(folder, "trusted"), certificate(folder, "other")
@@ -89,19 +98,23 @@ with tempfile.TemporaryDirectory() as folder:
     for context, pair in zip(contexts, (trusted, other, trusted)):
         context.load_cert_chain(*pair[1:])
     contexts[2].maximum_version = ssl.TLSVersion.TLSv1_2
+    dripping = serve(drip)
     good, bad, old = (serve(answer, context) for context in contexts)
     failures = 0
 
-    def case(name, expected, *args, private=True):
+    def verdict(name, is_right, detail=""):
         global failures
+        failures += not is_right
+        print("ok      " if is_right else "FAILED  ", name, detail)
+
+    def case(name, expected, *args, private=True):
         seen.clear()
         flags = ["--allow-private"] if private else []
         result = subprocess.run([folder / "host", *flags, *args], capture_output=True, text=True, timeout=30, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
         lines = result.stdout.strip().splitlines()
         last = lines[-1].split(" ", 2)[2] if lines else result.stderr
         is_right = expected(last) if callable(expected) else last.startswith(expected)
-        failures += not is_right
-        print("ok      " if is_right else "FAILED  ", name, "" if is_right else (last, seen))
+        verdict(name, is_right, "" if is_right else (last, seen))
 
     base = f"http://127.0.0.1:{web}"
     own = ["-H", "Authorization: secret", "-H", "Cookie: mine=1", "-H", "Accept-Language: it"]
@@ -122,6 +135,10 @@ with tempfile.TemporaryDirectory() as folder:
     case("private address", lambda last: last == "000 connect: refused by the host: private address" and not seen, f"{base}/", private=False)
     case("private name", lambda last: last == "000 connect: refused by the host: private address" and not seen, f"https://localhost:{good}/", private=False)
     case("time limit", lambda last: last.startswith("000 receive: refused by the host: "), "--total", "2", f"{base}/slow")
+    for name, address in (("body", f"{base}/slow"), ("handshake", f"https://localhost:{dripping}/")):
+        start = time.monotonic()
+        alone = subprocess.run([folder / "blood-tls", "--total", "1", address], capture_output=True, text=True, timeout=30, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
+        verdict(f"command line leaves a {name} that drips", alone.returncode == 1 and "receive: TimedOut" in alone.stderr and time.monotonic() - start < 3, alone.stderr.strip())
     case("closed port", "000 connect: refused by the host", "https://127.0.0.1:1/")
     case("through a proxy", lambda last: last.startswith("200") and seen[0] == ("proxy", f"localhost:{good}"), "--proxy", f"127.0.0.1:{proxy}", f"https://localhost:{good}/")
     many = subprocess.run([folder / "host", "--allow-private", *[f"https://localhost:{good}/"] * 200], capture_output=True, text=True, env={**os.environ, "SSL_CERT_FILE": trusted[0]})

@@ -2,6 +2,36 @@ namespace blood_tls
 
 priv const MAX_HOPS: u64 = 20
 priv const PATIENCE: u64 = 20000000000
+priv const TOTAL: u64 = 600
+priv const SECOND: u64 = 1000000000
+
+priv fn left(end: u64) -> u64 needs { std.sys.Clock } fails { std.sys.IoError } {
+    let now = std.sys.Clock.now()
+    if now >= end { fail std.sys.IoError { kind: .TimedOut, path: "" } }
+    end - now
+}
+
+priv layer Timed(end: u64): std.sys.Net needs { std.sys.Net, std.sys.Clock } {
+    fn connect(address: std.sys.SocketAddr, timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
+        let wait = left(end)?
+        if timeout is .Some(most) { wait = std.num.min(wait, most.sec.to_u64() * SECOND) }
+        std.sys.Net.connect(address, .Some(std.os.Timespec { sec: (wait / SECOND).to_i64(), nsec: (wait % SECOND).to_i64() }))?
+    }
+
+    fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, most: u64) -> u64 fails { std.sys.IoError } {
+        left(end)?
+        std.sys.Net.recv_upto(fd, mut into, most)?
+    }
+    ..
+}
+
+priv layer TimedPoll(end: u64): std.sys.Poll needs { std.sys.Poll, std.sys.Clock } {
+    fn wait(mut poller: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, timeout: Option<u64>) -> u64 fails { std.sys.IoError } {
+        let most = left(end)?
+        std.sys.Poll.wait(mut poller, mut events, .Some(std.num.min(most, timeout ?? most)))?
+    }
+    ..
+}
 
 priv layer Printer: blood_tls.trip.Guide needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
     fn check(links: Vec<blood_tls.x509.Link>, staple: Option<Vec<u8>>) fails { Failed } {
@@ -21,12 +51,21 @@ priv layer Printer: blood_tls.trip.Guide needs { std.sys.Stdio, std.sys.Fs, std.
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
     let args = std.os.args()
     let browser: blood_tls.hello.Browser = .Chrome
-    if args.len() > 0 && args[0] == "--safari" {
-        browser = .Safari
+    let total = TOTAL
+    while args.len() > 0 && args[0].starts_with("--") {
+        if args[0] == "--total" && args.len() > 1 {
+            total = try { std.text.parse_u64(args[1])? } catch { _ => 0 }
+            let _ = args.try_remove(0)
+        } else if args[0] == "--safari" {
+            browser = .Safari
+        } else {
+            total = 0
+        }
         let _ = args.try_remove(0)
     }
+    if total == 0 || total > 86400 { args.clear() }
     if args.len() < 1 || args.len() > 2 {
-        std.sys.Stdio.eprintln("usage: blood_tls [--safari] http[s]://host[:port]/path [file for the body]")
+        std.sys.Stdio.eprintln("usage: blood_tls [--safari] [--total seconds] http[s]://host[:port]/path [file for the body]")
         return 2
     }
     let trust = try { blood_tls.roots.load()? } catch {
@@ -42,8 +81,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
             return 1
         }
     }
+    let end = std.sys.Clock.now() + total * SECOND
     while trip.hops < MAX_HOPS {
-        let arrived = try { travel(mut trip)? } catch {
+        let arrived = try { provide { Timed(end), TimedPoll(end) } { travel(mut trip)? } } catch {
             blood_tls.Failed { why } => {
                 std.sys.Stdio.write_out("${trip.url},,,,,,,000\n")?
                 std.sys.Stdio.eprintln("${trip.url}: ${why}")
