@@ -11,6 +11,7 @@ priv const MAX_TICKETS: u64 = 8
 priv const MAX_LIFE: u64 = 604800
 priv const MAX_WARNINGS: u64 = 4
 priv const MAX_UPDATES: u64 = 32
+priv const MAX_CHANGES: u64 = 32
 
 pub service blood_tls.tls.Wire {
     fn send(bytes: [u8]) fails { blood_tls.Failed }
@@ -65,6 +66,7 @@ pub struct Tls {
     read_secret: Vec<u8>,
     write_secret: Vec<u8>,
     updates: u64,
+    changes: u64,
     pending: Vec<u8>,
     input: std.bytes.Bytes,
     received: u64,
@@ -86,6 +88,7 @@ fn Tls.new() -> Tls {
         read_secret: [],
         write_secret: [],
         updates: 0,
+        changes: 0,
         pending: [],
         input: std.bytes.Bytes.new(),
         received: 0,
@@ -258,6 +261,7 @@ pub fn Tls.read_record(mut t: Tls, mut into: Vec<u8>) -> Record needs { Wire } f
     let start = into.len()
     let kind = t.receive(mut into)?
     if kind == DATA {
+        if t.pending.len() > 0 { fail blood_tls.Failed { why: "data inside a handshake message" } }
         if into.len() > start { t.updates = 0 }
         return .Data
     }
@@ -382,22 +386,27 @@ priv fn Tls.receive(mut t: Tls, mut into: Vec<u8>) -> u8 needs { Wire } fails { 
         let kind = t.input.byte(0)
         if kind == CHANGE && t.input.view_range(5, end) == [1] {
             t.input.consume(end)
-            if t.version != .Old { continue }
+            if t.version != .Old {
+                t.changes += 1
+                if t.write_secret.len() > 0 || t.changes > MAX_CHANGES { fail blood_tls.Failed { why: "key change out of turn" } }
+                continue
+            }
             if t.next is .None { fail blood_tls.Failed { why: "key change out of turn" } }
             t.at_record_boundary()?
             t.reading = std.mem.take(mut t.next)
             continue
         }
+        let start = into.len()
         if t.reading is .None {
             into.push_bytes(t.input.view_range(5, end))
         } else if t.version == .Old {
             into.push_bytes(open_old(mut t.reading, kind, t.input.view_range(5, end))?)
         } else {
             if kind != DATA || length < 17 { fail blood_tls.Failed { why: "unencrypted record" } }
-            let start = into.len()
             if !open(mut t.reading, t.input.view_range(0, 5), t.input.view_range(5, end), mut into) {
                 fail blood_tls.Failed { why: "record fails authentication" }
             }
+            if into.len() - start > MAX_PLAIN + 1 { fail blood_tls.Failed { why: "record too long" } }
             kind = 0
             while kind == 0 {
                 if into.len() == start { fail blood_tls.Failed { why: "record without a type" } }
@@ -405,6 +414,8 @@ priv fn Tls.receive(mut t: Tls, mut into: Vec<u8>) -> u8 needs { Wire } fails { 
                 into.truncate(into.len() - 1)
             }
         }
+        if into.len() - start > MAX_PLAIN { fail blood_tls.Failed { why: "record too long" } }
+        if kind == HANDSHAKE && into.len() == start { fail blood_tls.Failed { why: "empty handshake record" } }
         t.input.consume(end)
         return kind
     }

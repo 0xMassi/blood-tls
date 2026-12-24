@@ -104,6 +104,15 @@ test "tls hostile servers get an error" {
     assert failure([ALERT, 3, 3, 0, 0]) == "malformed alert"
     assert failure([HANDSHAKE, 3, 3, 255, 255]) == "record too long"
     assert failure([HANDSHAKE, 3, 3, 0, 4, 2, 255, 255, 255]) == "handshake message too long"
+    assert failure([HANDSHAKE, 3, 3, 0, 0]) == "empty handshake record"
+    let long: Vec<u8> = [HANDSHAKE, 3, 3, 64, 1, 2, 0, 80, 0]
+    long.push_bytes(blood_tls.testing.repeated(0, 16381))
+    assert failure(long) == "record too long"
+    let changes: Vec<u8> = Vec.new()
+    for _ in 0..MAX_CHANGES { changes.push_bytes([CHANGE, 3, 3, 0, 1, 1]) }
+    assert failure(changes.clone()) == "receive: UnexpectedEof"
+    changes.push_bytes([CHANGE, 3, 3, 0, 1, 1])
+    assert failure(changes) == "key change out of turn"
     assert failure(plain) == "unencrypted record"
     assert failure(forged) == "record fails authentication"
 }
