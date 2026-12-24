@@ -1,6 +1,6 @@
 use std::error::Error;
-use std::io::{BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -28,9 +28,16 @@ fn split(url: &str) -> Result<Target<'_>, Box<dyn Error>> {
     Ok(Target { url, host, port: port.parse()?, path })
 }
 
-fn fetch(target: &Target, config: &Arc<ClientConfig>) -> Result<(String, Vec<u8>, usize), Box<dyn Error>> {
+fn is_asked() -> std::io::Result<bool> {
+    Ok(std::io::stdin().lock().read_line(&mut String::new())? > 0)
+}
+
+fn fetch(target: &Target, config: &Arc<ClientConfig>, known: Option<&[SocketAddr]>) -> Result<(String, Vec<u8>, usize), Box<dyn Error>> {
     let start = Instant::now();
-    let addresses: Vec<_> = (target.host, target.port).to_socket_addrs()?.collect();
+    let addresses = match known {
+        Some(known) => known.to_vec(),
+        None => (target.host, target.port).to_socket_addrs()?.collect(),
+    };
     let resolved = Instant::now();
     let socket = TcpStream::connect(&addresses[..])?;
     socket.set_nodelay(true)?;
@@ -40,6 +47,12 @@ fn fetch(target: &Target, config: &Arc<ClientConfig>) -> Result<(String, Vec<u8>
         stream.conn.complete_io(&mut stream.sock)?;
     }
     let secured = Instant::now();
+    if known.is_some() {
+        println!("ready");
+        if !is_asked()? {
+            return Err("nobody asks".into());
+        }
+    }
     let request = format!("GET {} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\n\r\n", target.path, target.host, target.port);
     stream.write_all(request.as_bytes())?;
     let mut received = vec![0; 16384];
@@ -55,6 +68,9 @@ fn fetch(target: &Target, config: &Arc<ClientConfig>) -> Result<(String, Vec<u8>
         return Err("response cut short".into());
     }
     let done = Instant::now();
+    if known.is_some() {
+        return Ok((format!("{} {}", (secured - opened).as_nanos(), (done - first).as_nanos()), received, cut));
+    }
     let ms = |from: Instant, to: Instant| (to - from).as_secs_f64() * 1000.0;
     let line = format!(
         "{},{:.3},{:.3},{:.3},0,{:.3},{:.3},{status}",
@@ -68,10 +84,44 @@ fn fetch(target: &Target, config: &Arc<ClientConfig>) -> Result<(String, Vec<u8>
     Ok((line, received, cut))
 }
 
-fn serve(target: &Target, config: &Arc<ClientConfig>) -> Result<(), Box<dyn Error>> {
+fn stay(target: &Target, config: &Arc<ClientConfig>, times: usize) -> Result<(), Box<dyn Error>> {
     let addresses: Vec<_> = (target.host, target.port).to_socket_addrs()?.collect();
-    for asked in std::io::stdin().lines() {
-        asked?;
+    let socket = TcpStream::connect(&addresses[..])?;
+    socket.set_nodelay(true)?;
+    let mut stream = StreamOwned::new(ClientConnection::new(config.clone(), ServerName::try_from(target.host.to_string())?)?, socket);
+    let request = format!("GET {} HTTP/1.1\r\nHost: {}:{}\r\n\r\n", target.path, target.host, target.port);
+    for _ in 0..times {
+        stream.write_all(request.as_bytes())?;
+        let (mut received, mut length) = (vec![0; 16384], 0);
+        loop {
+            let count = stream.read(&mut received[length..])?;
+            if count == 0 {
+                return Err("closed early".into());
+            }
+            length += count;
+            let Some(cut) = received[..length].windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+            let head = std::str::from_utf8(&received[..cut])?;
+            let size: usize = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).ok_or("response")?.parse()?;
+            if !head.starts_with("HTTP/1.1 200") {
+                return Err("status".into());
+            }
+            if length == cut + 4 + size {
+                break;
+            }
+        }
+    }
+    stream.conn.send_close_notify();
+    stream.flush()?;
+    Ok(())
+}
+
+fn serve(target: &Target, config: &Arc<ClientConfig>, is_stepped: bool) -> Result<(), Box<dyn Error>> {
+    let addresses: Vec<_> = (target.host, target.port).to_socket_addrs()?.collect();
+    while is_asked()? {
+        if is_stepped {
+            println!("{}", fetch(target, config, Some(&addresses))?.0);
+            continue;
+        }
         let mut socket = TcpStream::connect(&addresses[..])?;
         socket.set_nodelay(true)?;
         let start = Instant::now();
@@ -93,7 +143,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     groups.retain(|group| matches!(group.name(), rustls::NamedGroup::X25519 | rustls::NamedGroup::X25519MLKEM768));
     groups.sort_by_key(|group| group.name() == rustls::NamedGroup::X25519);
     let (mut resumption, mut times, mut threads) = (Resumption::disabled(), 1usize, 0usize);
-    let mut serves = false;
+    let (mut serves, mut is_stepped, mut stays) = (false, false, false);
     let mut rest = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -101,13 +151,15 @@ fn run() -> Result<(), Box<dyn Error>> {
             "--x25519" => groups.retain(|group| group.name() == rustls::NamedGroup::X25519),
             "--resume" => resumption = Resumption::default(),
             "--serve" => serves = true,
+            "--steps" => (serves, is_stepped) = (true, true),
+            "--keep" => stays = true,
             "--times" => times = args.next().ok_or("a number")?.parse()?,
             "--threads" => threads = args.next().ok_or("a number")?.parse()?,
             _ => rest.push(arg),
         }
     }
     if rest.is_empty() {
-        eprintln!("usage: client [--x25519] [--resume] [--serve] [--times N] [--threads N] URL [FILE]");
+        eprintln!("usage: client [--x25519] [--resume] [--serve | --steps] [--keep] [--times N] [--threads N] URL [FILE]");
         std::process::exit(2);
     }
     let target = split(&rest[0])?;
@@ -124,17 +176,16 @@ fn run() -> Result<(), Box<dyn Error>> {
     config.resumption = resumption;
     let config = Arc::new(config);
     if serves {
-        return serve(&target, &config);
+        return serve(&target, &config, is_stepped);
     }
     if threads > 0 {
         std::thread::scope(|scope| {
             for _ in 0..threads {
                 scope.spawn(|| {
-                    for _ in 0..times {
-                        if let Err(why) = fetch(&target, &config) {
-                            eprintln!("{}: {why}", target.url);
-                            std::process::exit(1);
-                        }
+                    let done = if stays { stay(&target, &config, times) } else { (0..times).try_for_each(|_| fetch(&target, &config, None).map(|_| ())) };
+                    if let Err(why) = done {
+                        eprintln!("{}: {why}", target.url);
+                        std::process::exit(1);
                     }
                 });
             }
@@ -142,7 +193,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     for _ in 0..times {
-        let (line, received, cut) = fetch(&target, &config)?;
+        let (line, received, cut) = fetch(&target, &config, None)?;
         println!("{line}");
         if let Some(file) = rest.get(1) {
             std::fs::write(file, &received[cut..])?;

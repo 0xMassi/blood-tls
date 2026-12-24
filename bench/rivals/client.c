@@ -13,8 +13,11 @@
 #include <unistd.h>
 
 static SSL_CTX *context;
-static SSL_SESSION *session;
-static int resumes, times = 1;
+static SSL_SESSION *sessions[64];
+static int held;
+static pthread_mutex_t guard = PTHREAD_MUTEX_INITIALIZER;
+static struct addrinfo *known;
+static int resumes, stays, is_stepped, times = 1;
 static char host[256], port[8] = "443";
 static const char *url, *path, *file;
 static int is_plain;
@@ -39,9 +42,25 @@ static void fail(const char *why) {
 
 static int keep(SSL *ssl, SSL_SESSION *fresh) {
     (void)ssl;
-    if (session) SSL_SESSION_free(session);
-    session = fresh;
-    return 1;
+    pthread_mutex_lock(&guard);
+    int has_room = held < 64;
+    if (has_room) sessions[held++] = fresh;
+    pthread_mutex_unlock(&guard);
+    return has_room;
+}
+
+static SSL_SESSION *take(void) {
+    pthread_mutex_lock(&guard);
+    SSL_SESSION *newest = held > 0 ? sessions[--held] : NULL;
+    pthread_mutex_unlock(&guard);
+    return newest;
+}
+
+static void wait_turn(void) {
+    char asked[8];
+    puts("ready");
+    fflush(stdout);
+    if (!fgets(asked, sizeof asked, stdin)) exit(0);
 }
 
 static int dial(struct addrinfo *addresses) {
@@ -75,25 +94,32 @@ static int parse(struct Reply *reply) {
     return atoi(reply->bytes + 9);
 }
 
+static SSL *secure(int connection) {
+    SSL *ssl = SSL_new(context);
+    if (!ssl || SSL_set_tlsext_host_name(ssl, host) != 1 || SSL_set1_host(ssl, host) != 1) fail("setup");
+    SSL_set_fd(ssl, connection);
+    SSL_SESSION *session = resumes ? take() : NULL;
+    if (session) {
+        SSL_set_session(ssl, session);
+        SSL_SESSION_free(session);
+    }
+    if (SSL_connect(ssl) != 1) fail("handshake");
+    return ssl;
+}
+
 static void fetch(int is_quiet) {
     double steps[6];
-    struct addrinfo hints = {}, *addresses;
+    struct addrinfo hints = {}, *addresses = known;
     hints.ai_socktype = SOCK_STREAM;
     steps[0] = now();
-    if (getaddrinfo(host, port, &hints, &addresses) != 0) fail("DNS");
+    if (!addresses && getaddrinfo(host, port, &hints, &addresses) != 0) fail("DNS");
     steps[1] = now();
     int connection = dial(addresses);
-    freeaddrinfo(addresses);
+    if (!known) freeaddrinfo(addresses);
     steps[2] = now();
-    SSL *ssl = NULL;
-    if (!is_plain) {
-        ssl = SSL_new(context);
-        if (!ssl || SSL_set_tlsext_host_name(ssl, host) != 1 || SSL_set1_host(ssl, host) != 1) fail("setup");
-        SSL_set_fd(ssl, connection);
-        if (resumes && session) SSL_set_session(ssl, session);
-        if (SSL_connect(ssl) != 1) fail("handshake");
-    }
+    SSL *ssl = is_plain ? NULL : secure(connection);
     steps[3] = now();
+    if (is_stepped) wait_turn();
     char request[1024];
     int length = snprintf(request, sizeof request, "GET %s HTTP/1.1\r\nHost: %s:%s\r\nConnection: close\r\n\r\n", path, host, port);
     if ((ssl ? SSL_write(ssl, request, length) : (int)write(connection, request, (size_t)length)) != length) fail("write");
@@ -117,7 +143,10 @@ static void fetch(int is_quiet) {
         SSL_free(ssl);
     }
     close(connection);
-    if (!is_quiet) {
+    if (is_stepped) {
+        printf("%.0f %.0f\n", (steps[3] - steps[2]) * 1e6, (steps[5] - steps[4]) * 1e6);
+        fflush(stdout);
+    } else if (!is_quiet) {
         printf("%s,%.3f,%.3f,%.3f,0,%.3f,%.3f,%d\n", url, steps[1] - steps[0], steps[2] - steps[1], steps[3] - steps[2], steps[4] - steps[3],
                steps[5] - steps[0], status);
         if (file) {
@@ -128,29 +157,56 @@ static void fetch(int is_quiet) {
     free(reply.bytes);
 }
 
-static void serve(void) {
+static void stay(void) {
     struct addrinfo hints = {}, *addresses;
     hints.ai_socktype = SOCK_STREAM;
     if (getaddrinfo(host, port, &hints, &addresses) != 0) fail("DNS");
+    int connection = dial(addresses);
+    freeaddrinfo(addresses);
+    SSL *ssl = secure(connection);
+    char request[1024];
+    int length = snprintf(request, sizeof request, "GET %s HTTP/1.1\r\nHost: %s:%s\r\n\r\n", path, host, port);
+    for (int i = 0; i < times; i++) {
+        if (SSL_write(ssl, request, length) != length) fail("write");
+        struct Reply reply = {};
+        for (;;) {
+            reserve(&reply);
+            int count = SSL_read(ssl, reply.bytes + reply.length, (int)(reply.room - reply.length - 1));
+            if (count <= 0) fail("read");
+            reply.length += (size_t)count;
+            reply.bytes[reply.length] = 0;
+            char *end = strstr(reply.bytes, "\r\n\r\n"), *size = strstr(reply.bytes, "Content-Length: ");
+            if (end && size && reply.length - (size_t)(end + 4 - reply.bytes) >= strtoul(size + 16, NULL, 10)) break;
+        }
+        if (parse(&reply) != 200) fail("status");
+        free(reply.bytes);
+    }
+    SSL_shutdown(ssl);
+    SSL_free(ssl);
+    close(connection);
+}
+
+static void serve(void) {
     char asked[8];
     while (fgets(asked, sizeof asked, stdin)) {
-        int connection = dial(addresses);
+        if (is_stepped) {
+            fetch(1);
+            continue;
+        }
+        int connection = dial(known);
         double start = now();
-        SSL *ssl = SSL_new(context);
-        if (!ssl || SSL_set_tlsext_host_name(ssl, host) != 1 || SSL_set1_host(ssl, host) != 1) fail("setup");
-        SSL_set_fd(ssl, connection);
-        if (SSL_connect(ssl) != 1) fail("handshake");
+        SSL *ssl = secure(connection);
         double taken = now() - start;
         SSL_free(ssl);
         close(connection);
         printf("%.0f\n", taken * 1e6);
         fflush(stdout);
     }
-    freeaddrinfo(addresses);
 }
 
 static void *work(void *unused) {
-    for (int i = 0; i < times; i++) fetch(1);
+    if (stays) stay();
+    else for (int i = 0; i < times; i++) fetch(1);
     return unused;
 }
 
@@ -175,11 +231,13 @@ int main(int count, char **arguments) {
         if (strcmp(arguments[i], "--x25519") == 0) groups = "X25519";
         if (strcmp(arguments[i], "--resume") == 0) resumes = 1;
         if (strcmp(arguments[i], "--serve") == 0) serves = 1;
+        if (strcmp(arguments[i], "--steps") == 0) serves = is_stepped = 1;
+        if (strcmp(arguments[i], "--keep") == 0) stays = 1;
         if (strcmp(arguments[i], "--threads") == 0 && i + 1 < count) threads = atoi(arguments[++i]);
         if (strcmp(arguments[i], "--times") == 0 && i + 1 < count) times = atoi(arguments[++i]);
     }
     if (i >= count) {
-        fprintf(stderr, "usage: client [--x25519] [--resume] [--serve] [--times N] [--threads N] URL [FILE]\n");
+        fprintf(stderr, "usage: client [--x25519] [--resume] [--serve | --steps] [--keep] [--times N] [--threads N] URL [FILE]\n");
         return 2;
     }
     url = arguments[i];
@@ -199,6 +257,9 @@ int main(int count, char **arguments) {
         }
     }
     if (serves) {
+        struct addrinfo hints = {};
+        hints.ai_socktype = SOCK_STREAM;
+        if (getaddrinfo(host, port, &hints, &known) != 0) fail("DNS");
         serve();
         return 0;
     }
