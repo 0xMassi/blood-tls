@@ -39,9 +39,9 @@ priv const STATIC: [(str, str); 61] = [
 @derive(Eq)
 pub struct Header { pub name: Vec<u8>, pub value: Vec<u8> }
 
-priv fn Header.cost(h: Header) -> u64 { h.name.len() + h.value.len() + 32 }
+pub fn Header.cost(h: Header) -> u64 { h.name.len() + h.value.len() + 32 }
 
-pub struct Decoder { table: Vec<Header>, size: u64, limit: u64, symbols: Vec<u16> }
+pub struct Decoder { table: Vec<Header>, gone: u64, size: u64, limit: u64, symbols: Vec<u16> }
 
 pub fn Decoder.new() -> Decoder {
     let symbols: Vec<u16> = Vec.new()
@@ -50,7 +50,7 @@ pub fn Decoder.new() -> Decoder {
             if LENGTHS[symbol].to_u64() == length { symbols.push(symbol.to_u16()) }
         }
     }
-    Decoder { table: [], size: 0, limit: MAX_TABLE, symbols }
+    Decoder { table: [], gone: 0, size: 0, limit: MAX_TABLE, symbols }
 }
 
 pub fn Decoder.decode(mut d: Decoder, block: [u8]) -> Vec<Header> fails { blood_tls.Failed } {
@@ -90,7 +90,7 @@ pub fn Decoder.decode(mut d: Decoder, block: [u8]) -> Vec<Header> fails { blood_
 priv fn malformed() -> blood_tls.Failed { blood_tls.Failed { why: "malformed headers" } }
 
 priv fn Decoder.entry(d: Decoder, index: u64) -> Header fails { blood_tls.Failed } {
-    if index == 0 || index > STATIC.len() + d.table.len() { fail malformed() }
+    if index == 0 || index > STATIC.len() + d.table.len() - d.gone { fail malformed() }
     if index <= STATIC.len() {
         let (name, value) = STATIC[index - 1]
         return Header { name: std.bytes.of_str(name), value: std.bytes.of_str(value) }
@@ -100,8 +100,15 @@ priv fn Decoder.entry(d: Decoder, index: u64) -> Header fails { blood_tls.Failed
 
 priv fn Decoder.evict(mut d: Decoder) {
     while d.size > d.limit {
-        let .Some(oldest) = d.table.try_remove(0) else { return }
-        d.size -= oldest.cost()
+        d.size -= d.table[d.gone].cost()
+        d.table[d.gone] = Header { name: [], value: [] }
+        d.gone += 1
+    }
+    if d.gone > d.table.len() / 2 {
+        d.table.reverse()
+        d.table.truncate(d.table.len() - d.gone)
+        d.table.reverse()
+        d.gone = 0
     }
 }
 

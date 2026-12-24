@@ -288,7 +288,7 @@ priv fn Exchange.drain(mut e: Exchange, now: u64, mut reply: Vec<u8>) {
             e.consumed(left, true, now, mut reply)
         }
         for i in 0..whole { e.consumed(e.queue[whole - 1 - i], true, now, mut reply) }
-        for _ in 0..whole { let _ = e.queue.try_remove(0) }
+        if whole > 0 { e.queue = e.queue[whole..e.queue.len()].to_vec() }
     }
 }
 
@@ -389,9 +389,9 @@ priv fn Exchange.frame(mut e: Exchange, kind: u8, flags: u8, stream: u64, body: 
         let .Some(held) = std.mem.take(mut e.block) else {
             fail blood_tls.Failed { why: "headers continue from nowhere" }
         }
-        let block = held.bytes.clone()
-        block.push_bytes(body)
-        return e.headers(block, flags, held.is_last, held.is_stale)?
+        let Block { bytes, is_last, is_stale } = held
+        bytes.push_bytes(body)
+        return e.headers(move bytes, flags, is_last, is_stale)?
     }
     if kind == RESET {
         if is_stale { return false }
@@ -429,13 +429,14 @@ priv fn Exchange.data(mut e: Exchange, flags: u8, body: [u8]) -> bool fails { bl
     flags & END_STREAM != 0
 }
 
-priv fn Exchange.headers(mut e: Exchange, block: Vec<u8>, flags: u8, is_last: bool, is_stale: bool) -> bool fails { blood_tls.Failed } {
+priv fn Exchange.headers(mut e: Exchange, move block: Vec<u8>, flags: u8, is_last: bool, is_stale: bool) -> bool fails { blood_tls.Failed } {
     if block.len() > MAX_BLOCK { fail blood_tls.Failed { why: "headers too long" } }
     if flags & END_HEADERS == 0 {
-        e.block = .Some(Block { bytes: block.clone(), is_last, is_stale })
+        e.block = .Some(Block { bytes: block, is_last, is_stale })
         return false
     }
     let headers = e.decoder.decode(block)?
+    for header in headers { e.received += header.cost() }
     if is_stale { return false }
     if e.status != 0 {
         if !is_last { fail blood_tls.Failed { why: "second set of headers" } }

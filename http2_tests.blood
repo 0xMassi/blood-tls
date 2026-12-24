@@ -325,3 +325,46 @@ test "http2 data for a dropped stream still counts" {
     assert sent[0] == [7872503]
     assert sent[1].len() == 0
 }
+
+@budget(max_steps: 200000000)
+priv fn endure(input: [u8]) fails { blood_tls.Failed } {
+    let exchange = asked(.Chrome)
+    let reply: Vec<u8> = Vec.new()
+    let at: u64 = 0
+    while at < input.len() {
+        let end = std.num.min(at + MAX_FRAME, input.len())
+        let _ = exchange.take(input[at..end], false, 0, mut reply)?
+        exchange.settle(0, mut reply)
+        at = end
+    }
+}
+
+test "http2 work grows with the size and no faster" {
+    let empty = frames([frame(1, 0, 1, [0x88])])
+    for _ in 0..15 { empty.push_bytes(frame(9, 0, 1, blood_tls.testing.repeated(0, MAX_FRAME))) }
+    for _ in 0..4000 { empty.push_bytes(frame(9, 0, 1, [])) }
+    endure(empty)?
+    let tiny = frames([frame(1, 4, 1, [0x88])])
+    for _ in 0..70000 { tiny.push_bytes(frame(0, 0, 1, "x")) }
+    endure(tiny)?
+    let early = header(":status", "103")
+    for _ in 0..4000 { early.push_bytes([0x40, 1, 97, 0]) }
+    let churned = frames([])
+    for _ in 0..4 { churned.push_bytes(frame(1, 4, 1, early)) }
+    endure(churned)?
+}
+
+test "http2 header blocks that unpack to much more are bounded" {
+    let long = header(":status", "103")
+    long.push_bytes([0x40, 1, 97, 0x7f, 0x81, 0x7c])
+    long.push_bytes(blood_tls.testing.repeated(65, 16000))
+    let short = header(":status", "103")
+    for _ in 0..16 { short.push(0xbe) }
+    let exchange = asked(.Chrome)
+    let reply: Vec<u8> = Vec.new()
+    let _ = exchange.take(frames([frame(1, 4, 1, long)]), false, 0, mut reply)?
+    let again = frame(1, 4, 1, short)
+    let count: u64 = 0
+    while attempt(mut exchange, again, mut reply) is .Some(_) { count += 1 }
+    assert count < 600
+}
