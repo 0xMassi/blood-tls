@@ -1,5 +1,15 @@
 namespace blood_tls.fuzz
 
+priv const ROOT: str = "3082016c30820113a0030201020214549ac69c9e1aed9e6a18573c036350b96dde26f9300a06082a8648ce3d040302300c310a300806035504030c0172301e170d3236303130313030303030305a170d3336303130313030303030305a300c310a300806035504030c01723059301306072a8648ce3d020106082a8648ce3d03010703420004b5c554b1283d0095416d1a0254321d92cc7b6d515ffad4ce3f7877d9eeb6ffd9e878181b5e91291c833626f4a00bedc92f4ea191cc97bab617dc942979096d84a3533051301d0603551d0e04160414bdfef67a4a9973fda98412190963a2cd148d8920301f0603551d23041830168014bdfef67a4a9973fda98412190963a2cd148d8920300f0603551d130101ff040530030101ff300a06082a8648ce3d04030203470030440220546a3da878d090a2a01b394e74d9a99701d401b058ae276e09908c98dedb321602200283a74d2b7dc324b17f3747fcdb82e4b90d477fea2d26a17e1b4b3632613a7c"
+priv const LEAF: str = "308201753082011aa00302010202146927385de4cc5aed186fa7227c7f4f60317bb81e300a06082a8648ce3d040302300c310a300806035504030c0172301e170d3236303130313030303030305a170d3336303130313030303030305a300c310a300806035504030c016c3059301306072a8648ce3d020106082a8648ce3d0301070342000472ab08032f5a48a19cebb9fc6645b8b7d38675e3cb9efec5abfc8aefe6a43fe562e7b113161d5d98675ca1db3fb52843388c0d5c40867800739f59da321e0e43a35a305830160603551d11040f300d820b6578616d706c652e636f6d301d0603551d0e0416041428da509b2e2fbf3dd3bf1b06422f069ba76fdf7a301f0603551d23041830168014bdfef67a4a9973fda98412190963a2cd148d8920300a06082a8648ce3d0403020349003046022100d1e85775d51756f43acd20d53390145b5daece5fda9e052b91be3fe0d51ee60c022100bf1a0cc41d50c19e96c5de64a5aa6eaa46a170c730dd298be66c62de5841dee5"
+priv const PROOF: str = "30440220617f0410e1c91f7cdd431953a90bb2f203b9dd3bf5dc3fe6643faace89482906022029e79b9d6ffda7d71bc495f86c9755f7cd092f27717c4aa119c41192294b1d33"
+priv const ANSWER: str = "3081fb0a0100a081f53081f206092b06010505073001010481e43081e1308187a10e300c310a300806035504030c0161180f32303236313231383231353735335a30643062303a300906052b0e03021a050004148f126d039e5e8e8760faa22ee0ea0404962969a5041492b7106359f8bb8c2a003350ae6b52004b437b2e0201058000180f32303236313231383231353735335aa011180f32303236313232333231353735335a300a06082a8648ce3d040302034900304602210085796479f3e54110913796a75efa8f82810a068f09b892a9777bb624e6da4039022100a8e9a8651170f4137978e7ae241f0c9959c839c876748d1c197607d94a9b7bf2"
+priv const LIST: str = "3081b83061020101300a06082a8648ce3d040302300c310a300806035504030c0161170d3236313231383231353735335a170d3236313232333231353735335a30143012020106170d3230303130313030303030305aa00e300c300a0603551d140403020101300a06082a8648ce3d040302034700304402201452fcb01a6d16ead2641ebaa6c24819078758d250d16bf37cd1d53f336936070220365d8d2104e3dbed518579e54196e01803aacd14db1c7d69438fffb596ae0d61"
+priv const AUTHORITY: str = "301306072a8648ce3d020106082a8648ce3d03010703420004b3100b4c93a2ae9e4b1795a4fd396b5647bd081bde68e9372fd242bae8706685c421af366da1a38b9d4be69515ed541d8f21e6ed5f678ec4d06609af30b84421"
+priv const OLD_TURN: str = "160303003f0200003b0303d24774e7bb88d417ab783a534553b60c5242cadb409b63d0aee2832488f021da00c02b000013ff01000100000b00020100002300000017000016030301820b00017e00017b000178308201743082011aa00302010202142217430828c5b36bfbf896a0282147f02e4c1817300a06082a8648ce3d040302300c310a300806035504030c0172301e170d3236303130313030303030305a170d3336303130313030303030305a300c310a300806035504030c01733059301306072a8648ce3d020106082a8648ce3d03010703420004e4e7870f9316997145e05ccb94db1b4062c9cb2e2f03337203c9f3bfddf4ceaf26fd262fc031ae39545cc12b4ac9678ad795c2efeaa8190176ed21d2db5b9d09a35a305830160603551d11040f300d820b6578616d706c652e636f6d301d0603551d0e04160414f5a10808f353672fac65b7a23551ad2ff406e8ba301f0603551d230418301680149ccf3b1328233860469ac187bc3b79870035c280300a06082a8648ce3d040302034800304502207fd912e5a9325ff0fba33d5fcb4a21cf90d1eb3dc0798334d89a27532d19905c022100e759e6cc884d3cb6f07482d0ab00e81ebd376b86f4a2828d06a3f40b3f891cad16030300720c00006e03001d208a15e7afbe586d67bd19849985bbfd4f2ac3b785c75f8f8afc58c0334aa6e376040300463044022003d04713e345383b5f4a0f102d21ea8f7174ad247ed74a77d752d3df325c27fb022045f627e15005c9916f54374e0a3727c84f7dcfaf28e523a66f15e031f220071416030300340d000030030102400028040305030603080708080809080a080b080408050806040105010601030303010302040205020602000016030300040e000000"
+priv const WORDS: str = "e22b0094e3c08d75e39395a9b156d03103d4616f747712e46d4e2707ecdf41a3e689fe1d28510dea64a9980b86c21e28922f7b7a26a69f76286ddf5954edae86b3ba2c67e641022f64e1ee0c12b6ad8a7c155c"
+priv const BYTES: str = "1be7030064c06e959795e48507c834c4974213fc8c80c010280c8e40ce8f01209c5e43a131581c9e40249129541a9dc164b1395c1e5f2014892552995ca154a9355a9dde6034992d569bdde174b93d5e9f3f100c8523d1583c914c01e94c3697975f5058545c525a565e5159555d535b57dfd0d8d4dcd2dad6ded1d9d5ddd3dbd73f3038343c323a363e3139353d333b37bfb0b8b4bcb2bab6beb1b9b5bdb3bbb77f7078747c727a767e7179757d737b77fff0f8f4fcf2faf6fef1f9f5fdf3fbf70fa48100"
+
 priv fn damage(mut t: std.Tape, good: [u8]) -> Vec<u8> {
     let out = good.to_vec()
     for _ in 0..t.pick(6) {
@@ -26,10 +36,281 @@ priv fn damage(mut t: std.Tape, good: [u8]) -> Vec<u8> {
     out
 }
 
-test "fuzz hpack blocks" (seed: u64, mut t: std.Tape) {
+priv fn change(good: [u8], mut t: std.Tape) -> Option<Vec<u8>> {
+    let bad = damage(mut t, good)
+    if bad == good.to_vec() { .None } else { .Some(bad) }
+}
+
+priv fn split(mut t: std.Tape, whole: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = Vec.new()
+    let at: u64 = 0
+    while at < whole.len() {
+        let end = std.num.min(whole.len(), at + 1 + t.pick([1u64, 8, 64, 1024][t.pick(4)]))
+        out.push(whole[at..end].to_vec())
+        at = end
+    }
+    out
+}
+
+priv fn hpack(mut t: std.Tape) {
+    let encoder = blood_tls.hpack.Encoder.new()
     let decoder = blood_tls.hpack.Decoder.new()
+    for _ in 0..3 {
+        if t.pick(4) == 0 { encoder.resize(t.pick(300)) }
+        let wanted: Vec<blood_tls.hpack.Header> = Vec.new()
+        let block: Vec<u8> = Vec.new()
+        encoder.start(mut block)
+        for _ in 0..t.pick(6) {
+            let name = ["cookie", "server", "x-a", "etag"][t.pick(4)]
+            let value = t.ascii(20)
+            encoder.encode(name, value, mut block)
+            wanted.push(blood_tls.hpack.Header { name: std.bytes.of_str(name), value: std.bytes.of_str(value) })
+        }
+        let found = try { decoder.decode(block)? } catch { blood_tls.Failed { .. } => [] }
+        assert found == wanted
+    }
     for _ in 0..3 {
         let block = damage(mut t, t.bytes(40))
         let _ = try { decoder.decode(block)? } catch { blood_tls.Failed { .. } => return }
+    }
+}
+
+priv fn certificate(mut t: std.Tape, is_known: bool) {
+    let trust = blood_tls.x509.Trust { roots: if is_known { [blood_tls.testing.unhex(ROOT)] } else { [] }, now: 1797627600 }
+    let leaf = blood_tls.testing.unhex(LEAF)
+    let .Some(bad) = change(leaf, mut t) else {
+        assert is_known == try { blood_tls.x509.verify_chain([leaf], trust, "example.com")?; true } catch { blood_tls.Failed { .. } => false }
+        return
+    }
+    assert try { blood_tls.x509.verify_chain([bad.clone()], trust, "example.com")?; false } catch { blood_tls.Failed { .. } => true }
+    if !is_known { return }
+    let hollow = blood_tls.x509.Trust { roots: [damage(mut t, blood_tls.testing.unhex(ROOT))], now: 1797627600 }
+    let _ = try { blood_tls.x509.verify_chain([leaf, bad], hollow, "example.com")?; true } catch { blood_tls.Failed { .. } => false }
+}
+
+priv fn evidence(mut t: std.Tape, is_known: bool) {
+    let is_answer = t.pick(2) == 0
+    let good = blood_tls.testing.unhex(if is_answer { ANSWER } else { LIST })
+    let link = blood_tls.x509.Link {
+        serial: [5], is_ca: false, lifetime: 0, lists: [], responders: [],
+        issuer: blood_tls.testing.unhex("300c310a300806035504030c0161"),
+        key: if is_known { blood_tls.testing.unhex(AUTHORITY) } else { [] }, signs_lists: true,
+    }
+    let bad = change(good, mut t)
+    let given = if bad is .Some(changed) { changed.clone() } else { good }
+    let is_judged = try { blood_tls.revocation.judge(given, is_answer, link, 1797631073)?; true } catch { blood_tls.Failed { .. } => false }
+    assert is_judged == (is_known && bad.is_none())
+}
+
+priv fn messages(mut t: std.Tape) {
+    let entropy = blood_tls.hello.fixed()
+    let share = blood_tls.testing.repeated(4, 32)
+    let hello = if t.pick(2) == 0 { blood_tls.hello.answer(3, 29, share) } else { blood_tls.hello.retry(23, "cookie") }
+    let first = damage(mut t, hello)
+    let _ = try { blood_tls.hello.speaks_tls13(first)? } catch { blood_tls.Failed { .. } => false }
+    let is_read = try { blood_tls.hello.server_hello(first, entropy)?.group != 0 } catch { blood_tls.Failed { .. } => false }
+    if first == hello { assert is_read }
+    let _ = try { blood_tls.tls.old_hello(first, entropy.session)?.is_ecdsa } catch { blood_tls.Failed { .. } => false }
+
+    let list = damage(mut t, b"\x00\x0f\x00\x10\x00\x0b\x00\x09\x08http/1.1")
+    let _ = try { blood_tls.tls.read_protocol(blood_tls.hostile.message(8, list))?.0 } catch { blood_tls.Failed { .. } => false }
+    let _ = try { blood_tls.tls.read_staple(damage(mut t, [0, 18, 0, 1, 7, 0, 5, 0, 6, 1, 0, 0, 2, 8, 9]))?.is_some() } catch { blood_tls.Failed { .. } => false }
+    let packed = damage(mut t, blood_tls.testing.unhex("19000014000200000b00000c1f0a00f825000298702501"))
+    for browser in [blood_tls.hello.Browser.Chrome, blood_tls.hello.Browser.Safari] {
+        let _ = try { blood_tls.tls.unpack_certificates(browser, packed)?.len() } catch { blood_tls.Failed { .. } => 0 }
+    }
+    let kept = blood_tls.tls.Tls.new()
+    try { kept.keep_ticket(damage(mut t, b"\x04\x00\x00\x12\x00\x00\x00\x1e\xfa\xd6\xaa\xc5\x02\x00\x00\x00\x03abc\x00\x00"))? } catch { blood_tls.Failed { .. } => () }
+}
+
+priv fn proof(mut t: std.Tape) {
+    let entry = blood_tls.prefixed(3, blood_tls.testing.unhex(LEAF))
+    entry.push_bytes([0, 0])
+    let body: Vec<u8> = [0]
+    body.push_bytes(blood_tls.prefixed(3, entry))
+    let claim: Vec<u8> = [4, 3]
+    claim.push_bytes(blood_tls.prefixed(2, blood_tls.testing.unhex(PROOF)))
+    let good = blood_tls.hostile.message(11, body)
+    let signed = blood_tls.hostile.message(15, claim)
+    let trust = blood_tls.x509.Trust { roots: [blood_tls.testing.unhex(ROOT)], now: 1797627600 }
+    let bad = damage(mut t, good[4..good.len()])
+    let worse = damage(mut t, signed[4..signed.len()])
+    let is_ours = bad == good[4..good.len()].to_vec() && worse == signed[4..signed.len()].to_vec()
+    let is_proven = try {
+        blood_tls.tls.authenticate(blood_tls.hostile.message(11, bad), blood_tls.hostile.message(15, worse), blood_tls.testing.repeated(7, 32), "example.com", trust)?
+        true
+    } catch { blood_tls.Failed { .. } => false }
+    if is_ours { assert is_proven }
+    if worse != signed[4..signed.len()].to_vec() { assert !is_proven }
+}
+
+priv fn records(mut t: std.Tape) {
+    if t.pick(2) == 0 {
+        let turn = blood_tls.testing.unhex(OLD_TURN)
+        let _ = blood_tls.hostile.visit(damage(mut t, turn))
+        return
+    }
+    let s = blood_tls.hostile.serve(blood_tls.hostile.Turn {})
+    let start = s.out.len()
+    let wanted = "read "
+    for _ in 0..t.pick(5) {
+        let part = t.ascii(20)
+        wanted.push(part)
+        s.record(23, part)
+    }
+    s.record(21, [1, 0])
+    if t.pick(2) == 0 {
+        assert blood_tls.hostile.visit(s.out.clone()) == wanted
+        return
+    }
+    let bad = damage(mut t, s.out[start..s.out.len()])
+    let is_same = bad.len() >= s.out.len() - start && bad[0..s.out.len() - start] == s.out[start..s.out.len()]
+    let input = s.out[0..start].to_vec()
+    input.push_bytes(bad)
+    let got = blood_tls.hostile.visit(move input)
+    if !is_same { assert !got.starts_with("read") }
+}
+
+priv fn page(mut t: std.Tape, body: [u8]) -> Vec<u8> {
+    let out = std.bytes.of_str("HTTP/1.1 200 OK\r\nServer: a\r\n")
+    if t.pick(2) == 0 {
+        out.push_str("Content-Length: ${body.len()}\r\n\r\n")
+        out.push_bytes(body)
+        return out
+    }
+    out.push_str("Transfer-Encoding: chunked\r\n\r\n")
+    for part in split(mut t, body) {
+        out.push_str(blood_tls.hex([(part.len() >> 8).to_u8(), part.len().to_u8()]))
+        out.push_str("\r\n")
+        out.push_bytes(part)
+        out.push_str("\r\n")
+    }
+    out.push_str("0\r\n\r\n")
+    out
+}
+
+priv fn first_response(input: [u8], is_closed: bool) -> Option<Option<Vec<u8>>> {
+    try {
+        let .Some(response) = blood_tls.http.parse(input, is_closed)? else { return .Some(.None) }
+        .Some(.Some(response.body.clone()))
+    } catch { blood_tls.Failed { .. } => .None }
+}
+
+priv fn head(mut t: std.Tape) {
+    let body = t.bytes(60)
+    let good = page(mut t, body)
+    assert first_response(good, false) == .Some(.Some(body.clone()))
+    let end = good.len() - 4
+    let cut = good[0..t.pick(end + 1)].to_vec()
+    if body.len() > 0 {
+        let found = first_response(cut, true)
+        assert found is .None || found == .Some(.Some(body.clone()))
+        assert first_response(cut, false) is .Some(early) && (early is .None || early == .Some(body.clone()))
+    }
+    let bad = damage(mut t, good)
+    let _ = first_response(bad, false)
+    let _ = first_response(bad, true)
+}
+
+priv fn gather(parts: Vec<Vec<u8>>) -> Option<Vec<u8>> {
+    let exchange = blood_tls.http2.Exchange.new(.Chrome)
+    let reply: Vec<u8> = Vec.new()
+    try {
+        let _ = exchange.request("a.b", "/", "", false, 0)?
+        for part in parts {
+            if exchange.take(part, true, 0, mut reply)? is .Some(response) { return .Some(response.body.clone()) }
+        }
+        .None
+    } catch { blood_tls.Failed { .. } => .None }
+}
+
+priv fn frames(mut t: std.Tape) {
+    let body = t.bytes(200)
+    let input = blood_tls.hostile.frame(4, 0, 0, [0, 3, 0, 0, 0, 100])
+    let block: Vec<u8> = [0x88]
+    block.push_bytes(blood_tls.hostile.literal("content-length", "${body.len()}"))
+    let at = t.pick(block.len() + 1)
+    input.push_bytes(blood_tls.hostile.frame(1, 0, 1, block[0..at]))
+    input.push_bytes(blood_tls.hostile.frame(9, 4, 1, block[at..block.len()]))
+    for part in split(mut t, body) { input.push_bytes(blood_tls.hostile.frame(0, 0, 1, part)) }
+    input.push_bytes(blood_tls.hostile.frame(0, 1, 1, []))
+    assert gather([input.clone()]) == .Some(body.clone())
+    assert gather(split(mut t, input)) == .Some(body.clone())
+    assert gather([input[0..t.pick(input.len())].to_vec()]) is .None
+    let bad = damage(mut t, input)
+    assert gather([bad.clone()]) == gather(split(mut t, bad))
+}
+
+priv fn packed(mut t: std.Tape) {
+    let good = blood_tls.testing.unhex(if t.pick(2) == 0 { WORDS } else { BYTES })
+    let limit = [0u64, 100, 4096][t.pick(3)]
+    for input in [damage(mut t, good), t.bytes(60)] {
+        let out = try { blood_tls.brotli.unpack(input, limit)? } catch { blood_tls.Failed { .. } => [] }
+        assert out.len() <= limit
+    }
+}
+
+priv fn addresses(mut t: std.Tape) {
+    let pieces = ["http://", "https://", "//", "/", "a.b", "?", "#", ":", "@", "%", "..", " ", "\r\n", "é", "\\", "[", "x", "443", "."]
+    let location = ""
+    for _ in 0..t.pick(8) { location.push(pieces[t.pick(pieces.len())]) }
+    let next = blood_tls.http.follow("https://a.b/c/d?e", location)
+    for i in 0..next.len() { assert next.byte(i) > 32 && next.byte(i) < 127 }
+    let target = try { blood_tls.http.split_url(next)? } catch { blood_tls.Failed { .. } => return }
+    assert target.path.starts_with("/")
+    for bad in ["/", "?", "@", ":", "#"] { assert !target.host.contains(bad) }
+}
+
+priv fn jar(mut t: std.Tape) {
+    let pieces = ["a", "b=", "=", ";", " ", "Domain=", "a.b", ".b", "b", "Path=/", "/c", "Max-Age=", "9", "-1", "Expires=", "Thu, 01 Jan 2099 00:00:00 GMT", "Secure", "\r\n", ",", "é", "99999999999999999999"]
+    let kept = blood_tls.cookies.Jar.new()
+    for _ in 0..3 {
+        let line = ""
+        for _ in 0..t.pick(12) { line.push(pieces[t.pick(pieces.len())]) }
+        kept.keep(line, "a.b", "/c/d", 0)
+    }
+    let header = kept.header("a.b", "/c/d")
+    for i in 0..header.len() { assert header.byte(i) >= 32 && header.byte(i) < 127 }
+    assert kept.header("x.y", "/c/d") == ""
+}
+
+priv fn every(which: u64, mut t: std.Tape) {
+    match which {
+        0 => hpack(mut t)
+        1 => certificate(mut t, true)
+        2 => evidence(mut t, true)
+        3 => messages(mut t)
+        4 => records(mut t)
+        5 => head(mut t)
+        6 => frames(mut t)
+        7 => packed(mut t)
+        8 => addresses(mut t)
+        9 => jar(mut t)
+        _ => proof(mut t)
+    }
+}
+
+test "fuzz hpack" (seed: u64, mut t: std.Tape) { hpack(mut t) }
+
+test "fuzz certificate" (seed: u64, mut t: std.Tape) { certificate(mut t, false) }
+
+test "fuzz evidence" (seed: u64, mut t: std.Tape) { evidence(mut t, false) }
+
+test "fuzz messages" (seed: u64, mut t: std.Tape) { messages(mut t) }
+
+test "fuzz head" (seed: u64, mut t: std.Tape) { head(mut t) }
+
+test "fuzz frames" (seed: u64, mut t: std.Tape) { frames(mut t) }
+
+test "fuzz packed" (seed: u64, mut t: std.Tape) { packed(mut t) }
+
+test "fuzz addresses" (seed: u64, mut t: std.Tape) { addresses(mut t) }
+
+test "fuzz jar" (seed: u64, mut t: std.Tape) { jar(mut t) }
+
+test "fuzz all of them natively" (seed: u64) {
+    for which in 0..11 {
+        let t = std.tape.fresh(seed * 11 + which)
+        every(which, mut t)
     }
 }
