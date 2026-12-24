@@ -1,6 +1,6 @@
 namespace blood_tls.hash
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, bind.Pack)
 pub enum Hash { Sha256, Sha384, Sha512 }
 
 pub fn Hash.size(h: Hash) -> u64 {

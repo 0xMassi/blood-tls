@@ -41,8 +41,10 @@ fn write_frame(kind: u8, flags: u8, stream: u64, body: [u8], mut out: Vec<u8>) {
     out.push_bytes(body)
 }
 
+@derive(bind.Pack)
 struct Block { bytes: Vec<u8>, is_last: bool, is_stale: bool }
 
+@derive(bind.Pack)
 pub struct Exchange {
     browser: blood_tls.hello.Browser,
     encoder: blood_tls.hpack.Encoder,
@@ -76,14 +78,14 @@ pub struct Exchange {
     queue: Vec<u64>,
     queued: u64,
     written: u64,
-    unreported: [u64; 2],
-    limits: [u64; 2],
-    last: [u64; 2],
+    unreported: Vec<u64>,
+    limits: Vec<u64>,
+    last: Vec<u64>,
 }
 
 pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
     let (window, growth) = windows(browser)
-    let limits: [u64; 2] = if browser == .Chrome {
+    let limits: Vec<u64> = if browser == .Chrome {
         [(START_WINDOW + growth) / 2, window / 2]
     } else {
         [(START_WINDOW + growth) / 2 - 1, 500000]

@@ -36,11 +36,12 @@ priv const STATIC: [(str, str); 61] = [
     ("via", ""), ("www-authenticate", ""),
 ]
 
-@derive(Eq)
+@derive(Eq, bind.Pack)
 pub struct Header { pub name: Vec<u8>, pub value: Vec<u8> }
 
 pub fn Header.cost(h: Header) -> u64 { h.name.len() + h.value.len() + 32 }
 
+@derive(bind.Pack)
 pub struct Decoder { table: Vec<Header>, gone: u64, size: u64, limit: u64, symbols: Vec<u16> }
 
 pub fn Decoder.new() -> Decoder {
@@ -172,6 +173,7 @@ fn read_number(block: [u8], mut at: u64, width: u64) -> u64 fails { blood_tls.Fa
     }
 }
 
+@derive(bind.Pack)
 pub struct Encoder { table: Vec<Header>, size: u64, limit: u64, lowest: u64, announced: u64, is_chrome: bool }
 
 pub fn Encoder.new(is_chrome: bool = true) -> Encoder {

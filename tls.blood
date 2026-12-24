@@ -54,7 +54,7 @@ priv fn wait(fd: std.os.Fd, patience: u64) -> bool needs { std.sys.Net, std.sys.
     std.sys.Poll.wait(mut poller, mut events, .Some(patience))? > 0
 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 enum Version { Unknown, Plain, Old, New }
 
 pub struct Tls {
@@ -108,6 +108,54 @@ fn Tls.new() -> Tls {
 pub fn Tls.plain() -> Tls {
     let tls = Tls.new()
     tls.version = .Plain
+    tls
+}
+
+@derive(bind.Pack)
+pub struct Packed {
+    version: Version,
+    warnings: u64,
+    reading: Option<blood_tls.keys.Packed>,
+    writing: Option<blood_tls.keys.Packed>,
+    read_secret: Vec<u8>,
+    write_secret: Vec<u8>,
+    idle: u64,
+    changes: u64,
+    hash: blood_tls.hash.Hash,
+    resumption: Vec<u8>,
+    speaks_http2: bool,
+}
+
+pub fn Tls.pack(t: Tls) -> Option<Packed> {
+    if t.input.len() > 0 || t.pending.len() > 0 { return .None }
+    .Some(Packed {
+        version: t.version,
+        warnings: t.warnings,
+        reading: if t.reading is .Some(keys) { .Some(keys.pack()) } else { .None },
+        writing: if t.writing is .Some(keys) { .Some(keys.pack()) } else { .None },
+        read_secret: t.read_secret.clone(),
+        write_secret: t.write_secret.clone(),
+        idle: t.idle,
+        changes: t.changes,
+        hash: t.hash,
+        resumption: t.resumption.clone(),
+        speaks_http2: t.speaks_http2,
+    })
+}
+
+pub fn Packed.unpack(p: Packed) -> Tls {
+    let tls = Tls.new()
+    tls.version = p.version
+    tls.warnings = p.warnings
+    if p.reading is .Some(keys) { tls.reading = .Some(keys.unpack()) }
+    if p.writing is .Some(keys) { tls.writing = .Some(keys.unpack()) }
+    tls.read_secret = p.read_secret.clone()
+    tls.write_secret = p.write_secret.clone()
+    tls.idle = p.idle
+    tls.changes = p.changes
+    tls.hash = p.hash
+    tls.resumption = p.resumption.clone()
+    tls.speaks_http2 = p.speaks_http2
     tls
 }
 

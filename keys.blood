@@ -1,6 +1,6 @@
 namespace blood_tls.keys
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Suite { Aes128Gcm, Aes256Gcm, ChaCha20Poly1305 }
 
 pub fn Suite.hash(s: Suite) -> blood_tls.hash.Hash {
@@ -10,7 +10,18 @@ pub fn Suite.hash(s: Suite) -> blood_tls.hash.Hash {
     }
 }
 
-pub struct Keys { suite: Suite, cipher: blood_tls.cipher.Cipher, iv: [u8; 12], sequence: u64 }
+pub struct Keys { suite: Suite, cipher: blood_tls.cipher.Cipher, iv: [u8; 12], sequence: u64, key: Vec<u8> }
+
+@derive(bind.Pack)
+pub struct Packed { suite: Suite, key: Vec<u8>, iv: Vec<u8>, sequence: u64 }
+
+pub fn Keys.pack(k: Keys) -> Packed { Packed { suite: k.suite, key: k.key.clone(), iv: k.iv.to_vec(), sequence: k.sequence } }
+
+pub fn Packed.unpack(p: Packed) -> Keys {
+    let keys = p.suite.keys(p.key, p.iv)
+    keys.sequence = p.sequence
+    keys
+}
 
 pub fn Keys.new(suite: Suite, secret: [u8]) -> Keys {
     let hash = suite.hash()
@@ -21,7 +32,7 @@ priv fn Suite.keys(suite: Suite, key: [u8], iv: [u8]) -> Keys {
     let cipher = if suite == .ChaCha20Poly1305 { blood_tls.cipher.Cipher.chacha20_poly1305(key) } else { blood_tls.cipher.Cipher.aes_gcm(key) }
     let kept: [u8; 12] = [0; 12]
     let _ = std.slice.copy_bytes(mut kept, iv)
-    Keys { suite, cipher, iv: kept, sequence: 0 }
+    Keys { suite, cipher, iv: kept, sequence: 0, key: key.to_vec() }
 }
 
 priv fn Suite.key_size(s: Suite) -> u64 { if s == .Aes128Gcm { 16 } else { 32 } }
