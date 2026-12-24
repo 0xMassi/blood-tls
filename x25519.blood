@@ -52,9 +52,6 @@ pub fn shared_secret(secret: [u8], their_public: [u8]) -> Option<[u8; 32]> {
         v = blood_tls.field25519.square(blood_tls.field25519.add(left, right))
         w = blood_tls.field25519.multiply(gap, u)
     }
-    let mask = std.crypto.ct_mask_u64(last)
-    swap(mask, mut x, mut v)
-    swap(mask, mut z, mut w)
     let shared = blood_tls.field25519.canonical(blood_tls.field25519.multiply(x, blood_tls.field25519.invert(z)))
     if std.crypto.ct_is_zero_u64(shared[0] | shared[1] | shared[2] | shared[3]) == 1 { return .None }
     .Some(written(shared))
