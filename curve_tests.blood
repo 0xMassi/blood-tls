@@ -1,0 +1,56 @@
+namespace blood_tls.curve
+
+priv fn scalar<S: blood_tls.field.Field>(mut state: u64) -> Vec<u8> {
+    let limbs = blood_tls.field.edge(mut state)
+    let size = blood_tls.field.Field.size<S>()
+    let out: Vec<u8> = Vec.filled(8 * size, 0)
+    for i in 0..size { std.bytes.store_u64_be_slice(mut out, 8 * i, limbs[i]) }
+    out
+}
+
+priv fn summary<F: blood_tls.field.Field + Curve + Copy, S: blood_tls.field.Field + Copy>() -> str {
+    let state: u64 = 2
+    let seen: Vec<u8> = Vec.new()
+    for _ in 0..40 {
+        let secret = scalar<S>(mut state)
+        if public_key<F, S>(secret) is .Some(key) { seen.push_bytes(key) } else { seen.push(0) }
+    }
+    blood_tls.hex(std.crypto.sha256(seen))
+}
+
+test "curve public keys of edge scalars match big integers" {
+    assert summary<blood_tls.p256.Prime, blood_tls.p256.Order>() == "9979e89509b90f6711a2190c51a937fde49209f45a3f70e3523ffc1d23e281e7"
+    assert summary<blood_tls.p384.Prime, blood_tls.p384.Order>() == "a2f77a9e231f4e15fb9c6803133c6c8da0c5ef317f84674a1895ab2cac1649b9"
+}
+
+priv fn agrees<F: blood_tls.field.Field + Curve + Copy, S: blood_tls.field.Field + Copy>() fails { NotFound } {
+    let one = blood_tls.field.Field.one<S>()
+    let state: u64 = 3
+    let (random, _) = blood_tls.field.read<S>(scalar<S>(mut state))
+    let size = 8 * blood_tls.field.Field.size<S>()
+    for owner in [one, blood_tls.field.subtract(blood_tls.field.zero<S>(), one), random] {
+        let bytes: Vec<u8> = Vec.filled(size, 0)
+        blood_tls.field.write(owner, mut bytes)
+        let encoded = public_key<F, S>(bytes).get()?
+        let key = read<F>(encoded).get()?
+        for i in 0..16 {
+            let (first, _) = blood_tls.field.read<S>(scalar<S>(mut state))
+            let (second, _) = blood_tls.field.read<S>(scalar<S>(mut state))
+            if i % 4 == 0 { second = first }
+            let total = blood_tls.field.add(first, blood_tls.field.multiply(second, owner))
+            blood_tls.field.write(total, mut bytes)
+            if public_key<F, S>(bytes) is .Some(sum) {
+                assert combination_is<F, S>(first, second, key, sum[1..1 + size])
+                sum[size] ^= 1
+                assert !combination_is<F, S>(first, second, key, sum[1..1 + size])
+            } else {
+                assert !combination_is<F, S>(first, second, key, bytes)
+            }
+        }
+    }
+}
+
+test "curve fast and constant-time sums agree" {
+    agrees<blood_tls.p256.Prime, blood_tls.p256.Order>()?
+    agrees<blood_tls.p384.Prime, blood_tls.p384.Order>()?
+}

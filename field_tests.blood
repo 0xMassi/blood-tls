@@ -1,0 +1,42 @@
+namespace blood_tls.field
+
+priv const EDGES: [u64; 8] = [0, 1, 2, 0xffffffff, 0x100000000, 0x8000000000000000, 0xffffffff00000000, 0xffffffffffffffff]
+
+pub fn edge(mut state: u64) -> [u64; 6] {
+    let out: [u64; 6] = [0; 6]
+    for i in 0..6 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        out[i] = EDGES[state >> 61]
+    }
+    out
+}
+
+priv fn settled<F: Field>(limbs: [u64; 6]) -> F {
+    let out: [u64; 6] = [0; 6]
+    let size = F.size()
+    settle(limbs[0..size], 0, F.modulus()[0..size], mut out)
+    F.from(out)
+}
+
+priv fn summary<F: Field + Copy>() -> str {
+    let state: u64 = 1
+    let seen: Vec<u8> = Vec.new()
+    for _ in 0..400 {
+        let x = settled<F>(edge(mut state))
+        let y = settled<F>(edge(mut state))
+        for value in [multiply(x, y), square(x), add(x, y), subtract(x, y)] {
+            let bytes: [u8; 48] = [0; 48]
+            write(value, mut bytes)
+            seen.push_bytes(bytes)
+        }
+        assert is_zero(x) || is_zero(subtract(multiply(multiply(x, y), invert(x)), y))
+    }
+    blood_tls.hex(std.crypto.sha256(seen))
+}
+
+test "field arithmetic at the edges matches big integers" {
+    assert summary<blood_tls.p256.Prime>() == "99b2728bc5880dae8995c12303f5b12ea5c6de5137ceca332097993db8feed2f"
+    assert summary<blood_tls.p256.Order>() == "3d1eb86151e0d28c45e7119250e1b6cccedb8b041b40ca9df7ca427c1543b832"
+    assert summary<blood_tls.p384.Prime>() == "9f2da8b51d017d85ba08922c49499e70bd8e8263a35fa648bd1c3c33e6a52c0c"
+    assert summary<blood_tls.p384.Order>() == "f8f95f5edeba41e2ca4c7697261cb6f5bd4909667977f977097252b3a05d2435"
+}

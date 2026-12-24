@@ -1,0 +1,230 @@
+namespace blood_tls.curve
+
+@derive(Copy)
+pub struct Flat<F> { pub x: F, pub y: F }
+
+@derive(Copy)
+priv struct Point<F> { x: F, y: F, z: F }
+
+pub trait Curve {
+    fn b() -> Self
+    fn base() -> Flat<Self>
+    fn odd_multiple(i: u64) -> Flat<Self>
+}
+
+pub fn read<F: blood_tls.field.Field + Curve + Copy>(encoded: [u8]) -> Option<Flat<F>> {
+    let size = 8 * blood_tls.field.Field.size<F>()
+    if encoded.len() != 1 + 2 * size || encoded[0] != 4 { return .None }
+    let (x, x_fits) = blood_tls.field.read<F>(encoded[1..1 + size])
+    let (y, y_fits) = blood_tls.field.read<F>(encoded[1 + size..1 + 2 * size])
+    let less = blood_tls.field.subtract(blood_tls.field.square(x), triple(blood_tls.field.Field.one<F>()))
+    let right = blood_tls.field.add(blood_tls.field.multiply(less, x), Curve.b<F>())
+    let gap = blood_tls.field.subtract(blood_tls.field.square(y), right)
+    if x_fits && y_fits && blood_tls.field.is_zero(gap) { .Some(Flat { x, y }) } else { .None }
+}
+
+pub fn public_key<F: blood_tls.field.Field + Curve + Copy, S: blood_tls.field.Field + Copy>(secret: [u8]) -> Option<Vec<u8>> {
+    let .Some(affine) = multiply<F, S>(secret, Curve.base<F>()) else { return .None }
+    let size = secret.len()
+    let out: Vec<u8> = Vec.filled(1 + 2 * size, 4)
+    blood_tls.field.write(affine.x, mut out[1..1 + size])
+    blood_tls.field.write(affine.y, mut out[1 + size..1 + 2 * size])
+    .Some(out)
+}
+
+pub fn shared_secret<F: blood_tls.field.Field + Curve + Copy, S: blood_tls.field.Field + Copy>(secret: [u8], theirs: [u8]) -> Option<Vec<u8>> {
+    let .Some(point) = read<F>(theirs) else { return .None }
+    let .Some(affine) = multiply<F, S>(secret, point) else { return .None }
+    let out: Vec<u8> = Vec.filled(secret.len(), 0)
+    blood_tls.field.write(affine.x, mut out)
+    .Some(out)
+}
+
+priv fn multiply<F: blood_tls.field.Field + Copy, S: blood_tls.field.Field + Copy>(secret: [u8], point: Flat<F>) -> Option<Flat<F>> {
+    let (scalar, _) = blood_tls.field.read<S>(secret)
+    let bytes: [u8; 48] = [0; 48]
+    blood_tls.field.write(scalar, mut bytes)
+    let base = point.lift()
+    let table: [Point<F>; 16] = [infinity<F>(); 16]
+    for i in 1..16 { table[i] = add(table[i - 1], base) }
+    let out = infinity<F>()
+    for i in 0..2 * secret.len() {
+        for _ in 0..4 { out = double(out) }
+        let digit = (bytes[i / 2].to_u64() >> (4 * (1 - i % 2))) & 15
+        let row = pick(table, digit)
+        let (sum, _, _) = join(out, row, false)
+        sum = choose(blood_tls.field.zero_mask(row.z), out, sum)
+        out = choose(blood_tls.field.zero_mask(out.z), row, sum)
+    }
+    if blood_tls.field.is_zero(out.z) { return .None }
+    .Some(out.flatten(blood_tls.field.invert(out.z)))
+}
+
+priv fn pick<F: blood_tls.field.Field + Copy>(table: [Point<F>; 16], digit: u64) -> Point<F> {
+    let out = infinity<F>()
+    for i in 1..16 { out = choose(std.crypto.ct_mask_u64(std.crypto.ct_is_zero_u64(i ^ digit)), table[i], out) }
+    out
+}
+
+@inline(always)
+priv fn choose<F: blood_tls.field.Field + Copy>(mask: u64, yes: Point<F>, no: Point<F>) -> Point<F> {
+    Point {
+        x: blood_tls.field.choose(mask, yes.x, no.x),
+        y: blood_tls.field.choose(mask, yes.y, no.y),
+        z: blood_tls.field.choose(mask, yes.z, no.z),
+    }
+}
+
+pub fn combination_is<F: blood_tls.field.Field + Curve + Copy, S: blood_tls.field.Field + Copy>(
+    with_base: S,
+    with_key: S,
+    key: Flat<F>,
+    wanted: [u8],
+) -> bool {
+    let table: [Point<F>; 8] = [key.lift(); 8]
+    let twice = double(table[0])
+    for i in 1..8 { table[i] = add(table[i - 1], twice) }
+    let base_digits = signed_digits<S>(with_base, 7)
+    let key_digits = signed_digits<S>(with_key, 5)
+    let out = infinity<F>()
+    let at: u64 = 385
+    while at > 0 {
+        at -= 1
+        if !blood_tls.field.is_zero(out.z) { out = double(out) }
+        let digit = key_digits[at]
+        if digit != 0 { out = add(out, table[row(digit)].signed(digit < 0)) }
+        digit = base_digits[at]
+        if digit != 0 {
+            out = add_flat(out, Curve.odd_multiple<F>(row(digit)).lift().signed(digit < 0))
+        }
+    }
+    if blood_tls.field.is_zero(out.z) { return false }
+    let (r, _) = blood_tls.field.read<F>(wanted)
+    let gap = blood_tls.field.subtract(blood_tls.field.multiply(r, blood_tls.field.square(out.z)), out.x)
+    if blood_tls.field.is_zero(gap) { return true }
+    let bytes: [u8; 48] = [0; 48]
+    blood_tls.field.write(out.flatten(blood_tls.field.invert(out.z)).x, mut bytes)
+    let (found, fits) = blood_tls.field.read<S>(bytes)
+    let (expected, _) = blood_tls.field.read<S>(wanted)
+    !fits && blood_tls.field.is_zero(blood_tls.field.subtract(found, expected))
+}
+
+priv fn row(digit: i8) -> u64 { digit.abs().to_u64() / 2 }
+
+priv fn signed_digits<S: blood_tls.field.Field + Copy>(scalar: S, width: u64) -> [i8; 385] {
+    let limbs: [u64; 7] = [0; 7]
+    let bytes: [u8; 48] = [0; 48]
+    blood_tls.field.write(scalar, mut bytes)
+    let size = blood_tls.field.Field.size<S>()
+    for i in 0..size { limbs[i] = std.bytes.load_u64_be(bytes, 8 * (size - 1 - i)) }
+    let out: [i8; 385] = [0; 385]
+    let carry: u64 = 0
+    let at: u64 = 0
+    while at <= 64 * size {
+        if (limbs[at / 64] >> (at % 64)) & 1 == carry {
+            at += 1
+            continue
+        }
+        let window = limbs[at / 64] >> (at % 64)
+        if at % 64 > 64 - width { window |= limbs[at / 64 + 1] << (64 - at % 64) }
+        let digit = (window & ((1u64 << width) - 1)) + carry
+        carry = digit >> (width - 1)
+        out[at] = (digit.to_i64() - (carry << width).to_i64()).to_i8()
+        at += width
+    }
+    out
+}
+
+pub fn odd_multiples<F: blood_tls.field.Field + Copy>(base: Flat<F>) -> [Flat<F>; 32] {
+    let twice = double(base.lift())
+    let points: [Point<F>; 32] = [base.lift(); 32]
+    let products: [F; 32] = [points[0].z; 32]
+    for i in 1..32 {
+        points[i] = add(points[i - 1], twice)
+        products[i] = blood_tls.field.multiply(products[i - 1], points[i].z)
+    }
+    let back = blood_tls.field.invert(products[31])
+    let out: [Flat<F>; 32] = [base; 32]
+    for step in 0..31 {
+        let i = 31 - step
+        out[i] = points[i].flatten(blood_tls.field.multiply(back, products[i - 1]))
+        back = blood_tls.field.multiply(back, points[i].z)
+    }
+    out
+}
+
+priv fn Flat.lift<F: blood_tls.field.Field + Copy>(p: Flat<F>) -> Point<F> {
+    Point { x: p.x, y: p.y, z: blood_tls.field.Field.one<F>() }
+}
+
+priv fn Point.signed<F: blood_tls.field.Field + Copy>(p: Point<F>, negative: bool) -> Point<F> {
+    if !negative { return p }
+    let y = blood_tls.field.subtract(blood_tls.field.zero<F>(), p.y)
+    Point { x: p.x, y, z: p.z }
+}
+
+priv fn infinity<F: blood_tls.field.Field + Copy>() -> Point<F> {
+    let one = blood_tls.field.Field.one<F>()
+    Point { x: one, y: one, z: blood_tls.field.zero<F>() }
+}
+
+priv fn Point.flatten<F: blood_tls.field.Field + Copy>(point: Point<F>, back: F) -> Flat<F> {
+    let square = blood_tls.field.square(back)
+    Flat {
+        x: blood_tls.field.multiply(point.x, square),
+        y: blood_tls.field.multiply(point.y, blood_tls.field.multiply(square, back)),
+    }
+}
+
+@inline(always)
+priv fn twofold<F: blood_tls.field.Field + Copy>(value: F) -> F { blood_tls.field.add(value, value) }
+
+@inline(always)
+priv fn triple<F: blood_tls.field.Field + Copy>(value: F) -> F { blood_tls.field.add(twofold(value), value) }
+
+priv fn double<F: blood_tls.field.Field + Copy>(p: Point<F>) -> Point<F> {
+    let delta = blood_tls.field.square(p.z)
+    let gamma2 = twofold(blood_tls.field.square(p.y))
+    let beta4 = twofold(blood_tls.field.multiply(p.x, gamma2))
+    let less = blood_tls.field.subtract(p.x, delta)
+    let alpha = triple(blood_tls.field.multiply(less, blood_tls.field.add(p.x, delta)))
+    let x = blood_tls.field.subtract(blood_tls.field.square(alpha), twofold(beta4))
+    let steep = blood_tls.field.multiply(alpha, blood_tls.field.subtract(beta4, x))
+    let y = blood_tls.field.subtract(steep, twofold(blood_tls.field.square(gamma2)))
+    Point { x, y, z: twofold(blood_tls.field.multiply(p.y, p.z)) }
+}
+
+priv fn add<F: blood_tls.field.Field + Copy>(left: Point<F>, right: Point<F>) -> Point<F> {
+    if blood_tls.field.is_zero(left.z) { return right }
+    let (sum, h, r) = join(left, right, false)
+    if blood_tls.field.is_zero(h) && blood_tls.field.is_zero(r) { double(left) } else { sum }
+}
+
+priv fn add_flat<F: blood_tls.field.Field + Copy>(left: Point<F>, right: Point<F>) -> Point<F> {
+    if blood_tls.field.is_zero(left.z) { return right }
+    let (sum, h, r) = join(left, right, true)
+    if blood_tls.field.is_zero(h) && blood_tls.field.is_zero(r) { double(left) } else { sum }
+}
+
+@inline(always)
+priv fn join<F: blood_tls.field.Field + Copy>(left: Point<F>, right: Point<F>, is_flat: bool) -> (Point<F>, F, F) {
+    let left_square = blood_tls.field.square(left.z)
+    let u2 = blood_tls.field.multiply(right.x, left_square)
+    let s2 = blood_tls.field.multiply(right.y, blood_tls.field.multiply(left.z, left_square))
+    let (u1, s1, z) = (left.x, left.y, left.z)
+    if !is_flat {
+        let right_square = blood_tls.field.square(right.z)
+        u1 = blood_tls.field.multiply(left.x, right_square)
+        s1 = blood_tls.field.multiply(left.y, blood_tls.field.multiply(right.z, right_square))
+        z = blood_tls.field.multiply(left.z, right.z)
+    }
+    let h = blood_tls.field.subtract(u2, u1)
+    let r = blood_tls.field.subtract(s2, s1)
+    let h2 = blood_tls.field.square(h)
+    let h3 = blood_tls.field.multiply(h, h2)
+    let v = blood_tls.field.multiply(u1, h2)
+    let x = blood_tls.field.subtract(blood_tls.field.subtract(blood_tls.field.square(r), h3), twofold(v))
+    let steep = blood_tls.field.multiply(r, blood_tls.field.subtract(v, x))
+    let y = blood_tls.field.subtract(steep, blood_tls.field.multiply(s1, h3))
+    (Point { x, y, z: blood_tls.field.multiply(h, z) }, h, r)
+}

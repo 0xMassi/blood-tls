@@ -1,243 +1,81 @@
 namespace blood_tls.ecdsa
 
-priv const P256_PRIME: [u8; 32] = [
-    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-]
-priv const P256_ORDER: [u8; 32] = [
-    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
-]
-priv const P256_B: [u8; 32] = [
-    0x5a, 0xc6, 0x35, 0xd8, 0xaa, 0x3a, 0x93, 0xe7, 0xb3, 0xeb, 0xbd, 0x55, 0x76, 0x98, 0x86, 0xbc,
-    0x65, 0x1d, 0x06, 0xb0, 0xcc, 0x53, 0xb0, 0xf6, 0x3b, 0xce, 0x3c, 0x3e, 0x27, 0xd2, 0x60, 0x4b,
-]
-priv const P256_X: [u8; 32] = [
-    0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4, 0x40, 0xf2,
-    0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98, 0xc2, 0x96,
-]
-priv const P256_Y: [u8; 32] = [
-    0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a, 0x7c, 0x0f, 0x9e, 0x16,
-    0x2b, 0xce, 0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40, 0x68, 0x37, 0xbf, 0x51, 0xf5,
-]
-priv const P384_PRIME: [u8; 48] = [
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe,
-    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
-]
-priv const P384_ORDER: [u8; 48] = [
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc7, 0x63, 0x4d, 0x81, 0xf4, 0x37, 0x2d, 0xdf,
-    0x58, 0x1a, 0x0d, 0xb2, 0x48, 0xb0, 0xa7, 0x7a, 0xec, 0xec, 0x19, 0x6a, 0xcc, 0xc5, 0x29, 0x73,
-]
-priv const P384_B: [u8; 48] = [
-    0xb3, 0x31, 0x2f, 0xa7, 0xe2, 0x3e, 0xe7, 0xe4, 0x98, 0x8e, 0x05, 0x6b, 0xe3, 0xf8, 0x2d, 0x19,
-    0x18, 0x1d, 0x9c, 0x6e, 0xfe, 0x81, 0x41, 0x12, 0x03, 0x14, 0x08, 0x8f, 0x50, 0x13, 0x87, 0x5a,
-    0xc6, 0x56, 0x39, 0x8d, 0x8a, 0x2e, 0xd1, 0x9d, 0x2a, 0x85, 0xc8, 0xed, 0xd3, 0xec, 0x2a, 0xef,
-]
-priv const P384_X: [u8; 48] = [
-    0xaa, 0x87, 0xca, 0x22, 0xbe, 0x8b, 0x05, 0x37, 0x8e, 0xb1, 0xc7, 0x1e, 0xf3, 0x20, 0xad, 0x74,
-    0x6e, 0x1d, 0x3b, 0x62, 0x8b, 0xa7, 0x9b, 0x98, 0x59, 0xf7, 0x41, 0xe0, 0x82, 0x54, 0x2a, 0x38,
-    0x55, 0x02, 0xf2, 0x5d, 0xbf, 0x55, 0x29, 0x6c, 0x3a, 0x54, 0x5e, 0x38, 0x72, 0x76, 0x0a, 0xb7,
-]
-priv const P384_Y: [u8; 48] = [
-    0x36, 0x17, 0xde, 0x4a, 0x96, 0x26, 0x2c, 0x6f, 0x5d, 0x9e, 0x98, 0xbf, 0x92, 0x92, 0xdc, 0x29,
-    0xf8, 0xf4, 0x1d, 0xbd, 0x28, 0x9a, 0x14, 0x7c, 0xe9, 0xda, 0x31, 0x13, 0xb5, 0xf0, 0xb8, 0xc0,
-    0x0a, 0x60, 0xb1, 0xce, 0x1d, 0x7e, 0x81, 0x9d, 0x7a, 0x43, 0x1d, 0x7c, 0x90, 0xea, 0x0e, 0x5f,
-]
-
 @derive(Copy, Eq, Show)
 pub enum Curve { P256, P384 }
 
-priv fn Curve.size(c: Curve) -> u64 {
-    match c {
-        .P256 => 32
-        .P384 => 48
-    }
+@derive(Copy)
+pub enum EcKey {
+    P256 { point: blood_tls.curve.Flat<blood_tls.p256.Prime> },
+    P384 { point: blood_tls.curve.Flat<blood_tls.p384.Prime> },
 }
-
-priv struct Constants { prime: Vec<u8>, order: Vec<u8>, b: Vec<u8>, x: Vec<u8>, y: Vec<u8> }
-
-priv fn Curve.constants(c: Curve) -> Constants {
-    match c {
-        .P256 => Constants {
-            prime: P256_PRIME.to_vec(),
-            order: P256_ORDER.to_vec(),
-            b: P256_B.to_vec(),
-            x: P256_X.to_vec(),
-            y: P256_Y.to_vec(),
-        }
-        .P384 => Constants {
-            prime: P384_PRIME.to_vec(),
-            order: P384_ORDER.to_vec(),
-            b: P384_B.to_vec(),
-            x: P384_X.to_vec(),
-            y: P384_Y.to_vec(),
-        }
-    }
-}
-
-pub struct EcKey {
-    curve: Curve,
-    field: blood_tls.bignum.Modulus,
-    order: blood_tls.bignum.Modulus,
-    point: Point,
-}
-
-priv struct Point { x: Vec<u64>, y: Vec<u64>, z: Vec<u64> }
 
 pub fn EcKey.new(curve: Curve, encoded: [u8]) -> Option<EcKey> {
-    let size = curve.size()
-    if encoded.len() != 1 + 2 * size || encoded[0] != 4 { return .None }
-    let constants = curve.constants()
-    let .Some(field) = blood_tls.bignum.Modulus.new(constants.prime) else { return .None }
-    let .Some(order) = blood_tls.bignum.Modulus.new(constants.order) else { return .None }
-    let .Some(plain_x) = field.read(encoded[1..1 + size]) else { return .None }
-    let .Some(plain_y) = field.read(encoded[1 + size..1 + 2 * size]) else { return .None }
-    let .Some(plain_b) = field.read(constants.b) else { return .None }
-    let x = field.enter(plain_x)
-    let y = field.enter(plain_y)
-    let cube = field.multiply(field.multiply(x, x), x)
-    let triple = field.add(field.add(x, x), x)
-    let right = field.add(field.subtract(cube, triple), field.enter(plain_b))
-    if field.multiply(y, y) != right { return .None }
-    let z = field.one()
-    .Some(EcKey { curve, field, order, point: Point { x, y, z } })
+    match curve {
+        .P256 => {
+            let .Some(point) = blood_tls.curve.read<blood_tls.p256.Prime>(encoded) else { return .None }
+            .Some(.P256(point))
+        }
+        .P384 => {
+            let .Some(point) = blood_tls.curve.read<blood_tls.p384.Prime>(encoded) else { return .None }
+            .Some(.P384(point))
+        }
+    }
 }
 
-pub fn EcKey.curve(k: EcKey) -> Curve { k.curve }
+pub fn EcKey.curve(k: EcKey) -> Curve { if k is .P256(_) { .P256 } else { .P384 } }
 
 pub fn EcKey.verify(k: EcKey, hash: blood_tls.hash.Hash, message: [u8], signature: [u8]) -> bool {
-    try { k.accepts(hash, message, signature)? } catch { blood_tls.der.Malformed {} => false }
+    let digest = hash.digest(message)
+    try {
+        match k {
+            .P256(point) => accepts<blood_tls.p256.Prime, blood_tls.p256.Order>(point, digest, signature)?
+            .P384(point) => accepts<blood_tls.p384.Prime, blood_tls.p384.Order>(point, digest, signature)?
+        }
+    } catch { blood_tls.der.Malformed {} => false }
 }
 
-priv fn EcKey.accepts(k: EcKey, hash: blood_tls.hash.Hash, message: [u8], signature: [u8]) -> bool fails { blood_tls.der.Malformed } {
+priv fn accepts<F: blood_tls.field.Field + blood_tls.curve.Curve + Copy, S: blood_tls.field.Field + Copy>(
+    key: blood_tls.curve.Flat<F>,
+    digest: [u8],
+    signature: [u8],
+) -> bool fails { blood_tls.der.Malformed } {
     let der = blood_tls.der.Der.new(blood_tls.der.Span.all(signature))
     let pair = der.inside(signature, blood_tls.der.SEQUENCE)?
     der.finish()?
     let r_bytes = pair.natural(signature)?
     let s_bytes = pair.natural(signature)?
     pair.finish()?
-    let .Some(r) = k.order.read(r_bytes.of(signature)) else { return false }
-    let .Some(s) = k.order.read(s_bytes.of(signature)) else { return false }
-    if blood_tls.bignum.is_zero(r) || blood_tls.bignum.is_zero(s) { return false }
+    let size = 8 * blood_tls.field.Field.size<S>()
+    let .Some(wanted) = padded(r_bytes.of(signature), size) else { return false }
+    let .Some(divisor) = padded(s_bytes.of(signature), size) else { return false }
+    let (r, r_fits) = blood_tls.field.read<S>(wanted)
+    let (s, s_fits) = blood_tls.field.read<S>(divisor)
+    if !r_fits || !s_fits || blood_tls.field.is_zero(r) || blood_tls.field.is_zero(s) { return false }
+    let .Some(hashed) = padded(digest[0..std.num.min(digest.len(), size)], size) else { return false }
+    let (e, _) = blood_tls.field.read<S>(hashed)
+    let inverse = blood_tls.field.invert(s)
+    let with_base = blood_tls.field.multiply(e, inverse)
+    let with_key = blood_tls.field.multiply(r, inverse)
+    blood_tls.curve.combination_is<F, S>(with_base, with_key, key, wanted)
+}
 
-    let size = k.curve.size()
-    let digest = hash.digest(message)
-    let kept = std.num.min(digest.len(), size)
-    let e = k.order.reduce_once(blood_tls.bignum.limbs(digest[0..kept], size / 8))
-    let inverse = k.order.invert_modulo_prime(k.order.enter(s))
-    let with_base = k.order.multiply(e, inverse)
-    let with_key = k.order.multiply(r, inverse)
-
-    let .Some(sum) = k.combine(with_base, with_key) else { return false }
-    if blood_tls.bignum.is_zero(sum.z) { return false }
-    let back = k.field.invert_modulo_prime(sum.z)
-    let x = k.field.leave(k.field.multiply(sum.x, k.field.multiply(back, back)))
-    k.order.reduce_once(x) == r
+priv fn padded(bytes: [u8], size: u64) -> Option<Vec<u8>> {
+    if bytes.len() > size { return .None }
+    let out: Vec<u8> = Vec.filled(size - bytes.len(), 0)
+    out.push_bytes(bytes)
+    .Some(out)
 }
 
 pub fn public_key(curve: Curve, secret: [u8]) -> Option<Vec<u8>> {
-    let constants = curve.constants()
-    let base: Vec<u8> = [4]
-    base.push_bytes(constants.x)
-    base.push_bytes(constants.y)
-    let .Some(key) = EcKey.new(curve, base) else { return .None }
-    let .Some(pair) = key.multiply(secret) else { return .None }
-    let out: Vec<u8> = [4]
-    out.push_bytes(pair)
-    .Some(out)
+    match curve {
+        .P256 => blood_tls.curve.public_key<blood_tls.p256.Prime, blood_tls.p256.Order>(secret)
+        .P384 => blood_tls.curve.public_key<blood_tls.p384.Prime, blood_tls.p384.Order>(secret)
+    }
 }
 
 pub fn shared_secret(curve: Curve, secret: [u8], their_public: [u8]) -> Option<Vec<u8>> {
-    let .Some(key) = EcKey.new(curve, their_public) else { return .None }
-    let .Some(pair) = key.multiply(secret) else { return .None }
-    .Some(pair[0..curve.size()].to_vec())
-}
-
-priv fn EcKey.multiply(k: EcKey, secret: [u8]) -> Option<Vec<u8>> {
-    let sum = k.infinity()
-    for i in 0..8 * secret.len() {
-        sum = k.double(sum)
-        let more = k.add(sum, k.point)
-        if (secret[i / 8] >> (7 - i % 8).to_u8()) & 1 == 1 { sum = more }
+    match curve {
+        .P256 => blood_tls.curve.shared_secret<blood_tls.p256.Prime, blood_tls.p256.Order>(secret, their_public)
+        .P384 => blood_tls.curve.shared_secret<blood_tls.p384.Prime, blood_tls.p384.Order>(secret, their_public)
     }
-    if blood_tls.bignum.is_zero(sum.z) { return .None }
-    let back = k.field.invert_modulo_prime(sum.z)
-    let square = k.field.multiply(back, back)
-    let x = k.field.leave(k.field.multiply(sum.x, square))
-    let y = k.field.leave(k.field.multiply(sum.y, k.field.multiply(square, back)))
-    let out = blood_tls.bignum.to_bytes(x, k.curve.size())
-    out.push_bytes(blood_tls.bignum.to_bytes(y, k.curve.size()))
-    .Some(out)
-}
-
-priv fn EcKey.combine(k: EcKey, with_base: [u64], with_key: [u64]) -> Option<Point> {
-    let constants = k.curve.constants()
-    let .Some(x) = k.field.read(constants.x) else { return .None }
-    let .Some(y) = k.field.read(constants.y) else { return .None }
-    let base = Point { x: k.field.enter(x), y: k.field.enter(y), z: k.field.one() }
-    let both = k.add(base, k.point)
-    let sum = k.infinity()
-    let bit = 64 * with_base.len()
-    while bit > 0 {
-        bit -= 1
-        sum = k.double(sum)
-        let has_base = (with_base[bit / 64] >> (bit % 64)) & 1 == 1
-        let has_key = (with_key[bit / 64] >> (bit % 64)) & 1 == 1
-        if has_base && has_key {
-            sum = k.add(sum, both)
-        } else if has_base {
-            sum = k.add(sum, base)
-        } else if has_key {
-            sum = k.add(sum, k.point)
-        }
-    }
-    .Some(sum)
-}
-
-priv fn EcKey.infinity(k: EcKey) -> Point {
-    Point { x: k.field.one(), y: k.field.one(), z: blood_tls.bignum.zeros(k.field.size()) }
-}
-
-priv fn EcKey.double(k: EcKey, point: Point) -> Point {
-    let delta = k.field.multiply(point.z, point.z)
-    let gamma = k.field.multiply(point.y, point.y)
-    let beta = k.field.multiply(point.x, gamma)
-    let product = k.field.multiply(k.field.subtract(point.x, delta), k.field.add(point.x, delta))
-    let alpha = k.field.add(k.field.add(product, product), product)
-    let beta2 = k.field.add(beta, beta)
-    let beta4 = k.field.add(beta2, beta2)
-    let beta8 = k.field.add(beta4, beta4)
-    let x = k.field.subtract(k.field.multiply(alpha, alpha), beta8)
-    let yz = k.field.multiply(point.y, point.z)
-    let square = k.field.multiply(gamma, gamma)
-    let square2 = k.field.add(square, square)
-    let square4 = k.field.add(square2, square2)
-    let square8 = k.field.add(square4, square4)
-    let y = k.field.subtract(k.field.multiply(alpha, k.field.subtract(beta4, x)), square8)
-    Point { x, y, z: k.field.add(yz, yz) }
-}
-
-priv fn EcKey.add(k: EcKey, left: Point, right: Point) -> Point {
-    if blood_tls.bignum.is_zero(left.z) { return right.clone() }
-    if blood_tls.bignum.is_zero(right.z) { return left.clone() }
-    let left_z2 = k.field.multiply(left.z, left.z)
-    let right_z2 = k.field.multiply(right.z, right.z)
-    let u1 = k.field.multiply(left.x, right_z2)
-    let u2 = k.field.multiply(right.x, left_z2)
-    let s1 = k.field.multiply(left.y, k.field.multiply(right.z, right_z2))
-    let s2 = k.field.multiply(right.y, k.field.multiply(left.z, left_z2))
-    let h = k.field.subtract(u2, u1)
-    let r = k.field.subtract(s2, s1)
-    if blood_tls.bignum.is_zero(h) {
-        return if blood_tls.bignum.is_zero(r) { k.double(left) } else { k.infinity() }
-    }
-    let h2 = k.field.multiply(h, h)
-    let h3 = k.field.multiply(h, h2)
-    let v = k.field.multiply(u1, h2)
-    let r2 = k.field.multiply(r, r)
-    let x = k.field.subtract(k.field.subtract(r2, h3), k.field.add(v, v))
-    let y = k.field.subtract(k.field.multiply(r, k.field.subtract(v, x)), k.field.multiply(s1, h3))
-    Point { x, y, z: k.field.multiply(h, k.field.multiply(left.z, right.z)) }
 }
