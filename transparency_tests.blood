@@ -206,3 +206,12 @@ test "transparency list is whole" {
         assert known.ids[8 * i..8 * i + 8] == key_hash(key)[0..8]
     }
 }
+
+test "transparency holds a public authority to it below an unknown root" {
+    let leaf = with_proofs(blood_tls.testing.unhex(SHORT), [])?
+    let known = sample()
+    known.roots = key_hash(blood_tls.testing.unhex(SHORT_ISSUER))[0..8].to_vec()
+    assert !accepts(leaf, SHORT_ISSUER, 90, [], NOW, known)
+    known.roots = key_hash("an authority of nobody here")[0..8].to_vec()
+    assert accepts(leaf, SHORT_ISSUER, 90, [], NOW, known)
+}

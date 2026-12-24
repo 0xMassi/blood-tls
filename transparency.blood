@@ -21,7 +21,7 @@ struct Proof { log: u64, time: i64, is_embedded: bool, message: Vec<u8>, signatu
 pub fn is_old(known: Known, now: i64) -> bool { now - known.born >= 70 * DAY }
 
 pub fn check(leaf: [u8], links: [blood_tls.x509.Link], sent: [u8], now: i64, known: Known) fails { blood_tls.Failed } {
-    if links.is_empty() || is_old(known, now) || find(known.roots, key_hash(links[0].key)) is .None { return }
+    if is_old(known, now) || !links.any({ link => find(known.roots, key_hash(link.key)) is .Some(_) }) { return }
     let link = links[links.len() - 1]
     let proofs: Vec<Proof> = Vec.new()
     try {
