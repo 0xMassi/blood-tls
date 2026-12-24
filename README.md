@@ -6,20 +6,20 @@ A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMas
 
 **Answer (2026-12-23):** on real sites you cannot tell them apart. On one machine, with the network out of the way, Blood finishes a handshake in 1.11 ms against 1.39 ms for Rust, and downloads at 141 MB/s against 193 MB/s with AES.
 
-**Against the libraries people really use (2026-12-24):** Blood loses 41 of 48 rows. Downloads are level with BoringSSL and rustls, and ChaCha20 is a little ahead. Handshakes are about three times slower, and the public-key cryptography is 3 to 24 times slower. [The table](#against-rustls-go-openssl-and-boringssl-2026-12-24-apple-m4-pro) keeps every loss.
+**Against the libraries people really use (2026-12-24):** Blood loses 41 of 48 rows. Downloads are level with BoringSSL and rustls, and ChaCha20 is a little ahead. Handshakes were about three times slower, and the public-key cryptography 3 to 24 times slower. New public-key code went in later the same day: the handshake is now level with BoringSSL within the noise, and the cryptography at most 4 times slower. [The table](#against-rustls-go-openssl-and-boringssl-2026-12-24-apple-m4-pro) keeps every loss.
 
 ## Use
 
     blood build -o blood-tls
     ./blood-tls https://example.com/ body.html
 
-`--safari` as the first argument sends Safari 18.4's handshake and headers in place of Chrome's.
+`--safari` as the first argument sends Safari 26.3's handshake and headers in place of Chrome's.
 
 It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseconds. It follows up to 20 redirects and prints one line for each address. On failure the status is `000`, the reason goes to stderr and the exit code is 1. Revocation evidence is kept in `~/.cache/blood-tls` and used for an hour before the client asks again. `SSL_CERT_FILE` replaces the system's trusted authorities.
 
     blood test
 
-runs the 105 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 114 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
@@ -62,9 +62,9 @@ As a library it checks revocation only when the server staples the answer. The c
 - Cookies, carried from one redirect to the next and forgotten at exit
 - As Chrome, a shorter handshake when a redirect returns to a site it has just left, with the session ticket that site gave
 - As Chrome, one connection for all redirects on the same site: from my connection a hop on httpbin.org takes 107 ms, against 360 ms on a new connection
-- The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser (see below), or of Safari 18.4, tested against recordings of another client that replays it
+- The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser (see below), or of Safari 26.3, tested against recordings of the network code Safari uses
 
-Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers and hashes (AES-GCM, ChaCha20-Poly1305, SHA) come from Blood's standard library. The rest is in this repo, with no third-party dependency.
+Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers, hashes and X25519 come from Blood's standard library. The rest is in this repo, with no third-party dependency.
 
 ## What it leaves out
 
@@ -77,7 +77,9 @@ Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers and hashes (
 - Profiles other than Chrome and Safari.
 - Authorities limited to certain names, which it refuses rather than checks.
 
-I have not checked the cryptography for timing leaks. The P-384 key exchange certainly takes a time that depends on its secret, which lasts for one connection.
+    blood build blood_tls.timing.main -o timing && ./timing
+
+times each operation that holds a secret, on one fixed secret and on random ones, and fails if a t-test can tell them apart (|t| above 4.5). On 2026-12-24 the old code failed for P-384, P-256 and ML-KEM, with |t| up to 1593. The new code stays below 2 (measured on this Mac only). That is a test, not a proof.
 
 ## Faster downloads (2026-12-24, Apple M4 Pro, Blood 0.0.22)
 
@@ -97,6 +99,22 @@ The standard library checks an AES tag before it decrypts. For ChaCha20 it decry
 On a CPU without AES instructions the standard library falls back to portable code. I read its source, and it does not look up memory by secret values, but I have not run it on such a machine.
 
 ## Against rustls, Go, OpenSSL and BoringSSL (2026-12-24, Apple M4 Pro)
+
+The large table is from before the new public-key code. After it, on a busier machine, so compare only within this table:
+
+| | Blood | rustls, aws-lc | rustls, ring | Go | OpenSSL | BoringSSL |
+|---|---|---|---|---|---|---|
+| first handshake, X25519MLKEM768, ms | 0.96 | 28.43 | | 1.16 | 2.15 | 1.07 |
+| later handshakes, X25519MLKEM768, ms | 0.94 | 0.91 | | 1.05 | 1.18 | 0.96 |
+| later handshakes, X25519, ms | 0.38 | 0.33 | 0.31 | 0.40 | 0.44 | 0.35 |
+| ECDSA P-256 verify, us | 41.4 | 26.9 | 29.6 | 36.7 | 34.9 | 26.9 |
+| X25519 shared secret, us | 18.1 | 12.7 | 18.1 | 22.6 | 19.2 | 18.2 |
+| ML-KEM-768 make key, us | 13.8 | 9.1 | | 30.5 | 24.6 | 8.7 |
+| ML-KEM-768 open, us | 7.4 | 8.6 | | 33.2 | 25.8 | 7.2 |
+| RSA-2048 verify, us | 14.1 | 8.3 | 11.3 | 22.8 | 10.4 | 8.1 |
+| P-384 make key, us | 117 | 30.4 | 206 | 74.1 | 75.3 | 207 |
+
+The handshake rows differ by less than their own spread, so they show no winner.
 
     bench/scoreboard.py
 
