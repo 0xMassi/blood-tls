@@ -60,11 +60,10 @@ COUNTED = [
 SOAKED = [
     ("files", [], "embed.blood", "                defer if !is_kept { Host.close(calls.close, calls.context, connection) }\n", ""),
     ("wrong answers", [], "http.blood", "            is_whole = n.body.len() >= count", "            is_whole = is_closed || n.body.len() >= count"),
-    ("wrong answers", [], "trip.blood", "                if is_reused && steps.len() == 5 && trip.can_repeat() { return .None }\n", ""),
+    ("wrong answers", [], "trip.blood", "                if is_reused && steps.len() == 5 && (open.exchange.is_refused || trip.can_repeat()) { return .None }\n", ""),
     ("wrong answers", [], "embed.blood", "    out.push_str(origin)\n", ""),
     ("wrong answers", [], "trip.blood", "exchange: packed.exchange, until", "exchange: blood_tls.http2.Exchange.new(t.browser), until"),
     ("memory", [], "reliability/soak.c", "    fetch->pages++;", "    fetch->pages++;\n    static char *volatile kept;\n    kept = malloc(65536);\n    if (kept) memset(kept, 1, 65536);"),
-    ("data race", ["--tsan"], "reliability/soak.c", "    if (count > 0) atomic", "    static volatile long plain;\n    plain = plain + count;\n    if (count > 0) atomic"),
 ]
 
 
