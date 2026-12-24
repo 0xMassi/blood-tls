@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os, pathlib, socket, ssl, subprocess, sys, tempfile, threading, time
+import os, pathlib, re, socket, ssl, subprocess, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 seen = []
@@ -47,7 +47,7 @@ def tunnel(connection, _):
 
 
 def serve(handle, context=None):
-    listener = socket.create_server(("127.0.0.1", 0))
+    listener = socket.create_server(("127.0.0.1", 0), backlog=128)
     port = listener.getsockname()[1]
 
     def one(connection):
@@ -107,6 +107,10 @@ with tempfile.TemporaryDirectory() as folder:
         failures += not is_right
         print("ok      " if is_right else "FAILED  ", name, detail)
 
+    def took(last, expected):
+        found = re.fullmatch(re.escape(expected) + r" after (\d+) us", last)
+        return int(found[1]) if found else -1
+
     def case(name, expected, *args, private=True):
         seen.clear()
         flags = ["--allow-private"] if private else []
@@ -139,11 +143,19 @@ with tempfile.TemporaryDirectory() as folder:
         start = time.monotonic()
         alone = subprocess.run([folder / "blood-tls", "--total", "1", address], capture_output=True, text=True, timeout=30, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
         verdict(f"command line leaves a {name} that drips", alone.returncode == 1 and "receive: TimedOut" in alone.stderr and time.monotonic() - start < 3, alone.stderr.strip())
+    case("cancelled while waiting", lambda last: 0 <= took(last, "000 receive: refused by the host: cancelled") < 100000, "--cancel", "300", f"https://localhost:{good}/slow")
+    peaks = []
+    for count in (100, 1000):
+        flags = ["--allow-private", "--cancel", "20"]
+        many = subprocess.Popen([folder / "host", *flags, *[f"https://localhost:{good}/slow"] * count], stdout=subprocess.PIPE, text=True, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
+        cancelled = many.stdout.read().count(": cancelled after ")
+        peaks.append(os.wait4(many.pid, 0)[2].ru_maxrss / (1 if sys.platform == "darwin" else 1 / 1024))
+        verdict(f"{cancelled} of {count} cancelled from 24 threads", cancelled == count)
+    verdict(f"memory grew by {(peaks[1] - peaks[0]) / 1e6:.1f} MB over 900 more", peaks[1] - peaks[0] < 4e6)
     case("closed port", "000 connect: refused by the host", "https://127.0.0.1:1/")
     case("through a proxy", lambda last: last.startswith("200") and seen[0] == ("proxy", f"localhost:{good}"), "--proxy", f"127.0.0.1:{proxy}", f"https://localhost:{good}/")
     many = subprocess.run([folder / "host", "--allow-private", *[f"https://localhost:{good}/"] * 200], capture_output=True, text=True, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
     count = many.stdout.count("/ 200 ")
-    failures += count != 200
-    print("ok      " if count == 200 else "FAILED  ", f"{count} of 200 at once from 24 threads")
+    verdict(f"{count} of 200 at once from 24 threads", count == 200)
     print(failures, "failures")
     sys.exit(failures > 0)

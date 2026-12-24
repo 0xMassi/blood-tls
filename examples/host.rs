@@ -1,7 +1,9 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::io::{ErrorKind, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CONNECT: Duration = Duration::from_secs(5);
@@ -40,6 +42,7 @@ struct Options {
     browser: u32,
     limit: u32,
     total: Duration,
+    cancel: Option<Duration>,
     headers: String,
     proxy: Option<String>,
     allow_private: bool,
@@ -53,10 +56,38 @@ struct Hop {
     at: Duration,
 }
 
+#[derive(Default)]
+struct Cancel {
+    state: Mutex<(bool, Option<Arc<TcpStream>>)>,
+}
+
+impl Cancel {
+    fn cancel(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.0 = true;
+        if let Some(stream) = &state.1 {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.state.lock().unwrap().0
+    }
+
+    fn watch(&self, stream: &Arc<TcpStream>) {
+        let mut state = self.state.lock().unwrap();
+        state.1 = Some(stream.clone());
+        if state.0 {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+}
+
 struct Host<'a> {
     options: &'a Options,
+    cancel: &'a Cancel,
     start: Instant,
-    streams: Vec<Option<TcpStream>>,
+    streams: Vec<Option<Arc<TcpStream>>>,
     received: usize,
     hops: Vec<Hop>,
     why: String,
@@ -64,27 +95,35 @@ struct Host<'a> {
 
 impl Host<'_> {
     fn left(&self, most: Duration) -> Option<Duration> {
+        if self.cancel.is_cancelled() {
+            return None;
+        }
         self.options.total.checked_sub(self.start.elapsed()).filter(|left| !left.is_zero()).map(|left| left.min(most))
     }
 
     fn refuse(&mut self, why: &str) -> i64 {
-        self.why = why.into();
+        self.why = if self.cancel.is_cancelled() { "cancelled".into() } else { why.into() };
         -1
     }
 
-    fn dial(&self, addresses: &[SocketAddr]) -> Result<TcpStream, String> {
+    fn dial(&self, addresses: &[SocketAddr]) -> Result<Arc<TcpStream>, String> {
         let mut why = "no address".to_string();
         for address in addresses {
             let wait = self.left(CONNECT).ok_or("out of time")?;
             match TcpStream::connect_timeout(address, wait) {
-                Ok(stream) => return stream.set_nodelay(true).map(|()| stream).map_err(|e| e.to_string()),
+                Ok(stream) => {
+                    stream.set_nodelay(true).map_err(|e| e.to_string())?;
+                    let stream = Arc::new(stream);
+                    self.cancel.watch(&stream);
+                    return Ok(stream);
+                }
                 Err(error) => why = error.to_string(),
             }
         }
         Err(why)
     }
 
-    fn open(&self, host: &str, port: u16) -> Result<TcpStream, String> {
+    fn open(&self, host: &str, port: u16) -> Result<Arc<TcpStream>, String> {
         let bare = host.trim_start_matches('[').trim_end_matches(']');
         let addresses: Vec<_> = (bare, port).to_socket_addrs().map_err(|e| e.to_string())?.collect();
         if !self.options.allow_private && addresses.iter().any(|a| !is_public(a.ip())) {
@@ -94,7 +133,8 @@ impl Host<'_> {
             return self.dial(&addresses);
         };
         let hops: Vec<_> = proxy.to_socket_addrs().map_err(|e| e.to_string())?.collect();
-        let mut stream = self.dial(&hops)?;
+        let connection = self.dial(&hops)?;
+        let mut stream = &*connection;
         stream.set_read_timeout(self.left(CONNECT)).map_err(|e| e.to_string())?;
         write!(stream, "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n").map_err(|e| e.to_string())?;
         let mut reply = Vec::new();
@@ -108,7 +148,7 @@ impl Host<'_> {
         if reply.get(9..12) != Some(b"200") {
             return Err("refused by the proxy".into());
         }
-        Ok(stream)
+        Ok(connection)
     }
 }
 
@@ -166,7 +206,7 @@ extern "C" fn close(context: *mut c_void, id: i64) {
 extern "C" fn send(context: *mut c_void, id: i64, start: *const u8, length: usize) -> i64 {
     let (host, data) = unsafe { (host(context), bytes(start, length)) };
     let Some(wait) = host.left(READ) else { return host.refuse("out of time") };
-    let Some(stream) = &mut host.streams[id as usize] else { return -1 };
+    let Some(mut stream) = host.streams[id as usize].as_deref() else { return -1 };
     match stream.set_write_timeout(Some(wait)).and_then(|()| stream.write_all(data)) {
         Ok(()) => 0,
         Err(error) => host.refuse(&error.to_string()),
@@ -180,8 +220,9 @@ extern "C" fn receive(context: *mut c_void, id: i64, start: *mut u8, length: usi
         return host.refuse("too much data");
     }
     let Some(wait) = host.left(READ) else { return host.refuse("out of time") };
-    let Some(stream) = &mut host.streams[id as usize] else { return -1 };
+    let Some(mut stream) = host.streams[id as usize].as_deref() else { return -1 };
     match stream.set_read_timeout(Some(wait)).and_then(|()| stream.read(into)) {
+        Ok(0) if host.cancel.is_cancelled() => host.refuse("cancelled"),
         Ok(count) => {
             host.received += count;
             count as i64
@@ -193,7 +234,7 @@ extern "C" fn receive(context: *mut c_void, id: i64, start: *mut u8, length: usi
 extern "C" fn is_ready(context: *mut c_void, id: i64, patience: u64) -> i64 {
     let host = unsafe { host(context) };
     let wait = host.left(Duration::from_nanos(patience.max(1000)));
-    let Some(stream) = &mut host.streams[id as usize] else { return 0 };
+    let Some(stream) = host.streams[id as usize].as_deref() else { return 0 };
     let mut byte = [0];
     match stream.set_read_timeout(Some(wait.unwrap_or(Duration::from_micros(1)))).and_then(|()| stream.peek(&mut byte)) {
         Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => 0,
@@ -220,8 +261,8 @@ extern "C" fn failed(context: *mut c_void, start: *const u8, length: usize) {
     host.why = if host.why.is_empty() { why.into_owned() } else { format!("{why}: {}", host.why) };
 }
 
-fn fetch(url: &str, options: &Options, roots: &[u8]) -> (Vec<Hop>, Option<String>) {
-    let mut host = Host { options, start: Instant::now(), streams: Vec::new(), received: 0, hops: Vec::new(), why: String::new() };
+fn fetch(url: &str, options: &Options, roots: &[u8], cancel: &Cancel) -> (Vec<Hop>, Option<String>) {
+    let mut host = Host { options, cancel, start: Instant::now(), streams: Vec::new(), received: 0, hops: Vec::new(), why: String::new() };
     let is_done = unsafe {
         blood_tls_fetch(
             (&raw mut host).cast(),
@@ -252,6 +293,24 @@ fn fetch(url: &str, options: &Options, roots: &[u8]) -> (Vec<Hop>, Option<String
     (host.hops, Some(host.why))
 }
 
+fn fetch_or_cancel(url: &str, options: &Options, roots: &[u8]) -> (Vec<Hop>, Option<String>) {
+    let cancel = Cancel::default();
+    let Some(wait) = options.cancel else { return fetch(url, options, roots, &cancel) };
+    std::thread::scope(|scope| {
+        let (done, is_done) = channel::<()>();
+        let watcher = scope.spawn(|| {
+            let is_done = is_done;
+            let is_late = is_done.recv_timeout(wait) == Err(RecvTimeoutError::Timeout);
+            is_late.then(|| (cancel.cancel(), Instant::now()).1)
+        });
+        let (hops, why) = fetch(url, options, roots, &cancel);
+        let end = Instant::now();
+        drop(done);
+        let since = watcher.join().unwrap().map(|start| end.saturating_duration_since(start));
+        (hops, why.map(|why| since.map_or(why.clone(), |since| format!("{why} after {} us", since.as_micros()))))
+    })
+}
+
 fn main() {
     let mut options = Options { limit: 20, total: Duration::from_secs(40), ..Options::default() };
     let mut urls = Vec::new();
@@ -263,6 +322,7 @@ fn main() {
             "--allow-private" => options.allow_private = true,
             "--limit" => options.limit = value().parse().expect("a number"),
             "--total" => options.total = Duration::from_secs(value().parse().expect("a number")),
+            "--cancel" => options.cancel = Some(Duration::from_millis(value().parse().expect("a number"))),
             "--proxy" => options.proxy = Some(value()),
             "-H" => options.headers += &format!("{}\r\n", value()),
             _ => urls.push(arg),
@@ -276,7 +336,7 @@ fn main() {
             scope.spawn(|| {
                 unsafe { blood_thread_enter() };
                 while let Some(url) = urls.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let (hops, why) = fetch(url, &options, &roots);
+                    let (hops, why) = fetch_or_cancel(url, &options, &roots);
                     let mut out = String::new();
                     for hop in &hops {
                         out += &format!("{url} {} {} {} headers {} bytes {:.0} ms\n", hop.url, hop.status, hop.headers, hop.body.len(), hop.at.as_secs_f64() * 1000.0);
