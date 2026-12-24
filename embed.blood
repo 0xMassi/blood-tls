@@ -7,7 +7,7 @@ priv const DIGEST: u64 = 32
 pub shareable extern service Host {
     @indirect fn open(fp: u64, context: u64, host: [u8], port: u32) -> i64
     @indirect fn close(fp: u64, context: u64, connection: i64)
-    @indirect fn keep(fp: u64, context: u64, connection: i64, key: [u8], state: [u8])
+    @indirect fn keep(fp: u64, context: u64, connection: i64, key: [u8], state: [u8], seconds: u32)
     @indirect fn take(fp: u64, context: u64, key: [u8], mut state: [u8]) -> i64
     @indirect fn send(fp: u64, context: u64, connection: i64, bytes: [u8]) -> i64
     @indirect fn receive(fp: u64, context: u64, connection: i64, mut into: [u8]) -> i64
@@ -125,15 +125,16 @@ pub fn blood_tls_fetch(calls: Calls, browser: u32, wants_proofs: u32, limit: u32
                 steps.push(std.sys.Clock.now())
                 let last = provide { Through(calls, connection), Reporter(calls) } { trip.ride(move target, move steps, mut line, roots[start..roots.len()])? }
                 if is_pooled && line is .Some(open) {
+                    let seconds = trip.idle_limit(open)
                     let rest = provide { Through(calls, connection) } { trip.rest(move open, host, port) }
                     if rest is .Some(bytes) && bytes.len() <= MAX_STATE {
                         is_kept = true
-                        Host.keep(calls.keep, calls.context, connection, place, bytes)
+                        Host.keep(calls.keep, calls.context, connection, place, bytes, seconds)
                     }
                 }
                 if last is .Some(_) {
                     while is_pooled && trip.tickets.try_remove(0) is .Some(kept) {
-                        Host.keep(calls.keep, calls.context, -1, ticket_key(kept.host, kept.port, trust), kept.pack())
+                        Host.keep(calls.keep, calls.context, -1, ticket_key(kept.host, kept.port, trust), kept.pack(), 0)
                     }
                     return 1
                 }

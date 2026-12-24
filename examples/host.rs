@@ -11,7 +11,6 @@ const READ: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_millis(1);
 const MAX_RECEIVED: usize = 64 << 20;
 const THREADS: usize = 24;
-const IDLE: Duration = Duration::from_secs(300);
 const MAX_SAME: usize = 6;
 const MAX_KEPT: usize = 256;
 
@@ -20,7 +19,7 @@ struct Calls {
     context: *mut c_void,
     open: extern "C" fn(*mut c_void, *const u8, usize, u32) -> i64,
     close: extern "C" fn(*mut c_void, i64),
-    keep: Option<extern "C" fn(*mut c_void, i64, *const u8, usize, *const u8, usize)>,
+    keep: Option<extern "C" fn(*mut c_void, i64, *const u8, usize, *const u8, usize, u32)>,
     take: Option<extern "C" fn(*mut c_void, *const u8, usize, *mut u8, usize) -> i64>,
     send: extern "C" fn(*mut c_void, i64, *const u8, usize) -> i64,
     receive: extern "C" fn(*mut c_void, i64, *mut u8, usize) -> i64,
@@ -67,6 +66,7 @@ struct Options {
     proxy: Option<String>,
     allow_private: bool,
     is_fresh: bool,
+    hurry: u32,
     idle: Duration,
     wait: Duration,
     roots: Arc<Vec<u8>>,
@@ -112,6 +112,7 @@ struct Kept {
     stream: Option<Arc<TcpStream>>,
     state: Vec<u8>,
     since: Instant,
+    most: Duration,
 }
 
 #[derive(Default)]
@@ -132,7 +133,7 @@ impl Pool {
 
     fn take(&self, key: &[u8], idle: Duration) -> Option<Kept> {
         let mut all = self.0.lock().unwrap();
-        all.retain(|kept| kept.stream.is_none() || kept.since.elapsed() < idle);
+        all.retain(|kept| kept.stream.is_none() || kept.since.elapsed() < idle.min(kept.most));
         let newest = all.iter().rposition(|kept| kept.key == key)?;
         Some(all.remove(newest))
     }
@@ -285,11 +286,12 @@ fn full_key(host: &Host, key: &[u8]) -> Vec<u8> {
     [&[host.options.allow_private.into()], host.options.proxy.as_deref().unwrap_or("").as_bytes(), b" ", key].concat()
 }
 
-extern "C" fn keep(context: *mut c_void, id: i64, key: *const u8, key_length: usize, state: *const u8, state_length: usize) {
+extern "C" fn keep(context: *mut c_void, id: i64, key: *const u8, key_length: usize, state: *const u8, state_length: usize, seconds: u32) {
     let (host, key, state) = unsafe { (host(context), bytes(key, key_length), bytes(state, state_length)) };
     let stream = usize::try_from(id).ok().and_then(|id| host.streams[id].take());
     host.cancel.state.lock().unwrap().1 = None;
-    host.pool.keep(Kept { key: full_key(host, key), stream, state: state.to_vec(), since: Instant::now() });
+    let most = if seconds == 0 { Duration::MAX } else { Duration::from_secs(seconds.into()) / host.options.hurry };
+    host.pool.keep(Kept { key: full_key(host, key), stream, state: state.to_vec(), since: Instant::now(), most });
 }
 
 extern "C" fn take(context: *mut c_void, key: *const u8, key_length: usize, into: *mut u8, into_length: usize) -> i64 {
@@ -426,7 +428,7 @@ fn read_roots(path: &str) -> Arc<Vec<u8>> {
 
 fn main() {
     let roots = read_roots(&std::env::var("SSL_CERT_FILE").unwrap_or("/etc/ssl/cert.pem".into()));
-    let mut options = Options { limit: 20, method: "GET".into(), total: Duration::from_secs(40), idle: IDLE, roots, ..Options::default() };
+    let mut options = Options { limit: 20, method: "GET".into(), total: Duration::from_secs(40), idle: Duration::MAX, hurry: 1, roots, ..Options::default() };
     let mut threads = THREADS;
     let mut urls = Vec::new();
     let mut args = std::env::args().skip(1);
@@ -437,6 +439,7 @@ fn main() {
             "--chrome" => options.browser = 0,
             "--logs" => options.wants_proofs = true,
             "--fresh" => options.is_fresh = true,
+            "--hurry" => options.hurry = value().parse().expect("a number"),
             "--idle" => options.idle = Duration::from_millis(value().parse().expect("a number")),
             "--wait" => options.wait = Duration::from_millis(value().parse().expect("a number")),
             "--roots" => options.roots = read_roots(&value()),

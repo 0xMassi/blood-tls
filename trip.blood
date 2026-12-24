@@ -171,6 +171,13 @@ pub fn Trip.rest(mut t: Trip, move line: Line, host: str, port: u16) -> Option<V
     .Some(sealed(out.view_of()))
 }
 
+pub fn Trip.idle_limit(t: Trip, line: Line) -> u32 {
+    match t.browser {
+        .Chrome => if line.tls.speaks_http2 { 0 } else { 300 }
+        .Safari => if line.tls.speaks_http2 { 240 } else { 29 }
+    }
+}
+
 pub fn Trip.wake(t: Trip, state: [u8]) -> Option<Line> needs { blood_tls.tls.Wire, std.sys.Clock } {
     let packed: Packed = try {
         let state = opened(state)?

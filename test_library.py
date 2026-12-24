@@ -50,6 +50,9 @@ def answer_one(connection, port):
         connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
     elif method == "HEAD":
         connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Encoding: br\r\n\r\n")
+    elif path == "/pause":
+        time.sleep(0.6)
+        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
     elif path == "/slow":
         connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n")
         for _ in range(60):
@@ -357,6 +360,17 @@ with tempfile.TemporaryDirectory() as folder:
         case(f"a kept connection to a private address is refused to who may not open one, idle {idle}", lambda last: last == "000 connect: refused by the host: private address" and len(seen) == 1, *in_turn, "--idle", idle, page, "--no-private", page)
         case(f"another browser shares nothing, idle {idle}", used(fresh, fresh, *[resumed] * (idle == "0")), *in_turn, "--idle", idle, page, "--safari", page, "--chrome", page)
         case(f"Safari twice, idle {idle}", used(*[fresh] * (1 + (idle == "0"))), *in_turn, "--idle", idle, "--safari", *[page] * 2)
+    for browser, at, address, seconds, hurry, is_new in (
+        ("chrome", good, page, 300, 100, False),
+        ("chrome", good, page, 300, 1000, True),
+        ("chrome", two, page_two, "any", 1000, False),
+        ("safari", good, page, 29, 10, False),
+        ("safari", good, page, 29, 100, True),
+        ("safari", two, page_two, 240, 100, False),
+        ("safari", two, page_two, 240, 1000, True),
+    ):
+        ports_used = [at, web] + [at] * is_new
+        case(f"{browser} keeps {'HTTP/2' if at == two else 'HTTP/1.1'} for {seconds} s, used {600 * hurry // 1000} s later", lambda last: last.startswith("200") and [port for port, _ in opened] == ports_used, *in_turn, f"--{browser}", "--hurry", str(hurry), address, f"{base}/pause", address)
     case("POST never sent: a connection closed in silence is replaced first", used(fresh, resumed), *in_turn, f"{page}last", *form, page)
     for method in ("GET", "HEAD", "PUT", "DELETE"):
         case(f"{method} may run twice: sent again when nobody answers", used(fresh, resumed), *in_turn, f"{page}deaf", "-X", method, page)

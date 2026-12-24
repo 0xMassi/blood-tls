@@ -117,8 +117,9 @@ static void drop(int at) {
     pool[at] = pool[--pool_size];
 }
 
-static void on_keep(void *context, int64_t fd, const char *key, size_t key_size, const char *state, size_t size) {
+static void on_keep(void *context, int64_t fd, const char *key, size_t key_size, const char *state, size_t size, uint32_t seconds) {
     (void)context;
+    (void)seconds;
     if (key_size > KEY || size > STATE) abort();
     pthread_mutex_lock(&lock);
     if (pool_size == KEPT) drop(rand_r(&dice) % KEPT);
