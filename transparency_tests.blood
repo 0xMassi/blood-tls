@@ -1,0 +1,208 @@
+namespace blood_tls.transparency
+
+priv const SHORT: str = "308203e83082038ea003020102021077288510df7e2b1d5b1ebc349a11db61300a06082a8648ce3d0403023051310b300906035504061302555331183016060355040a0c0f53534c20436f72706f726174696f6e3128302606035504030c1f436c6f7564666c61726520544c532049737375696e67204543432043412033301e170d3236313132343233343833345a170d3237303232323233353330385a30163114301206035504030c0b6578616d706c652e636f6d3059301306072a8648ce3d020106082a8648ce3d030107034200042b55c796a7bc4ff5f9eaa7ee97a70e607a3f6f394d374b4dd2263ac988ff1bff86f605fceae55bc3b0491efc9b19a82d641c2a1e23b6d41247a005f04e845df7a38202813082027d300c0603551d130101ff04023000301f0603551d230418301680148303fde7f6f54a4d1541f4ed2216d3320a3eca66306c06082b060105050701010460305e303906082b06010505073002862d687474703a2f2f692e63662d692e73736c2e636f6d2f436c6f7564666c6172652d544c532d492d45332e636572302106082b060105050730018615687474703a2f2f6f2e63662d692e73736c2e636f6d30250603551d11041e301c820b6578616d706c652e636f6d820d2a2e6578616d706c652e636f6d30230603551d20041c301a3008060667810c010201300e060c2b0601040182a9300103010130130603551d25040c300a06082b0601050507030130530603551d1f044c304a3048a046a0448642687474703a2f2f632e63662d692e73736c2e636f6d2f616538303165643163353562623537396437393230386230643737326163666238636333613230382e63726c300e0603551d0f0101ff040403020780300f06092b0601040182da4b2c0402050030820105060a2b06010401d6790204020481f60481f300f100760046a23967c60db64687c66f3df999947693a6a611208457d555e7e3d0a1d9b646000001a20fff3d8100000403004730450221009a315c410943abd71a4b0c81685f9f9825a17e8d2be92363117cf49c40272e2902201f94d0a5bc2d76f292cef29764f4d6a64448bf3b1f15e38f80c2e1332311f5db0077001c9f682ce9faf0456950f81b968a87dddb3210d84ce6c8b2e382524ac4cf599f000001a20fff3d980000040300483046022100d49df94a653cda1ae3bb2bc9d23dd804ff82fddfba4f78fb95da8ea88cfd382f022100be6e4ff3dce92e4dd3ac01c647185135d21cab07f71a118b0dd8c02b5228718b300a06082a8648ce3d040302034800304502206866bd6fe16e3c7a544489e588d692250726f1a43960fb4c76ddb245bb46e44a022100efb265cfb4e80777707cd25aac57efe8ca61fe22d01cc6a04a95d3311c79ebe5"
+priv const SHORT_ISSUER: str = "301306072a8648ce3d020106082a8648ce3d03010703420004fd1d14148e23429326cf70d089d7b11e72ac3e5d595281df1cf5d625b9d67707850b8d12b12b3f40b91f7206e0ff40520a9349f8c971b07eeee0a34551184474"
+priv const LONG: str = "308206823082056aa003020102021001fc68fd084537b393b8d6c708974969300d06092a864886f70d01010b05003058310b300906035504061302424531193017060355040a1310476c6f62616c5369676e206e762d7361312e302c06035504031325476c6f62616c5369676e2041746c617320523320445620544c532043412032303235205134301e170d3236303131333133303334365a170d3237303231343133303334355a30193117301506035504030c0e7777772e707974686f6e2e6f726730820122300d06092a864886f70d01010105000382010f003082010a0282010100be19ea6560f9d8aa40787216dd4d847353e98d476b95ef6ac887edbff5d2dc33b42d11389eb4bfb2ef7f1bcfd3f313efab8a1372575d88c8b83b89afb9cfd941982dd8adc7290d915b36917c992f1b0fa30d35ea26a0e6925b6e7bdf0a87f0afc795108113ddfe8a304067441da323710e2c1918b2f9209030daf47c22b8a0f72097ec798a29649429bbe613449f5406fc92ea205329709d3f37f17f78283eb54c89861acecb77a2e2efd07684ba156b4903d43ca60aa49a47452bc1c19410c9760882a37d657a5b315c842e4619098adec9df7163ea7e87ab2c30b07c44c1797dd6e7e2296e21a4f6c160760f48f62c49e054abd2925fb53dcf2063d58b8ba70203010001a38203853082038130330603551d11042c302a820e7777772e707974686f6e2e6f7267820c2a2e707974686f6e2e6f7267820a707974686f6e2e6f7267300e0603551d0f0101ff0404030205a0301d0603551d250416301406082b0601050507030106082b06010505070302301d0603551d0e04160414a56af5adfeaddd0dd4460a2edec3fa46c05094e030570603551d200450304e3008060667810c0102013042060a2b06010401a0320a01033034303206082b06010505070201162668747470733a2f2f7777772e676c6f62616c7369676e2e636f6d2f7265706f7369746f72792f300c0603551d130101ff0402300030819e06082b0601050507010104819130818e304006082b060105050730018634687474703a2f2f6f6373702e676c6f62616c7369676e2e636f6d2f63612f677361746c617372336476746c736361323032357134304a06082b06010505073002863e687474703a2f2f7365637572652e676c6f62616c7369676e2e636f6d2f6361636572742f677361746c617372336476746c7363613230323571342e637274301f0603551d23041830168014b0439e3070f6defd541e123a1de0f761cbfb20c730480603551d1f0441303f303da03ba0398637687474703a2f2f63726c2e676c6f62616c7369676e2e636f6d2f63612f677361746c617372336476746c7363613230323571342e63726c30820187060a2b06010401d67902040204820177048201730171007700604c9aaf7a7f775f01d406fc920dc899eb0b1c7df8c9521bfafa17773b978bc90000019bb77490720000040300483046022100c3be0d91c55337497b2d1b0d40ba13f68317130bfba85b5f551e95ef569006f1022100c8128fab0beeb478ce6df6d9d735011219d6ce6e2b01bcaf87eb67dedf1cad800075004c63dc98e59c1dab88f61e8a3ddeae8fab44a3377b5f9b94c3fba19cfcc1be260000019bb774905800000403004630440220258a774e4b2b628c4ef0bd3223532814bfe0203e5180f7811c082060505860dd0220767ce8bab4f8ea3c96eafa1eff0d435bd80d428dccddd8cd9f826a1b67620a53007f008eca470bacde6af3a206b0a47a84b746fe1fc6bf953e25e69b4ee40248f3c6e80000019bb77493c20008000005000160689f0403004830460221009cf7eb69432056ecf4acc7d1902c4c6b4a8b4ca79ea542f6af0d8079274be1c5022100d5c7adfccdde82bd5fde50e29e78487795c06a7f07c740fdc2583391434d5bf6300d06092a864886f70d01010b05000382010100b5e078f50b00910ee46fd6f9c6af15f8fb9efcb59ad08bc5c49ce07fd8f17cc2c11b8b0fb4bacf061ff1860b6383bd4db2091cfd0bd736dd7f23e27b78a87130bf0b2e119c444e92ba3854a2b4b665c474f8d1c273777718beadfa7a1ef6b3a9665f608be12ad22f25bb7c231c6b91a10d91ceae6832581634867f2ec64b440baf84184072a80fda0e0df2fc72627801c8d7c14a2f2b0535fc9d7a5902be22a9dfd4c6c9b1cfc01c58acff11441ce4c857286d4d2b99eb06c27fa0f8e85a92444a88bafab4dd0e334e4e12d23ca002e6db1878b674a7638f51b3b34ebe8d24640839e2d24cb4d6e838dcce99ef714ebd1c34aa725496345dcd191ad7bb552e4c"
+priv const LONG_ISSUER: str = "300d06092a864886f70d01010105000382010f003082010a0282010100cc6a3c7a24271d7dbbf5332080e3df155bbd951569a61a80e22534643d6c8eafe9fb5e6c9b90987108873d29da0ab155f5928d1b09dc0251c5973fdc0cb4f318cbd1f61315676217ce97eb25f09a4a6fdcc92186a7d02ab6d67effb64dfe877fd96bb51ebffc2ba338136f45efea72bca5fc77cdfaefa7f98193913dfdee277e7de2b9a9083962825b9019e378a1edd873b1b496317e081361213fcd2d022b37c42f4b6d60ed1c051c9ca29208e5b4a07ce12989c03f26a2cd8a6c954057cbf93d746ab34ae8b5b8ba23df5a11ecc46b656fb1e697dc8d77ef0eb378c14ebcfe0e8f040f07186ca1b879f0bd3cbe1947c3e8a74b8319a694908e5bbaf17ab6330203010001"
+priv const SENT: str = "00ee007500307487c764b4514eeabe32a2863cbeba704cd2ac9aa76931816ca5577af015b7000001a20fff4169000004030046304402202a2b7792a1735ce55f81d84841ec515b013e5dcdcb9cbf232a4dc51edf8b0da3022024e344bbe69d21df64afa618417d025b99a40deb585cad64b43b20e3cd9703810075006c3d60a8d6bf5442dfaaeea91772cf31de49033a3dba23a6d4bd84bef260c691000001a20fff41690000040300463044022053d2dc196c5c9b4f902e8a3c11dd46a6f87e63a5286429d41f2cd3acb02c795d02206087ecae1e3a774ad9888313c50844e27fdc6f2370417d78e670fa052337f14e"
+priv const IDS: str = "46a23967c60db6461c9f682ce9faf045604c9aaf7a7f775f4c63dc98e59c1dab8eca470bacde6af3307487c764b4514e6c3d60a8d6bf5442"
+priv const KEYS: str = "be2ac8ab55cfc20c06ec19db321db3a146c4b7e4fccfc5c0b60f65a3c8e66be69a4d097c8950b2a54157b4ba6de3f4876a85336ef7230d7ffa07521b2f73a82198c4287e9b038c2558cc5e235dd15633f8a86012483dcb1042b3401c4eafe253ac003a08fbf8cdd65a61f31e0adcd8275c35f09b225c17045881538132169884e1fbb7e89ca053069a54ef9d75627dec5259940e528cf2e64fe447c20d296af908adb4f56f92cd42bb1a130d02a06ada7fb064cca65fecf0bc818012730db0a062377f8c4d04a0084d05b7dc361ad36fb174c75d0a64af2bd920e3c7519d8c9ef9849ac7c7638243e0574635e2f9cce8444375bb48fd71697c77a3a83cc3e8815ab19d63265807bb5e092e0afe8288b1b574c9505282394ec0edb638e0a803a636e764211730bc5a0ee855754aa9f91669268cfe7fb7a5f0817f8040929771f2135dbb97edf8ce449e9155e1aaae6b44d3cb4666fde095e92e9aa52551e2598ba0dfde72762f9c105b7d68c6fd949ef2aa23c4b2a3c936b93028ee1f998941e507f041fb3f25aa5575e33b44a3ef28e6a5e72d68a4759bcf100161aa76afd126f8694feb4dc565c5b7ca301546ab8282ec2ceae5eae95fb434ca1d0378cdd95f"
+priv const ISSUED: i64 = 1795564715
+priv const NOW: i64 = ISSUED + 10 * DAY
+
+priv fn sample() -> Known {
+    Known {
+        born: ISSUED,
+        ids: blood_tls.testing.unhex(IDS),
+        keys: blood_tls.testing.unhex(KEYS),
+        operators: [2, 3, 3, 1, 4, 200, 201],
+        retired: [0, 0, 0, 0, 0, 0, 0],
+        roots: key_hash("a public root")[0..8].to_vec(),
+    }
+}
+
+priv fn accepts(leaf: [u8], issuer: str, days: i64, sent: [u8], now: i64, known: Known) -> bool {
+    let links: Vec<blood_tls.x509.Link> = Vec.new()
+    for key in [b"a public root".to_vec(), blood_tls.testing.unhex(issuer)] {
+        links.push(blood_tls.x509.Link {
+            serial: [], is_ca: false, lifetime: days * DAY, lists: [], responders: [], issuer: [], key: key.clone(), signs_lists: false,
+        })
+    }
+    try {
+        check(leaf, links, sent, now, known)?
+        true
+    } catch { blood_tls.Failed { .. } => false }
+}
+
+priv fn short(days: i64, known: Known) -> bool {
+    accepts(blood_tls.testing.unhex(SHORT), SHORT_ISSUER, days, [], NOW, known)
+}
+
+priv fn proofs_of(leaf: [u8]) -> Vec<Vec<u8>> fails { blood_tls.Failed, blood_tls.der.Malformed } {
+    let (list, _) = split(leaf)?
+    let entries = blood_tls.reader.Reader.new(list, 2)
+    let out: Vec<Vec<u8>> = Vec.new()
+    while entries.left() > 0 { out.push(entries.list(2)?) }
+    out
+}
+
+priv fn joined(proofs: Vec<Vec<u8>>) -> Vec<u8> {
+    let list: Vec<u8> = Vec.new()
+    for proof in proofs { list.push_bytes(blood_tls.prefixed(2, proof)) }
+    blood_tls.prefixed(2, list)
+}
+
+priv fn with_proofs(leaf: [u8], proofs: Vec<Vec<u8>>) -> Vec<u8> fails { blood_tls.der.Malformed } {
+    let (_, body) = split(leaf)?
+    let der = blood_tls.der.Der.new(blood_tls.der.Span.all(body))
+    let parts = der.inside(body, blood_tls.der.SEQUENCE)?
+    let part = parts.next(body)?
+    let from = part.whole.from
+    while part.tag != 0xa3 { part = parts.next(body)? }
+    let wrapper = blood_tls.der.Der.new(part.content)
+    let extension = blood_tls.der.wrap(blood_tls.der.OBJECT, PROOFS)
+    let value = blood_tls.der.wrap(blood_tls.der.OCTET_STRING, joined(proofs))
+    extension.push_bytes(blood_tls.der.wrap(blood_tls.der.OCTET_STRING, value))
+    let list = blood_tls.der.wrap(blood_tls.der.SEQUENCE, extension)
+    list.push_bytes(wrapper.expect(body, blood_tls.der.SEQUENCE)?.of(body))
+    let out = body[from..part.whole.from].to_vec()
+    out.push_bytes(blood_tls.der.wrap(0xa3, blood_tls.der.wrap(blood_tls.der.SEQUENCE, list)))
+    let signed = blood_tls.der.wrap(blood_tls.der.SEQUENCE, out)
+    blood_tls.der.wrap(blood_tls.der.SEQUENCE, signed)
+}
+
+test "transparency accepts real certificates" {
+    assert short(90, sample())
+    assert accepts(blood_tls.testing.unhex(LONG), LONG_ISSUER, 397, [], NOW, sample())
+}
+
+test "transparency wants two operators and enough logs" {
+    let one = sample()
+    one.operators = [3, 3, 3, 1, 4, 200, 201]
+    assert !short(90, one)
+    assert short(180, sample())
+    assert !short(181, sample())
+    let leaf = blood_tls.testing.unhex(SHORT)
+    let proofs = proofs_of(leaf)?
+    let (first, second) = (proofs[0].clone(), proofs[1].clone())
+    assert accepts(with_proofs(leaf, [first.clone(), second.clone()])?, SHORT_ISSUER, 90, [], NOW, sample())
+    assert !accepts(with_proofs(leaf, [first.clone()])?, SHORT_ISSUER, 90, [], NOW, sample())
+    assert !accepts(with_proofs(leaf, [first.clone(), first.clone()])?, SHORT_ISSUER, 90, [], NOW, sample())
+    assert !accepts(with_proofs(leaf, [first.clone(), second, first])?, SHORT_ISSUER, 181, [], NOW, sample())
+    assert !accepts(with_proofs(leaf, [])?, SHORT_ISSUER, 90, [], NOW, sample())
+}
+
+test "transparency checks every signature" {
+    let leaf = blood_tls.testing.unhex(SHORT)
+    let proofs = proofs_of(leaf)?
+    for i in 0..2 {
+        for at in [0u64, 33, 40, 43, 44, proofs[i].len() - 1] {
+            let changed = proofs.clone()
+            changed[i][at] ^= 1
+            assert !accepts(with_proofs(leaf, changed)?, SHORT_ISSUER, 90, [], NOW, sample())
+        }
+        let longer = proofs.clone()
+        longer[i].push(0)
+        assert !accepts(with_proofs(leaf, longer)?, SHORT_ISSUER, 90, [], NOW, sample())
+        let stranger = sample()
+        stranger.ids[8 * i] ^= 1
+        assert !short(90, stranger)
+        let other_key = sample()
+        for at in 0..64 { other_key.keys[64 * i + at] = other_key.keys[64 * (i + 2) + at] }
+        assert !short(90, other_key)
+    }
+}
+
+test "transparency refuses proofs of another certificate" {
+    let leaf = blood_tls.testing.unhex(SHORT)
+    let other = blood_tls.testing.unhex(LONG)
+    assert !accepts(leaf, LONG_ISSUER, 90, [], NOW, sample())
+    assert !accepts(with_proofs(other, proofs_of(leaf)?)?, LONG_ISSUER, 90, [], NOW, sample())
+    assert !accepts(with_proofs(other, proofs_of(leaf)?)?, SHORT_ISSUER, 90, [], NOW, sample())
+}
+
+test "transparency refuses proofs from the future" {
+    assert accepts(blood_tls.testing.unhex(SHORT), SHORT_ISSUER, 90, [], ISSUED, sample())
+    assert !accepts(blood_tls.testing.unhex(SHORT), SHORT_ISSUER, 90, [], ISSUED - 1, sample())
+}
+
+test "transparency counts a retired log only for what came before" {
+    for i in 0..2 {
+        for (retired, is_good) in [(ISSUED - 1, false), (ISSUED, false), (ISSUED + 1, true), (NOW, true), (NOW + 1, true)] {
+            let known = sample()
+            known.retired[i] = retired
+            assert short(90, known) == is_good
+        }
+    }
+    let known = sample()
+    known.retired[0] = ISSUED + 1
+    known.retired[1] = ISSUED + 1
+    assert !short(90, known)
+
+    let long = blood_tls.testing.unhex(LONG)
+    let proofs = proofs_of(long)?
+    let last: i64 = 1768309429
+    for (log, retired, is_good) in [(4u64, last, false), (4u64, last + 1, true), (3u64, last, true)] {
+        let known = sample()
+        known.retired[log] = retired
+        assert accepts(long, LONG_ISSUER, 397, [], NOW, known) == is_good
+    }
+    let late = with_proofs(long, [proofs[1].clone(), proofs[2].clone()])?
+    let known = sample()
+    assert accepts(late, LONG_ISSUER, 90, [], NOW, known)
+    known.retired[3] = last
+    assert !accepts(late, LONG_ISSUER, 90, [], NOW, known)
+}
+
+test "transparency takes proofs from the handshake" {
+    let leaf = blood_tls.testing.unhex(SHORT)
+    let sent = blood_tls.testing.unhex(SENT)
+    let none = sample()
+    for i in 0..2 { none.ids[8 * i] ^= 1 }
+    assert !accepts(leaf, SHORT_ISSUER, 90, [], NOW, none)
+    assert accepts(leaf, SHORT_ISSUER, 397, sent, NOW, none)
+    let other = blood_tls.testing.unhex(LONG)
+    for i in 2..5 { none.ids[8 * i] ^= 1 }
+    assert !accepts(other, LONG_ISSUER, 397, sent, NOW, none)
+    for i in 5..7 {
+        let known = sample()
+        known.ids[0] ^= 1
+        known.ids[8] ^= 1
+        known.retired[i] = NOW
+        assert !accepts(leaf, SHORT_ISSUER, 90, sent, NOW, known)
+        known.retired[i] = NOW + 1
+        assert accepts(leaf, SHORT_ISSUER, 90, sent, NOW, known)
+    }
+    let mixed = sample()
+    mixed.ids[0] ^= 1
+    mixed.ids[8 * 5] ^= 1
+    assert accepts(leaf, SHORT_ISSUER, 90, sent, NOW, mixed)
+    for length in 0..sent.len() { assert !accepts(leaf, SHORT_ISSUER, 90, sent[0..length], NOW, none) }
+}
+
+test "transparency lets private authorities and an old list through" {
+    let leaf = with_proofs(blood_tls.testing.unhex(SHORT), [])?
+    let known = sample()
+    assert !accepts(leaf, SHORT_ISSUER, 90, [], NOW, known)
+    known.roots[7] ^= 1
+    assert accepts(leaf, SHORT_ISSUER, 90, [], NOW, known)
+    let last = ISSUED + 70 * DAY
+    assert !accepts(leaf, SHORT_ISSUER, 90, [], last - 1, sample())
+    assert !is_old(sample(), last - 1)
+    assert accepts(leaf, SHORT_ISSUER, 90, [], last, sample())
+    assert is_old(sample(), last)
+}
+
+test "transparency list is whole" {
+    let known = known()
+    let count = known.operators.len()
+    assert known.ids.len() == 8 * count
+    assert known.keys.len() == 64 * count
+    assert known.retired.len() == count
+    assert known.roots.len() % 8 == 0
+    for i in 0..count {
+        let key = blood_tls.testing.unhex("301306072a8648ce3d020106082a8648ce3d03010703420004")
+        key.push_bytes(known.keys[64 * i..64 * i + 64])
+        assert known.ids[8 * i..8 * i + 8] == key_hash(key)[0..8]
+    }
+}
