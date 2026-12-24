@@ -1,0 +1,102 @@
+namespace blood_tls.numbers
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let text = std.text.from_utf8_lossy(std.sys.Fs.read(std.os.args()[0])?)
+    let wrong: u64 = 0
+    for line in std.text.split(text, "\n") {
+        if line == "" { continue }
+        let words = std.text.split(line, " ")
+        let found = run(words)
+        if found != words[words.len() - 1] {
+            wrong += 1
+            if wrong <= 5 { std.sys.Stdio.write_out("${line}\n  found ${found}\n")? }
+        }
+    }
+    if wrong == 0 { 0 } else { 1 }
+}
+
+priv fn bytes(word: str) -> Vec<u8> { if word == "-" { [] } else { blood_tls.testing.unhex(word) } }
+
+priv fn shown(found: Option<Vec<u8>>) -> str { if found is .Some(value) { blood_tls.hex(value) } else { "none" } }
+
+priv fn yes(is_true: bool) -> str { if is_true { "yes" } else { "no" } }
+
+priv fn curve(name: str) -> blood_tls.ecdsa.Curve { if name == "p256" { .P256 } else { .P384 } }
+
+priv fn hash(name: str) -> blood_tls.hash.Hash {
+    match name {
+        "sha256" => .Sha256
+        "sha384" => .Sha384
+        _ => .Sha512
+    }
+}
+
+priv fn run(words: Vec<str>) -> str {
+    match words[0] {
+        "field" => match words[1] {
+            "p256" => field<blood_tls.p256.Prime>(words)
+            "n256" => field<blood_tls.p256.Order>(words)
+            "p384" => field<blood_tls.p384.Prime>(words)
+            _ => field<blood_tls.p384.Order>(words)
+        }
+        "modulus" => modulus(words)
+        "public" => shown(blood_tls.ecdsa.public_key(curve(words[1]), bytes(words[2])))
+        "shared" => shown(blood_tls.ecdsa.shared_secret(curve(words[1]), bytes(words[2]), bytes(words[3])))
+        "sum" => if words[1] == "p256" {
+            sum<blood_tls.p256.Prime, blood_tls.p256.Order>(words)
+        } else {
+            sum<blood_tls.p384.Prime, blood_tls.p384.Order>(words)
+        }
+        "ecdsa" => {
+            let .Some(key) = blood_tls.ecdsa.EcKey.new(curve(words[1]), bytes(words[2])) else { return "none" }
+            yes(key.verify(hash(words[3]), bytes(words[4]), bytes(words[5])))
+        }
+        "x25519" => {
+            let .Some(key) = blood_tls.x25519.shared_secret(bytes(words[1]), bytes(words[2])) else { return "none" }
+            blood_tls.hex(key)
+        }
+        "mlkem" => {
+            let secret = blood_tls.mlkem.Secret.new(bytes(words[1]), bytes(words[2]))
+            if words[3] == "public" { return blood_tls.hex(secret.public) }
+            let .Some(key) = secret.open(bytes(words[3])) else { return "none" }
+            blood_tls.hex(key)
+        }
+        _ => {
+            let .Some(key) = blood_tls.rsa.RsaKey.new(bytes(words[2]), bytes(words[3])) else { return "none" }
+            if words[1] == "pss" { return yes(key.verify_pss(hash(words[4]), bytes(words[5]), bytes(words[6]))) }
+            yes(key.verify_pkcs1(hash(words[4]), bytes(words[5]), bytes(words[6])))
+        }
+    }
+}
+
+priv fn field<F: blood_tls.field.Field + Copy>(words: Vec<str>) -> str {
+    let (left, fits) = blood_tls.field.read<F>(bytes(words[3]))
+    let (right, _) = blood_tls.field.read<F>(bytes(words[4]))
+    let found = match words[2] {
+        "multiply" => blood_tls.field.multiply(left, right)
+        "square" => blood_tls.field.square(left)
+        "add" => blood_tls.field.add(left, right)
+        "subtract" => blood_tls.field.subtract(left, right)
+        "invert" => blood_tls.field.invert(left)
+        "zero" => return yes(blood_tls.field.is_zero(blood_tls.field.subtract(left, right)))
+        _ => return yes(fits)
+    }
+    let out: Vec<u8> = Vec.filled(8 * blood_tls.field.Field.size<F>(), 0)
+    blood_tls.field.write(found, mut out)
+    blood_tls.hex(out)
+}
+
+priv fn modulus(words: Vec<str>) -> str {
+    let .Some(by) = blood_tls.bignum.Modulus.new(bytes(words[1])) else { return "none" }
+    let .Some(left) = by.read(bytes(words[2])) else { return "none" }
+    let .Some(right) = by.read(bytes(words[3])) else { return "none" }
+    let power = by.power(by.enter(left), blood_tls.bignum.limbs(bytes(words[4]), 1)[0])
+    blood_tls.hex(blood_tls.bignum.to_bytes(by.multiply(power, right), bytes(words[1]).len()))
+}
+
+priv fn sum<F: blood_tls.field.Field + blood_tls.curve.Curve + Copy, S: blood_tls.field.Field + Copy>(words: Vec<str>) -> str {
+    let (with_base, _) = blood_tls.field.read<S>(bytes(words[2]))
+    let (with_key, _) = blood_tls.field.read<S>(bytes(words[3]))
+    let .Some(key) = blood_tls.curve.read<F>(bytes(words[4])) else { return "none" }
+    yes(blood_tls.curve.combination_is<F, S>(with_base, with_key, key, bytes(words[5])))
+}

@@ -34,6 +34,22 @@ SERVED = [
     ("HANGS", "endless settings", "http2.blood", "    if e.received > 2 * blood_tls.http.MAX_BODY { fail blood_tls.Failed { why: \"response too long\" } }\n", ""),
 ]
 
+COUNTED = [
+    ("sum past the word", "field.blood", "ct_mask_u64(borrow & (1 - carry))", "ct_mask_u64(borrow)"),
+    ("equal points", "curve.blood", "    let (sum, h, r) = join(left, right, true)\n    if blood_tls.field.is_zero(h) && blood_tls.field.is_zero(r) { double(left) } else { sum }", "    let (sum, _, _) = join(left, right, true)\n    sum"),
+    ("r + n below p", "curve.blood", "    !fits && blood_tls.field.is_zero(blood_tls.field.subtract(found, expected))", "    false"),
+    ("coordinate past p", "curve.blood", "if x_fits && y_fits && blood_tls", "if y_fits && blood_tls"),
+    ("point off the curve", "curve.blood", "if x_fits && y_fits && blood_tls.field.is_zero(gap) {", "if x_fits && y_fits {"),
+    ("r past n", "ecdsa.blood", "if !r_fits || !s_fits ||", "if !s_fits ||"),
+    ("s past n", "ecdsa.blood", "if !r_fits || !s_fits ||", "if !r_fits ||"),
+    ("product past the word", "bignum.blood", "    if top == 0 && is_less(wide", "    if is_less(wide"),
+    ("signature past n", "bignum.blood", "    if is_less(value, m.limbs) { .Some(value) } else { .None }", "    .Some(value)"),
+    ("odd RSA size", "rsa.blood", "    let allowed = 0xffu8 >> spare", "    let allowed = 0xffu8"),
+    ("PSS salt length", "rsa.blood", "    if block[padding - 1] != 1 { return false }", ""),
+    ("forged ciphertext", "mlkem.blood", "(derived[i] & mask) | (fallback[i] & ~mask)", "derived[i]"),
+    ("rounding in ML-KEM", "mlkem.blood", "<< bits) + 1664, 2642262849)", "<< bits) + 1663, 2642262849)"),
+]
+
 
 def broken(work, name, file, before, after):
     here = pathlib.Path(__file__).resolve().parent.parent
@@ -48,6 +64,7 @@ def broken(work, name, file, before, after):
 
 def main():
     count = sys.argv[1] if len(sys.argv) > 1 else "500"
+    wanted = re.compile(sys.argv[2] if len(sys.argv) > 2 else "")
     with tempfile.TemporaryDirectory() as work:
         judge = pathlib.Path(work) / "judge"
         subprocess.run(["go", "build", "-o", judge, "."], cwd=pathlib.Path(__file__).resolve().parent / "hostile", check=True)
@@ -78,10 +95,22 @@ def main():
             row = done.stdout.splitlines()[2]
             return f"server {case}", f"caught: {verdict}" if row.split("|")[4].strip().startswith(verdict) else f"NOT CAUGHT: {row}"
 
+        def count_on(numbered):
+            number, (name, *edit) = numbered
+            package, problem = broken(work, f"counted{number}", *edit)
+            if problem:
+                return f"numbers {name}", problem
+            done = subprocess.run([package / "reliability" / "numbers.py", "3", "1", "2"], capture_output=True, text=True)
+            lines = done.stdout.splitlines()
+            if lines and lines[-1] == "DISAGREE":
+                return f"numbers {name}", "caught: " + lines[1][:60]
+            return f"numbers {name}", "NOT CAUGHT" if done.returncode == 0 else f"DID NOT RUN: {done.stderr[-400:]}"
+
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            fuzzed = pool.map(fuzz, BREAKS)
-            served = pool.map(serve, enumerate(SERVED))
-            results = [*fuzzed, *served]
+            fuzzed = pool.map(fuzz, [one for one in BREAKS if wanted.search("fuzz " + one[0])])
+            served = pool.map(serve, [one for one in enumerate(SERVED) if wanted.search("server " + one[1][1])])
+            counted = pool.map(count_on, [one for one in enumerate(COUNTED) if wanted.search("numbers " + one[1][0])])
+            results = [*fuzzed, *served, *counted]
     for name, result in results:
         print(f"{name}: {result}")
     sys.exit(0 if all(result.startswith("caught") for _, result in results) else 1)
