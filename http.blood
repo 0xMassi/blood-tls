@@ -150,27 +150,42 @@ pub fn split_url(url: str) -> Url fails { blood_tls.Failed } {
     for i in 0..url.len() {
         if url.byte(i) <= 32 || url.byte(i) >= 127 { fail bad }
     }
-    let is_secure = url.starts_with("https://")
-    let scheme = if is_secure { "https://" } else { "http://" }
-    if !url.starts_with(scheme) { fail bad }
-    let rest = std.text.from_utf8_lossy(url[scheme.len()..url.len()])
-    let host = rest.clone()
-    let path = "/"
-    if cut(rest, "/") is .Some(pair) {
-        host = pair.before
-        path = "/${pair.after}"
-    }
+    let scheme = std.text.ascii_lower_str(before(url, "://"))
+    let is_secure = scheme == "https"
+    if !is_secure && scheme != "http" || !url.contains("://") { fail bad }
+    let (site, path, query) = pieces(url)
+    let host = site.clone()
     let port: u64 = standard_port(is_secure)
-    if cut(host, ":") is .Some(pair) {
-        host = pair.before
-        port = try { std.text.parse_u64(pair.after)? } catch { _ => fail bad }
+    let end = if site.starts_with("[") { before(site, "]").len() + 1 } else { before(site, ":").len() }
+    if end < site.len() {
+        host = std.text.from_utf8_lossy(site[0..end])
+        if site.byte(end) != 58 { fail bad }
+        port = try { std.text.parse_u64(site[end + 1..site.len()])? } catch { _ => fail bad }
     }
+    if host.starts_with("[") && !is_long_address(host) { fail bad }
     if host == "" || host.contains("@") || port > 65535 { fail bad }
-    Url { is_secure, host: std.text.ascii_lower_str(host), port: port.to_u16(), path: path.clone() }
+    Url { is_secure, host: std.text.ascii_lower_str(host), port: port.to_u16(), path: "${if path == "" { "/" } else { path }}${query}" }
+}
+
+priv fn pieces(url: str) -> (str, str, str) {
+    let rest = before(after(url, "://"), "#")
+    let end: u64 = 0
+    while end < rest.len() && rest.byte(end) != 47 && rest.byte(end) != 63 { end += 1 }
+    let path = before(std.text.from_utf8_lossy(rest[end..rest.len()]), "?")
+    (std.text.from_utf8_lossy(rest[0..end]), path.clone(), std.text.from_utf8_lossy(rest[end + path.len()..rest.len()]))
+}
+
+priv fn is_long_address(host: str) -> bool {
+    for i in 1..host.len() - 1 {
+        let byte = std.text.ascii_lower(host.byte(i))
+        if (byte < 48 || byte > 58) && (byte < 97 || byte > 102) && byte != 46 { return false }
+    }
+    host.len() > 3 && host.ends_with("]")
 }
 
 pub fn resolve(target: Url) -> Vec<std.sys.SocketAddr> needs { std.sys.Dns } fails { blood_tls.Failed } {
-    try { std.sys.SocketAddr.from_dns(std.sys.Dns.resolve(target.host)?, target.port)? } catch {
+    let name = if target.host.starts_with("[") { std.text.from_utf8_lossy(target.host[1..target.host.len() - 1]) } else { target.host.clone() }
+    try { std.sys.SocketAddr.from_dns(std.sys.Dns.resolve(name)?, target.port)? } catch {
         _ => fail blood_tls.Failed { why: "DNS: no address" }
     }
 }
@@ -227,26 +242,43 @@ pub fn follow(url: str, location: str) -> str {
             target.push_byte(digits.byte((byte & 15).to_u64()))
         }
     }
-    let base = before(url, "://")
-    let site = before(before(after(url, "://"), "/"), "?")
-    let path = before(after(url, site), "?")
-    let scheme = before(target, "://")
-    let full = if scheme != target && !scheme.contains("/") && !scheme.contains("?") {
-        target.clone()
-    } else if target.starts_with("//") {
-        "${base}:${target}"
-    } else if target.starts_with("/") {
-        "${base}://${site}${target}"
-    } else if target == "" || target.starts_with("?") {
-        "${base}://${site}${path}${target}"
-    } else {
-        let folder = path.len()
-        while folder > 0 && path.byte(folder - 1) != 47 { folder -= 1 }
-        "${base}://${site}${if folder == 0 { "/" } else { std.text.from_utf8_lossy(path[0..folder]) }}${target}"
+    let scheme = std.text.ascii_lower_str(before(url, "://"))
+    let (site, path, query) = pieces(url)
+    let own = before(target, "://")
+    let has_scheme = own != target && !own.contains("/") && !own.contains("?")
+    if has_scheme || target.starts_with("//") {
+        if has_scheme { scheme = std.text.ascii_lower_str(own) }
+        let there = pieces(if has_scheme { target.clone() } else { "${scheme}:${target}" })
+        site = there.0.clone()
+        path = there.1.clone()
+        query = there.2.clone()
+    } else if target != "" {
+        let there = before(target, "?")
+        query = std.text.from_utf8_lossy(target[there.len()..target.len()])
+        if there.starts_with("/") {
+            path = there
+        } else if there != "" {
+            let folder = path.len()
+            while folder > 0 && path.byte(folder - 1) != 47 { folder -= 1 }
+            path = "${std.text.from_utf8_lossy(path[0..folder])}${there}"
+        }
     }
-    let host = before(after(full, "://"), "/")
-    if !host.contains("?") { return full }
-    "${before(full, "?")}/?${after(full, "?")}"
+    "${scheme}://${site}${without_dots(path)}${query}"
+}
+
+priv fn without_dots(path: str) -> str {
+    let out: Vec<str> = Vec.new()
+    let parts = std.text.split(if path.starts_with("/") { std.text.from_utf8_lossy(path[1..path.len()]) } else { path.clone() }, "/")
+    for i in 0..parts.len() {
+        let plain = std.text.ascii_lower_str(parts[i]).replace("%2e", ".")
+        if plain == ".." && out.len() > 0 { let _ = out.try_remove(out.len() - 1) }
+        if plain != "." && plain != ".." {
+            out.push(parts[i].clone())
+        } else if i + 1 == parts.len() {
+            out.push("")
+        }
+    }
+    "/${std.text.join(out, "/")}"
 }
 
 pub fn request(browser: blood_tls.hello.Browser, target: Url, cookies: str, is_redirected: bool, extra: Vec<(str, str)> = [], asked: Asked = Asked {}) -> str {

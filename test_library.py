@@ -4,6 +4,7 @@ import errno, itertools, os, pathlib, re, socket, ssl, subprocess, sys, tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 seen = []
 opened = []
+held = []
 ports = itertools.count(int(os.environ.get("FIRST_PORT", 14200)))
 
 
@@ -141,10 +142,13 @@ def tunnel(connection, _):
         copy(onward, connection)
 
 
-def serve(handle, context=None):
+def serve(handle, context=None, is_long=False):
     for port in ports:
         try:
             listener = socket.create_server(("127.0.0.1", port), backlog=128)
+            if is_long:
+                held.append(listener)
+                listener = socket.create_server(("::1", port), family=socket.AF_INET6, backlog=128)
             break
         except OSError as error:
             if error.errno != errno.EADDRINUSE:
@@ -233,6 +237,10 @@ with tempfile.TemporaryDirectory() as folder:
     base = f"http://127.0.0.1:{web}"
     own = ["-H", "Authorization: secret", "-H", "Cookie: mine=1", "-H", "Accept-Language: it"]
     case("plain page", "200", f"{base}/")
+    six = f"http://[::1]:{serve(answer, is_long=True)}/"
+    case("IPv6 address", lambda last: last.startswith("200") and f"Host: {six[7:-1]}\r\n" in seen[0][1], six)
+    alone = subprocess.run([folder / "blood-tls", six], capture_output=True, text=True, timeout=30, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
+    verdict("IPv6 address, command line", alone.stdout.strip().endswith(",200"), alone.stdout + alone.stderr)
     case("trusted certificate", "200", f"https://localhost:{good}/")
     case("trusted certificate, TLS 1.2", "200", f"https://localhost:{old}/")
     case("Safari", "200", "--safari", f"https://localhost:{good}/")

@@ -18,8 +18,14 @@ test "http urls split" {
     assert split("http://A.b") == .Some(Url { is_secure: false, host: "a.b", port: 80, path: "/" })
     assert split("http://a.b:443").get()?.authority() == "a.b:443"
     assert split("http://a.b:80").get()?.authority() == "a.b"
+    assert split("HTTPS://a.b?c=1/2#d?e/") == .Some(Url { host: "a.b", port: 443, path: "/?c=1/2" })
+    assert split("https://a.b/c#top") == .Some(Url { host: "a.b", port: 443, path: "/c" })
+    assert split("https://a.b#/c") == .Some(Url { host: "a.b", port: 443, path: "/" })
+    assert split("http://[2606:4700::1111]/x") == .Some(Url { is_secure: false, host: "[2606:4700::1111]", port: 80, path: "/x" })
+    assert split("https://[::1]:8443").get()?.authority() == "[::1]:8443"
     for bad in [
         "ftp://a.b/", "a.b", "https://", "https://a b/", "https://a/\r\nx", "https://u@a/", "https://a:x/", "https://a:65536/",
+        "://a.b/", "https:/a.b/", "https://[::1/", "https://[::1]x/", "https://[]/", "https://[::g]/", "https://a[::1]/", "https://::1/", "https://#a.b/",
     ] {
         assert split(bad) == .None
     }
@@ -181,6 +187,19 @@ test "http redirects lead somewhere" {
         ("http://a.b/x", "/y", "http://a.b/y"),
         ("http://a.b/x", "//c.d/y", "http://c.d/y"),
         ("http://a.b/x", "https://a.b/", "https://a.b/"),
+        ("https://s/a/b", "c", "https://s/a/c"),
+        ("https://t:9/a/b?s", "/c", "https://t:9/c"),
+        ("https://a.b/", "HTTP://A.b/x", "http://A.b/x"),
+        ("HTTPS://a.b/", "/x", "https://a.b/x"),
+        ("https://a.b/c/d/e?f#g", "../x?y=/../z", "https://a.b/c/x?y=/../z"),
+        ("https://a.b/c/d/e", ".", "https://a.b/c/d/"),
+        ("https://a.b/c/d/e", "..", "https://a.b/c/"),
+        ("https://a.b/c/d/e", "../../../../x", "https://a.b/x"),
+        ("https://a.b/c/d/e", "./x/./y/%2E%2e/z//w/", "https://a.b/c/d/x/z//w/"),
+        ("https://a.b/c", "https://x.y/a/../b/..", "https://x.y/"),
+        ("https://a.b/c", "/...", "https://a.b/..."),
+        ("https://a.b/c/d?e", "#top", "https://a.b/c/d?e"),
+        ("https://[::1]:9/a", "b", "https://[::1]:9/b"),
     ] {
         assert follow(from, location) == to
     }
