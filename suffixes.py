@@ -25,7 +25,7 @@ pub fn is_shared_suffix(domain: str) -> bool {
 }
 
 fn is_listed(rule: str) -> bool {
-    let wanted = blood_tls.number(blood_tls.sha256.digest(rule)[0..4]).to_u32()
+    let wanted = blood_tls.number(std.crypto.sha256(rule)[0..4]).to_u32()
     let low: u64 = 0
     let high = SUFFIXES.len()
     while low < high {
