@@ -13,13 +13,13 @@ A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMas
     blood build -o blood-tls
     ./blood-tls https://example.com/ body.html
 
-`--safari` as the first argument sends Safari 26.3's handshake and headers in place of Chrome's.
+`--safari` as the first argument sends Safari 26.3's handshake and headers in place of Chrome's. `--total SECONDS` ends the whole run after that time, 600 seconds unless you say otherwise. A name lookup cannot be interrupted, so it may overrun.
 
 It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseconds. It follows up to 20 redirects and prints one line for each address. On failure the status is `000`, the reason goes to stderr and the exit code is 1. Revocation evidence is kept in `~/.cache/blood-tls` and used for an hour before the client asks again. `SSL_CERT_FILE` replaces the system's trusted authorities.
 
     blood test
 
-runs the 145 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 146 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
@@ -36,15 +36,15 @@ serves 79 answers from a server that misbehaves or is merely unusual, and checks
 
 | of 79 cases | Blood | Rust twin | reqwest | curl | Go net/http |
 |---|---|---|---|---|---|
-| right | 76 | 54 | 66 | 64 | 66 |
+| right | 78 | 54 | 66 | 64 | 66 |
 | accepts what it should refuse | 0 | 17 | 4 | 9 | 5 |
 | refuses what it should accept | 0 | 3 | 0 | 0 | 0 |
-| never ends | 3 | 4 | 6 | 4 | 6 |
+| never ends | 1 | 4 | 6 | 4 | 6 |
 | over 256 MB | 0 | 0 | 3 | 0 | 0 |
 | crashes | 0 | 1 | 0 | 0 | 0 |
 | does not apply | 0 | 0 | 0 | 2 | 2 |
 
-Read that table with care. I wrote the cases and then fixed Blood until it passed them: the version before got 53 right. The others ran with their defaults, and reqwest, Go and curl leave time limits to their caller. The three cases Blood still fails are a server that sends one byte a second, endless session tickets, and endless empty records.
+Read that table with care. I wrote the cases and then fixed Blood until it passed them: the version before got 53 right. The others ran with their defaults, and reqwest, Go and curl leave time limits to their caller. The case Blood still fails is a server that sends one byte a second: it ends after the 600 seconds above, not within the 8 this test allows. With `--total 5` all 79 are right.
 
     reliability/breaks.py 1000
 
@@ -66,7 +66,7 @@ If Blood code fails one of its own checks, the call returns 0 with a reason and 
 
     ./test_library.py
 
-builds both halves and runs 24 cases against local servers in about 3 seconds.
+builds both halves and runs 26 cases against local servers in about 3 seconds.
 
 As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
