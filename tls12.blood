@@ -20,6 +20,7 @@ fn old_hello(message: [u8], session: [u8], offered: u64 = 0) -> OldHello fails {
     let random = reader.take(32)?
     if random[24..31] == b"DOWNGRD" { fail blood_tls.Failed { why: "someone forced the server down to TLS 1.2" } }
     let chosen = reader.list(1)?
+    if chosen.len() > 32 { fail blood_tls.Failed { why: "session id too long" } }
     let is_resumed = chosen == session
     let cipher = reader.number(2)?
     let (suite, is_ecdsa): (blood_tls.keys.Suite, bool) = match cipher {
@@ -149,7 +150,7 @@ priv fn Tls.say_finished(mut t: Tls, mut transcript: Vec<u8>, hash: blood_tls.ha
     Wire.send(flight)?
 }
 
-priv fn Tls.hear_finished(mut t: Tls, mut transcript: Vec<u8>, hello: OldHello, master: Vec<u8>) needs { Wire } fails { blood_tls.Failed } {
+fn Tls.hear_finished(mut t: Tls, mut transcript: Vec<u8>, hello: OldHello, master: Vec<u8>) needs { Wire } fails { blood_tls.Failed } {
     let hash = hello.suite.hash()
     let reply = t.message([4, 20])?
     if reply[0] == 4 {
@@ -170,7 +171,7 @@ priv fn Tls.hear_finished(mut t: Tls, mut transcript: Vec<u8>, hello: OldHello, 
     }
     transcript.push_bytes(reply)
     t.at_record_boundary()?
-    if t.tickets.is_empty() && !hello.is_resumed && hello.session.len() > 0 && hello.session.len() <= 32 {
+    if t.tickets.is_empty() && !hello.is_resumed && hello.session.len() > 0 {
         t.tickets.push(blood_tls.hello.Ticket { hash, secret: master.clone(), label: hello.session.clone(), mask: 0, life: OLD_LIFE, age: 0, cipher: hello.cipher, is_session: true })
     }
     if !hello.is_bound { t.tickets.clear() }

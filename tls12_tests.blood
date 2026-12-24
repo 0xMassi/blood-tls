@@ -123,7 +123,7 @@ priv fn old_ticket(secret: u8) -> blood_tls.hello.Ticket {
     blood_tls.hello.Ticket { hash: .Sha256, secret: blood_tls.testing.repeated(secret, 48), label: [1, 2, 3], mask: 0, life: 100, age: 0, cipher: 0xc02b }
 }
 
-priv fn resumed_by(ticket: blood_tls.hello.Ticket) -> Vec<u8> {
+priv fn resumed_by(ticket: blood_tls.hello.Ticket, browser: blood_tls.hello.Browser = .Chrome) -> Vec<u8> {
     let entropy = blood_tls.hello.fixed()
     let body: Vec<u8> = [3, 3]
     body.push_bytes(blood_tls.testing.repeated(9, 32))
@@ -131,7 +131,7 @@ priv fn resumed_by(ticket: blood_tls.hello.Ticket) -> Vec<u8> {
     body.push_bytes([0xc0, 0x2b, 0, 0, 4, 0, 23, 0, 0])
     let answer: Vec<u8> = [2]
     answer.push_bytes(blood_tls.prefixed(3, body))
-    let transcript = blood_tls.hello.client_hello(.Chrome, "example.com", entropy, .None, .Some(ticket.clone()))
+    let transcript = blood_tls.hello.client_hello(browser, "example.com", entropy, .None, .Some(ticket.clone()))
     transcript.push_bytes(answer)
     let out: Vec<u8> = Vec.new()
     write_record(HANDSHAKE, answer, mut out)

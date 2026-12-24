@@ -1,0 +1,121 @@
+namespace blood_tls.tls
+
+test "sessions resume only what was offered natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let ticket = old_ticket(t.pick(256).to_u8())
+    ticket.is_session = t.pick(2) == 0
+    if ticket.is_session { ticket.label = blood_tls.hello.fixed().session }
+    let good = resumed_by(ticket)
+    assert visit(good.clone(), .Some(ticket.clone())) == "hello"
+    let offer = ticket.clone()
+    match t.pick(4) {
+        0 => offer.secret[t.pick(48)] ^= 1 << t.pick(8).to_u8()
+        1 => offer.cipher = [0u64, 0x1301, 0xc02c, 0xc02f, 0xcca9][t.pick(5)]
+        2 => offer.is_session = !offer.is_session
+        _ => offer.label = t.bytes(40)
+    }
+    if t.pick(4) > 0 && (offer.secret != ticket.secret || offer.cipher != ticket.cipher) { assert visit(good.clone(), .Some(offer.clone())) != "hello" }
+    let bad = blood_tls.fuzz.damage(mut t, good)
+    let is_same = bad.len() >= good.len() && plain_records(bad[0..good.len()]) == plain_records(good)
+    if !is_same { assert visit(bad.clone(), .Some(ticket.clone())) != "hello" }
+}
+
+priv fn plain_records(input: [u8]) -> Vec<u8> {
+    let out = input.to_vec()
+    let at: u64 = 0
+    while at + 5 <= out.len() {
+        out[at + 1] = 3
+        out[at + 2] = 3
+        at += 5 + blood_tls.number(out[at + 3..at + 5])
+    }
+    out
+}
+
+test "sessions with an id that is too long are refused" {
+    for (size, is_right) in [(0u64, true), (1, true), (32, true), (33, false), (255, false)] {
+        let body: Vec<u8> = [3, 3]
+        body.push_bytes(blood_tls.testing.repeated(9, 32))
+        body.push_bytes(blood_tls.prefixed(1, blood_tls.testing.repeated(5, size)))
+        body.push_bytes([0xc0, 0x2b, 0])
+        let answer: Vec<u8> = [2]
+        answer.push_bytes(blood_tls.prefixed(3, body))
+        assert (try old_hello(answer, blood_tls.testing.repeated(2, 32))).ok().is_some() == is_right
+    }
+}
+
+test "sessions refuse a hello that was changed on the way natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let ticket = old_ticket(7)
+    let good = resumed_by(ticket)
+    let at: u64 = 79
+    assert good[at..at + 2] == [0, 4]
+    let extra: Vec<u8> = [0, [0u8, 5, 10, 11, 18, 35][t.pick(6)]]
+    extra.push_bytes(blood_tls.prefixed(2, t.bytes(6)))
+    let bad = good[0..at + 2].to_vec()
+    bad.push_bytes(extra)
+    bad.push_bytes(good[at + 2..good.len()])
+    for place in [4u64, 8, at + 1] { bad[place] += extra.len().to_u8() }
+    assert visit(bad, .Some(ticket)) == "wrong server Finished"
+}
+
+test "sessions a server gives are kept or not natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let master = t.bytes(48)
+    let seen = t.bytes(20)
+    let given = t.bytes(9)
+    let (has_ticket, is_resumed, is_bound) = (t.pick(2) == 0, t.pick(2) == 0, t.pick(4) > 0)
+    let hello = OldHello { session: t.bytes(32), cipher: 0xc02b, is_resumed, suite: .Aes128Gcm, is_ecdsa: true, random: [], is_bound, speaks_http2: false, proofs: [] }
+    let hint = [0u64, 60, 7200, 100000][t.pick(4)]
+    let transcript = seen.clone()
+    let input: Vec<u8> = Vec.new()
+    if has_ticket {
+        let body: Vec<u8> = Vec.new()
+        body.push_u32_be(hint.to_u32())
+        body.push_bytes(blood_tls.prefixed(2, given))
+        let message = blood_tls.hostile.message(4, body)
+        transcript.push_bytes(message)
+        write_record(HANDSHAKE, message, mut input)
+    }
+    write_record(CHANGE, [1], mut input)
+    let (_, writing) = blood_tls.keys.old_keys(.Aes128Gcm, master, [1])
+    let (_, reading) = blood_tls.keys.old_keys(.Aes128Gcm, master, [1])
+    let server = Tls.new()
+    server.version = .Old
+    server.writing = .Some(writing)
+    let finish = blood_tls.hostile.message(20, blood_tls.keys.prf(.Sha256, master, "server finished", std.crypto.sha256(transcript), 12))
+    server.seal(HANDSHAKE, finish, mut input)?
+    let client = Tls.new()
+    client.version = .Old
+    client.next = .Some(reading)
+    provide { Recorded(input.clone()) } { client.hear_finished(mut seen, hello, master)? }
+    let label: Option<(Vec<u8>, bool, u64)> = if client.tickets.try_remove(0) is .Some(kept) { .Some((kept.label.clone(), kept.is_session, kept.life)) } else { .None }
+    assert client.tickets.is_empty()
+    let life = if hint == 0 { 7200 } else { std.num.min(hint, 7200) }
+    assert label == if !is_bound {
+        .None
+    } else if has_ticket && given.len() > 0 {
+        .Some((given, false, life))
+    } else if !is_resumed && hello.session.len() > 0 {
+        .Some((hello.session.clone(), true, 7200))
+    } else {
+        .None
+    }
+}
+
+test "sessions stay with chrome and leave safari after one use natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let browser = [blood_tls.hello.Browser.Chrome, .Safari][t.pick(2)]
+    let ours = blood_tls.hello.fixed().session
+    let ticket = old_ticket(7)
+    ticket.is_session = browser == .Safari || t.pick(2) == 0
+    ticket.life = 100
+    ticket.age = t.pick(100000)
+    if ticket.is_session { ticket.label = ours.clone() }
+    let trust = blood_tls.x509.Trust { roots: [], now: 0 }
+    let tls = provide { Recorded(resumed_by(ticket, browser)) } { Tls.connect(browser, "example.com", blood_tls.hello.fixed(), trust, .Some(ticket.clone()))? }
+    assert tls.tickets.len() == if browser == .Chrome { 1 } else { 0 }
+    for kept in tls.tickets { assert kept.life == 100 - ticket.age / 1000 && kept.label == ticket.label && kept.secret == ticket.secret }
+
+    let hello = blood_tls.hex(blood_tls.hello.client_hello(.Chrome, "example.com", blood_tls.hello.fixed(), .None, .Some(ticket.clone())))
+    assert hello.contains(if ticket.is_session { "00230000" } else { "00230003010203" }) && hello.contains("20${blood_tls.hex(ours)}")
+}
