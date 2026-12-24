@@ -10,6 +10,7 @@ priv const SETTINGS: u64 = 0x44cd
 priv const MAX_TICKETS: u64 = 8
 priv const MAX_LIFE: u64 = 604800
 priv const MAX_WARNINGS: u64 = 4
+priv const MAX_UPDATES: u64 = 32
 
 pub service blood_tls.tls.Wire {
     fn send(bytes: [u8]) fails { blood_tls.Failed }
@@ -61,6 +62,9 @@ pub struct Tls {
     next: Option<blood_tls.keys.Keys>,
     reading: Option<blood_tls.keys.Keys>,
     writing: Option<blood_tls.keys.Keys>,
+    read_secret: Vec<u8>,
+    write_secret: Vec<u8>,
+    updates: u64,
     pending: Vec<u8>,
     input: std.bytes.Bytes,
     received: u64,
@@ -79,6 +83,9 @@ fn Tls.new() -> Tls {
         next: .None,
         reading: .None,
         writing: .None,
+        read_secret: [],
+        write_secret: [],
+        updates: 0,
         pending: [],
         input: std.bytes.Bytes.new(),
         received: 0,
@@ -182,7 +189,9 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
 
     seen = hash.digest(transcript)
     let master = blood_tls.keys.master_secret(hash, handshake)
-    tls.reading = .Some(blood_tls.keys.Keys.new(suite, blood_tls.keys.derive(hash, master, "s ap traffic", seen)))
+    tls.read_secret = blood_tls.keys.derive(hash, master, "s ap traffic", seen)
+    tls.write_secret = blood_tls.keys.derive(hash, master, "c ap traffic", seen)
+    tls.reading = .Some(blood_tls.keys.Keys.new(suite, tls.read_secret))
     tls.writing = .Some(blood_tls.keys.Keys.new(suite, client_secret))
     let reply: Vec<u8> = Vec.new()
     if has_settings { reply.push_bytes([8, 0, 0, 6, 0, 4, 0x44, 0xcd, 0, 0]) }
@@ -198,7 +207,7 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
     if !is_retry { flight.push_bytes([20, 3, 3, 0, 1, 1]) }
     tls.seal(HANDSHAKE, reply, mut flight)?
     Wire.send(flight)?
-    tls.writing = .Some(blood_tls.keys.Keys.new(suite, blood_tls.keys.derive(hash, master, "c ap traffic", seen)))
+    tls.writing = .Some(blood_tls.keys.Keys.new(suite, tls.write_secret))
     tls
 }
 
@@ -248,7 +257,10 @@ pub fn Tls.read_record(mut t: Tls, mut into: Vec<u8>) -> Record needs { Wire } f
     }
     let start = into.len()
     let kind = t.receive(mut into)?
-    if kind == DATA { return .Data }
+    if kind == DATA {
+        if into.len() > start { t.updates = 0 }
+        return .Data
+    }
     let content = into[start..into.len()].to_vec()
     into.truncate(start)
     if kind == ALERT {
@@ -259,10 +271,34 @@ pub fn Tls.read_record(mut t: Tls, mut into: Vec<u8>) -> Record needs { Wire } f
     if kind != HANDSHAKE { fail blood_tls.Failed { why: "unknown content type" } }
     t.pending.push_bytes(content)
     while t.take_message()? is .Some(message) {
-        if message[0] != 4 || t.version == .Old { fail blood_tls.Failed { why: "unsupported message after handshake" } }
-        t.keep_ticket(message)?
+        if t.version == .New && message[0] == 4 {
+            t.keep_ticket(message)?
+        } else if t.version == .New && message[0] == 24 {
+            t.update_keys(message)?
+        } else {
+            fail blood_tls.Failed { why: "unsupported message after handshake" }
+        }
     }
     .Quiet
+}
+
+priv fn Tls.update_keys(mut t: Tls, message: [u8]) needs { Wire } fails { blood_tls.Failed } {
+    t.at_record_boundary()?
+    if message.len() != 5 || message[4] > 1 { fail blood_tls.Failed { why: "malformed key update" } }
+    if t.updates == MAX_UPDATES { fail blood_tls.Failed { why: "too many key updates" } }
+    t.updates += 1
+    renew(mut t.reading, t.hash, mut t.read_secret)
+    if message[4] == 0 { return }
+    let answer: Vec<u8> = Vec.new()
+    t.seal(HANDSHAKE, [24, 0, 0, 1, 0], mut answer)?
+    Wire.send(answer)?
+    renew(mut t.writing, t.hash, mut t.write_secret)
+}
+
+priv fn renew(mut slot: Option<blood_tls.keys.Keys>, hash: blood_tls.hash.Hash, mut secret: Vec<u8>) {
+    let .Some(old) = std.mem.take(mut slot) else { return }
+    secret = blood_tls.keys.derive(hash, secret, "traffic upd", [])
+    slot = .Some(blood_tls.keys.Keys.new(old.suite, secret))
 }
 
 fn Tls.keep_ticket(mut t: Tls, message: [u8]) fails { blood_tls.Failed } {

@@ -228,3 +228,67 @@ test "tls resumes only what it offered" {
     message[message.len() - 1] = 1
     assert failure(records([message])) == "wrong session resumed"
 }
+
+layer Expecting(input: Vec<u8>, answers: Vec<u8>, writes: u64): Wire {
+    fn send(bytes: [u8]) fails { blood_tls.Failed } {
+        if writes == 0 || bytes != answers { fail blood_tls.Failed { why: "sent something else" } }
+    }
+
+    fn receive(from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
+        into.push_bytes(input[from..input.len()])
+        input.len() - from
+    }
+
+    fn is_ready(from: u64, _patience: u64) -> bool fails { blood_tls.Failed } { from < input.len() }
+}
+
+priv fn sealed(mut keys: blood_tls.keys.Keys, kind: u8, content: [u8]) -> Vec<u8> {
+    let header: Vec<u8> = [DATA, 3, 3]
+    header.push_u16_be((content.len() + 17).to_u16())
+    let out = header.clone()
+    keys.seal(header, content, [kind], mut out)
+    out
+}
+
+priv fn updated(request: u8, count: u64) -> Option<Vec<u8>> {
+    let suite = blood_tls.keys.Suite.Aes128Gcm
+    let ours = blood_tls.testing.repeated(1, 32)
+    let theirs = blood_tls.testing.repeated(2, 32)
+    let writing = blood_tls.keys.Keys.new(suite, ours)
+    let answers = sealed(mut writing, HANDSHAKE, [24, 0, 0, 1, 0])
+    let input: Vec<u8> = Vec.new()
+    let tls = Tls.new()
+    tls.version = .New
+    tls.reading = .Some(blood_tls.keys.Keys.new(suite, theirs))
+    tls.writing = .Some(blood_tls.keys.Keys.new(suite, ours))
+    tls.read_secret = theirs.clone()
+    tls.write_secret = ours.clone()
+    for _ in 0..count {
+        let old = blood_tls.keys.Keys.new(suite, theirs)
+        input.push_bytes(sealed(mut old, HANDSHAKE, [24, 0, 0, 1, request]))
+        theirs = blood_tls.keys.derive(.Sha256, theirs, "traffic upd", [])
+    }
+    let last = blood_tls.keys.Keys.new(suite, theirs)
+    input.push_bytes(sealed(mut last, DATA, "hello"))
+    provide { Expecting(input, answers, request.to_u64()) } {
+        try {
+            let out: Vec<u8> = Vec.new()
+            if !tls.read(mut out)? || out != std.bytes.of_str("hello") || tls.updates != 0 { return .None }
+            let sent: Vec<u8> = Vec.new()
+            tls.seal(DATA, "again", mut sent)?
+            .Some(sent)
+        } catch { blood_tls.Failed { .. } => .None }
+    }
+}
+
+test "tls key updates move the keys" {
+    let suite = blood_tls.keys.Suite.Aes128Gcm
+    let ours = blood_tls.testing.repeated(1, 32)
+    let same = blood_tls.keys.Keys.new(suite, ours)
+    let expected = sealed(mut same, DATA, "again")
+    assert updated(0, 1) == .Some(expected.clone())
+    assert updated(0, MAX_UPDATES) == .Some(expected)
+    assert updated(0, MAX_UPDATES + 1) is .None
+    let next = blood_tls.keys.Keys.new(suite, blood_tls.keys.derive(.Sha256, ours, "traffic upd", []))
+    assert updated(1, 1) == .Some(sealed(mut next, DATA, "again"))
+}
