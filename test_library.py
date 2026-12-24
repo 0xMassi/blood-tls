@@ -25,7 +25,8 @@ def answer_one(connection, port):
     method, path = head.decode().split(" ")[:2]
     seen.append((path, head.decode() + "\r\n", body))
     away = f"http://localhost:{port}/echo"
-    moves = {"/away": (302, away), "/away307": (307, away), "/near": (302, "/echo"), **{f"/{status}": (status, "/echo") for status in (301, 302, 303, 307, 308)}}
+    onward = {f"/to/{other}": (302, f"http://localhost:{other}/echo") for other in path.split("/to/")[1:]}
+    moves = {**onward, "/away": (302, away), "/away307": (307, away), "/near": (302, "/echo"), **{f"/{status}": (status, "/echo") for status in (301, 302, 303, 307, 308)}}
     if path in moves:
         status, target = moves[path]
         connection.sendall(f"HTTP/1.1 {status} Moved\r\nLocation: {target}\r\nSet-Cookie: s=1\r\nContent-Length: 0\r\n\r\n".encode())
@@ -114,8 +115,9 @@ def serve(handle, context=None):
 
     def one(connection):
         try:
-            with context.wrap_socket(connection, server_side=True) if context else connection as ready:
-                opened.append((port, context is not None and ready.session_reused))
+            is_secure = context and connection.recv(1, socket.MSG_PEEK) == b"\x16"
+            with context.wrap_socket(connection, server_side=True) if is_secure else connection as ready:
+                opened.append((port, bool(is_secure) and ready.session_reused))
                 handle(ready, port)
         except OSError:
             pass
@@ -197,6 +199,11 @@ with tempfile.TemporaryDirectory() as folder:
     case("own headers", lambda last: last.startswith("200") and all(line in seen[0][1] for line in ("Authorization: secret", "Cookie: mine=1", "Accept-Language: it\r\n")) and seen[0][1].count("Accept-Language") == 1, *own, f"{base}/")
     case("redirect on the same site keeps them", lambda last: last.startswith("200") and "Authorization: secret" in seen[1][1] and "mine=1; s=1" in seen[1][1], *own, f"{base}/near")
     case("redirect to another site drops secrets", lambda last: last.startswith("200") and "secret" not in seen[1][1] and "Cookie" not in seen[1][1], *own, f"{base}/away")
+    secure = f"https://localhost:{good}"
+    case("cookies given for https stay on https", lambda last: last.startswith("200") and all("mine=1" in head for _, head, _ in seen) and len(seen) == 2, *own, f"{secure}/near")
+    case("and do not go to http on the same host and port", lambda last: last.startswith("200") and "mine=1" in seen[0][1] and "mine=1" not in seen[1][1], *own, f"{secure}/away")
+    case("nor to http on another port", lambda last: last.startswith("200") and "mine=1" in seen[0][1] and "mine=1" not in seen[1][1], *own, f"{secure}/to/{web}")
+    case("cookies given for http go to another port", lambda last: last.startswith("200") and "mine=1" in seen[1][1], *own, f"http://localhost:{web}/to/{web}")
     form = ["-X", "POST", "-d", "a=1", "-H", "Content-Type: application/x-www-form-urlencoded", "-H", "Authorization: secret"]
 
     def sent(at, method, body, *lines):

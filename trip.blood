@@ -50,7 +50,8 @@ pub fn Trip.new(browser: blood_tls.hello.Browser, move trust: blood_tls.x509.Tru
         if !is_token(name) || !is_text(value) { fail blood_tls.Failed { why: "malformed request header" } }
         match std.text.ascii_lower_str(name) {
             "cookie" => {
-                for pair in std.text.split(value, ";") { jar.keep("${pair}; Path=/", target.host, "/", trust.now, target.is_secure) }
+                let kind = if target.is_secure { "; Secure" } else { "" }
+                for pair in std.text.split(value, ";") { jar.keep("${pair}; Path=/${kind}", target.host, "/", trust.now, target.is_secure) }
             }
             "host" | "connection" | "content-length" | "transfer-encoding" | "accept-encoding" => {
                 fail blood_tls.Failed { why: "request header that is ours to set" }

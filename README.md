@@ -68,7 +68,7 @@ A connection can serve the next fetch to the same site. When a fetch ends well, 
 
 A connection signed in with NTLM or Negotiate is never shared. On a local server the second fetch takes 0.2 ms instead of 1.8, and with 25 ms of delay each way it takes 55 ms instead of 111.
 
-The caller passes the trusted authorities as PEM text, the redirect limit, and any extra request headers. `Authorization` and cookies are dropped when a redirect leaves the site. Other extra headers go along.
+The caller passes the trusted authorities as PEM text, the redirect limit, and any extra request headers. `Authorization` and cookies are dropped when a redirect leaves the site, and cookies given for an https address never go out over http. `Referer` shrinks to its origin for another origin and is dropped from https to http. Other extra headers go along everywhere, to other sites and from https to http too, as a browser does with them. If one holds a secret, such as `X-Api-Key`, set the redirect limit to 1 and follow redirects yourself.
 
 If Blood code fails one of its own checks, the call returns 0 with a reason and the Rust process carries on. A Rust thread must call `blood_thread_leave` before it ends, or it leaves 1 MB behind.
 
