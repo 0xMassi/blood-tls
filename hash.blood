@@ -13,8 +13,8 @@ pub fn Hash.size(h: Hash) -> u64 {
 
 pub fn Hash.digest(h: Hash, data: [u8]) -> Vec<u8> {
     match h {
-        .Sha256 => blood_tls.sha256.digest(data).to_vec()
-        .Sha384 => blood_tls.sha512.digest_384(data).to_vec()
-        .Sha512 => blood_tls.sha512.digest_512(data).to_vec()
+        .Sha256 => std.crypto.sha256(data).to_vec()
+        .Sha384 => std.crypto.sha384(data).to_vec()
+        .Sha512 => std.crypto.sha512(data).to_vec()
     }
 }
