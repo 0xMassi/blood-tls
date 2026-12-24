@@ -1,77 +1,117 @@
 namespace blood_tls.mlkem
 
-priv const Q: u32 = 3329
+priv const Q: u16 = 3329
+priv const RADIX: u16 = 2285
 pub const CIPHERTEXT: u64 = 1088
 
-priv fn divide(value: u32) -> u32 { ((value.to_u64() * 330282857) >> 40).to_u32() }
+priv struct Roots { zeta: [u16; 128], ratio: [u16; 128], gamma: [u32; 128] }
 
-priv fn reduce(value: u32) -> u16 { (value - divide(value) * Q).to_u16() }
+priv const ROOTS: Roots = Roots.new()
 
-struct Roots { zeta: [u32; 128], gamma: [u32; 128] }
-
-fn Roots.new() -> Roots {
+priv fn Roots.new() -> Roots {
     let powers: [u32; 256] = [1; 256]
-    for i in 1..256 { powers[i] = powers[i - 1] * 17 % Q }
-    let roots = Roots { zeta: [0; 128], gamma: [0; 128] }
+    for i in 1..256 { powers[i] = powers[i - 1] * 17 % 3329 }
+    let roots = Roots { zeta: [0; 128], ratio: [0; 128], gamma: [0; 128] }
     for i in 0..128 {
         let twisted = (i.to_u8().reverse_bits() >> 1).to_u64()
-        roots.zeta[i] = powers[twisted]
-        roots.gamma[i] = powers[2 * twisted + 1]
+        roots.zeta[i] = powers[twisted].to_u16()
+        roots.ratio[i] = (powers[twisted] * 65536 / 3329).to_u16()
+        roots.gamma[i] = powers[2 * twisted + 1] * 65536 % 3329
     }
     roots
 }
 
-fn Roots.forward(r: Roots, mut f: [u16; 256]) {
-    let k: u64 = 1
-    let length: u64 = 128
-    while length >= 2 {
-        let start: u64 = 0
-        while start < 256 {
-            let zeta = r.zeta[k]
-            k += 1
-            for j in start..start + length {
-                let t = reduce(zeta * f[j + length].to_u32()).to_u32()
-                f[j + length] = reduce(f[j].to_u32() + Q - t)
-                f[j] = reduce(f[j].to_u32() + t)
-            }
-            start += 2 * length
+@inline(always)
+@overflow(wrap)
+priv fn scale(value: u16, factor: u16, ratio: u16) -> u16 { value * factor - std.u16.mul_hi(value, ratio) * Q }
+
+@inline(always)
+@overflow(wrap)
+priv fn settle(value: u16) -> u16 {
+    let near = value - std.u16.mul_hi(value, 19) * Q
+    std.num.min(near, near - Q)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn fold(value: u32) -> u32 { (value + (value * 3327 & 0xffff) * 3329) >> 16 }
+
+@inline(always)
+@overflow(wrap)
+priv fn forward_layer(mut f: [u16; 256], length: u64) {
+    let block: u64 = 0
+    while block < 128 / length {
+        let start = 2 * length * block
+        let zeta = ROOTS.zeta[128 / length + block]
+        let ratio = ROOTS.ratio[128 / length + block]
+        for i in start..start + length {
+            let turned = scale(f[i + length], zeta, ratio)
+            f[i + length] = f[i] + 2 * Q - turned
+            f[i] += turned
         }
-        length /= 2
+        block += 1
     }
 }
 
-fn Roots.inverse(r: Roots, mut f: [u16; 256]) {
-    let k: u64 = 128
-    let length: u64 = 2
-    while length <= 128 {
-        let start: u64 = 0
-        while start < 256 {
-            k -= 1
-            let zeta = r.zeta[k]
-            for j in start..start + length {
-                let t = f[j].to_u32()
-                f[j] = reduce(t + f[j + length].to_u32())
-                f[j + length] = reduce(zeta * (f[j + length].to_u32() + Q - t))
-            }
-            start += 2 * length
-        }
-        length *= 2
-    }
-    for i in 0..256 { f[i] = reduce(f[i].to_u32() * 3303) }
+priv fn forward(mut f: [u16; 256]) {
+    forward_layer(mut f, 128)
+    forward_layer(mut f, 64)
+    forward_layer(mut f, 32)
+    forward_layer(mut f, 16)
+    forward_layer(mut f, 8)
+    forward_layer(mut f, 4)
+    forward_layer(mut f, 2)
+    for i in 0..256 { f[i] = settle(f[i]) }
 }
 
-fn Roots.add_product(r: Roots, a: [u16; 256], b: [u16; 256], mut out: [u16; 256]) {
+@inline(always)
+@overflow(wrap)
+priv fn inverse_layer(mut f: [u16; 256], length: u64) {
+    let block: u64 = 0
+    while block < 128 / length {
+        let start = 2 * length * block
+        let zeta = ROOTS.zeta[256 / length - 1 - block]
+        let ratio = ROOTS.ratio[256 / length - 1 - block]
+        for i in start..start + length {
+            let sum = f[i] + f[i + length]
+            f[i + length] = settle(scale(f[i + length] + 2 * Q - f[i], zeta, ratio))
+            f[i] = settle(sum)
+        }
+        block += 1
+    }
+}
+
+priv fn inverse(mut f: [u16; 256]) {
+    inverse_layer(mut f, 2)
+    inverse_layer(mut f, 4)
+    inverse_layer(mut f, 8)
+    inverse_layer(mut f, 16)
+    inverse_layer(mut f, 32)
+    inverse_layer(mut f, 64)
+    inverse_layer(mut f, 128)
+    for i in 0..256 { f[i] = settle(scale(f[i], 512, 10079)) }
+}
+
+@overflow(wrap)
+priv fn dot(a: [[u16; 256]; 3], b: [[u16; 256]; 3]) -> [u16; 256] {
+    let low: [u32; 128] = [0; 128]
+    let high: [u32; 128] = [0; 128]
+    let cross: [u32; 128] = [0; 128]
+    for k in 0..3 {
+        for i in 0..128 {
+            let (a0, a1) = (a[k][2 * i].to_u32(), a[k][2 * i + 1].to_u32())
+            let (b0, b1) = (b[k][2 * i].to_u32(), b[k][2 * i + 1].to_u32())
+            low[i] += a0 * b0
+            high[i] += a1 * b1
+            cross[i] += a0 * b1 + a1 * b0
+        }
+    }
+    let out: [u16; 256] = [0; 256]
     for i in 0..128 {
-        let a0 = a[2 * i].to_u32()
-        let a1 = a[2 * i + 1].to_u32()
-        let b0 = b[2 * i].to_u32()
-        let b1 = b[2 * i + 1].to_u32()
-        let high = reduce(a1 * b1).to_u32()
-        let low = reduce(a0 * b0 + high * r.gamma[i]).to_u32()
-        let cross = reduce(a0 * b1 + a1 * b0).to_u32()
-        out[2 * i] = reduce(out[2 * i].to_u32() + low)
-        out[2 * i + 1] = reduce(out[2 * i + 1].to_u32() + cross)
+        out[2 * i] = settle(fold(low[i] + fold(high[i]) * ROOTS.gamma[i]).to_u16())
+        out[2 * i + 1] = settle(fold(cross[i]).to_u16())
     }
+    out
 }
 
 priv fn uniform(seed: [u8], column: u8, row: u8) -> [u16; 256] {
@@ -83,26 +123,20 @@ priv fn uniform(seed: [u8], column: u8, row: u8) -> [u16; 256] {
     let out: [u16; 256] = [0; 256]
     let count: u64 = 0
     while count < 256 {
-        let bytes: [u8; 3] = [0; 3]
+        let bytes: [u8; 168] = [0; 168]
         sponge.squeeze(mut bytes)
-        let first = bytes[0].to_u16() | ((bytes[1].to_u16() & 15) << 8)
-        let second = (bytes[1] >> 4).to_u16() | (bytes[2].to_u16() << 4)
-        if first < 3329 {
-            out[count] = first
-            count += 1
+        for i in 0..56 {
+            let first = bytes[3 * i].to_u16() | ((bytes[3 * i + 1].to_u16() & 15) << 8)
+            let second = (bytes[3 * i + 1] >> 4).to_u16() | (bytes[3 * i + 2].to_u16() << 4)
+            if first < Q && count < 256 {
+                out[count] = first
+                count += 1
+            }
+            if second < Q && count < 256 {
+                out[count] = second
+                count += 1
+            }
         }
-        if second < 3329 && count < 256 {
-            out[count] = second
-            count += 1
-        }
-    }
-    out
-}
-
-priv fn matrix(seed: [u8]) -> [[[u16; 256]; 3]; 3] {
-    let out: [[[u16; 256]; 3]; 3] = [[[0; 256]; 3]; 3]
-    for row in 0..3 {
-        for column in 0..3 { out[row][column] = uniform(seed, column.to_u8(), row.to_u8()) }
     }
     out
 }
@@ -115,114 +149,101 @@ priv fn noise(seed: [u8], counter: u8) -> [u16; 256] {
     sponge.update(input)
     sponge.squeeze(mut bytes)
     let out: [u16; 256] = [0; 256]
-    for i in 0..256 {
-        let bits = bytes[i / 2].to_u32() >> (4 * (i % 2)).to_u32()
-        let plus = (bits & 1) + ((bits >> 1) & 1)
-        let minus = ((bits >> 2) & 1) + ((bits >> 3) & 1)
-        out[i] = reduce(Q + plus - minus)
+    for i in 0..128 {
+        let bits = bytes[i].to_u16()
+        let pairs = (bits & 0x55) + ((bits >> 1) & 0x55)
+        out[2 * i] = settle(Q + (pairs & 3) - ((pairs >> 2) & 3))
+        out[2 * i + 1] = settle(Q + ((pairs >> 4) & 3) - (pairs >> 6))
     }
     out
 }
 
-priv fn pack(poly: [u16; 256], bits: u32, mut out: Vec<u8>) {
-    let buffer: u32 = 0
-    let held: u32 = 0
-    for value in poly {
-        buffer |= value.to_u32() << held
-        held += bits
-        while held >= 8 {
-            out.push((buffer & 0xff).to_u8())
-            buffer >>= 8
-            held -= 8
-        }
+@inline(always)
+priv fn pack(poly: [u16; 256], bits: u64, mut out: [u8]) {
+    for i in 0..64 {
+        let word: u64 = 0
+        for j in 0..4 { word |= poly[4 * i + j].to_u64() << (bits * j) }
+        for j in 0..bits / 2 { out[bits / 2 * i + j] = (word >> (8 * j)).to_u8() }
     }
 }
 
-priv fn unpack(data: [u8], bits: u32) -> [u16; 256] {
+@inline(always)
+priv fn unpack(data: [u8], bits: u64) -> [u16; 256] {
     let out: [u16; 256] = [0; 256]
-    let buffer: u32 = 0
-    let held: u32 = 0
-    let at: u64 = 0
-    let one: u32 = 1
-    for i in 0..256 {
-        while held < bits {
-            buffer |= data[at].to_u32() << held
-            at += 1
-            held += 8
-        }
-        out[i] = (buffer & ((one << bits) - 1)).to_u16()
-        buffer >>= bits
-        held -= bits
+    for i in 0..64 {
+        let word: u64 = 0
+        for j in 0..bits / 2 { word |= data[bits / 2 * i + j].to_u64() << (8 * j) }
+        for j in 0..4 { out[4 * i + j] = (word >> (bits * j)).to_u16() & ((1u16 << bits.to_u16()) - 1) }
     }
     out
 }
 
-priv fn squeeze(mut poly: [u16; 256], bits: u32) {
-    let one: u32 = 1
-    for i in 0..256 {
-        poly[i] = (divide((poly[i].to_u32() << bits) + 1664) & ((one << bits) - 1)).to_u16()
-    }
+@inline(always)
+priv fn squeeze(value: u16, bits: u32) -> u16 {
+    let quotient = std.u32.mul_hi((value.to_u32() << bits) + 1664, 2642262849) >> 11
+    (quotient & ((1u32 << bits) - 1)).to_u16()
 }
 
-priv fn stretch(mut poly: [u16; 256], bits: u32) {
-    let one: u32 = 1
-    for i in 0..256 { poly[i] = ((poly[i].to_u32() * Q + (one << (bits - 1))) >> bits).to_u16() }
-}
+@inline(always)
+priv fn stretch(value: u16, bits: u32) -> u16 { ((value.to_u32() * 3329 + (1u32 << (bits - 1))) >> bits).to_u16() }
 
 pub struct Secret {
+    a: [[[u16; 256]; 3]; 3],
     s: [[u16; 256]; 3],
+    t: [[u16; 256]; 3],
     public: Vec<u8>,
     digest: [u8; 32],
     reject: [u8; 32],
 }
 
 pub fn Secret.new(seed: [u8], reject: [u8]) -> Secret {
-    let roots = Roots.new()
     let input = seed.to_vec()
     input.push(3)
     let seeds = std.crypto.sha3_512(input)
-    let a = matrix(seeds[0..32])
+    let a: [[[u16; 256]; 3]; 3] = [[[0; 256]; 3]; 3]
     let s: [[u16; 256]; 3] = [[0; 256]; 3]
-    for i in 0..3 {
-        s[i] = noise(seeds[32..64], i.to_u8())
-        roots.forward(mut s[i])
-    }
-    let public: Vec<u8> = Vec.new()
+    let t: [[u16; 256]; 3] = [[0; 256]; 3]
+    let public: Vec<u8> = Vec.filled(1184, 0)
     for row in 0..3 {
-        let t = noise(seeds[32..64], 3 + row.to_u8())
-        roots.forward(mut t)
-        for column in 0..3 { roots.add_product(a[row][column], s[column], mut t) }
-        pack(t, 12, mut public)
+        for column in 0..3 { a[column][row] = uniform(seeds[0..32], column.to_u8(), row.to_u8()) }
+        s[row] = noise(seeds[32..64], row.to_u8())
+        forward(mut s[row])
     }
-    for byte in seeds[0..32] { public.push(byte) }
+    for row in 0..3 {
+        let error = noise(seeds[32..64], 3 + row.to_u8())
+        forward(mut error)
+        let sum = dot([a[0][row], a[1][row], a[2][row]], s)
+        for i in 0..256 { t[row][i] = settle(scale(sum[i], RADIX, 44983) + error[i]) }
+        pack(t[row], 12, mut public[384 * row..384 * row + 384])
+    }
+    for i in 0..32 { public[1152 + i] = seeds[i] }
     let digest = std.crypto.sha3_256(public)
     let kept: [u8; 32] = [0; 32]
     for i in 0..32 { kept[i] = reject[i] }
-    Secret { s, public, digest, reject: kept }
+    Secret { a, s, t, public, digest, reject: kept }
 }
 
 pub fn Secret.open(k: Secret, sealed: [u8]) -> Option<[u8; 32]> {
     if sealed.len() != CIPHERTEXT { return .None }
-    let roots = Roots.new()
-    let w: [u16; 256] = [0; 256]
+    let u: [[u16; 256]; 3] = [[0; 256]; 3]
     for i in 0..3 {
-        let u = unpack(sealed[320 * i..320 * i + 320], 10)
-        stretch(mut u, 10)
-        roots.forward(mut u)
-        roots.add_product(k.s[i], u, mut w)
+        u[i] = unpack(sealed[320 * i..320 * i + 320], 10)
+        for j in 0..256 { u[i][j] = stretch(u[i][j], 10) }
+        forward(mut u[i])
     }
-    roots.inverse(mut w)
+    let w = dot(k.s, u)
+    inverse(mut w)
     let v = unpack(sealed[960..1088], 4)
-    stretch(mut v, 4)
-    for i in 0..256 { w[i] = reduce(v[i].to_u32() + Q - w[i].to_u32()) }
-    squeeze(mut w, 1)
-    let message: Vec<u8> = Vec.new()
-    pack(w, 1, mut message)
+    let message: [u8; 32] = [0; 32]
+    for i in 0..256 {
+        let bit = squeeze(settle(stretch(v[i], 4) + Q - w[i]), 1)
+        message[i / 8] |= bit.to_u8() << (i % 8).to_u8()
+    }
     let input = std.bytes.Bytes.new()
     input.push_bytes(message)
     input.push_bytes(k.digest)
     let derived = std.crypto.sha3_512(input.view_of())
-    let again = seal(k.public, message, derived[32..64], roots)
+    let again = k.seal(message, derived[32..64])
 
     input.clear()
     input.push_bytes(k.reject)
@@ -231,41 +252,35 @@ pub fn Secret.open(k: Secret, sealed: [u8]) -> Option<[u8; 32]> {
     let sponge = std.crypto.Shake256.new()
     sponge.update(input.view_of())
     sponge.squeeze(mut fallback)
-    let mask: u8 = if std.crypto.ct_eq(again, sealed) { 0xff } else { 0 }
+    let gap: u8 = 0
+    for i in 0..CIPHERTEXT { gap |= again[i] ^ sealed[i] }
+    let mask = std.crypto.ct_mask_u64(std.crypto.ct_is_zero_u64(gap.to_u64())).to_u8()
     let key: [u8; 32] = [0; 32]
     for i in 0..32 { key[i] = (derived[i] & mask) | (fallback[i] & ~mask) }
     .Some(key)
 }
 
-priv fn seal(public: [u8], message: [u8], coins: [u8], roots: Roots) -> Vec<u8> {
-    let a = matrix(public[1152..1184])
+fn Secret.seal(k: Secret, message: [u8], coins: [u8]) -> [u8; 1088] {
     let y: [[u16; 256]; 3] = [[0; 256]; 3]
     for i in 0..3 {
         y[i] = noise(coins, i.to_u8())
-        roots.forward(mut y[i])
+        forward(mut y[i])
     }
-    let out: Vec<u8> = Vec.new()
-    for row in 0..3 {
-        let u: [u16; 256] = [0; 256]
-        for column in 0..3 { roots.add_product(a[column][row], y[column], mut u) }
-        roots.inverse(mut u)
-        let error = noise(coins, 3 + row.to_u8())
-        for i in 0..256 { u[i] = reduce(u[i].to_u32() + error[i].to_u32()) }
-        squeeze(mut u, 10)
-        pack(u, 10, mut out)
+    let out: [u8; 1088] = [0; 1088]
+    for column in 0..3 {
+        let u = dot(k.a[column], y)
+        inverse(mut u)
+        let error = noise(coins, 3 + column.to_u8())
+        for i in 0..256 { u[i] = squeeze(settle(u[i] + error[i]), 10) }
+        pack(u, 10, mut out[320 * column..320 * column + 320])
     }
-    let v: [u16; 256] = [0; 256]
-    for i in 0..3 {
-        let t = unpack(public[384 * i..384 * i + 384], 12)
-        roots.add_product(t, y[i], mut v)
-    }
-    roots.inverse(mut v)
+    let v = dot(k.t, y)
+    inverse(mut v)
     let error = noise(coins, 6)
     for i in 0..256 {
-        let bit = ((message[i / 8].to_u64() >> (i % 8)) & 1).to_u32()
-        v[i] = reduce(v[i].to_u32() + error[i].to_u32() + 1665 * bit)
+        let bit = (message[i / 8] >> (i % 8).to_u8()).to_u16() & 1
+        v[i] = squeeze(settle(v[i] + error[i] + 1665 * bit), 4)
     }
-    squeeze(mut v, 4)
-    pack(v, 4, mut out)
+    pack(v, 4, mut out[960..1088])
     out
 }

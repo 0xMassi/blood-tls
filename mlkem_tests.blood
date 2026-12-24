@@ -1,14 +1,13 @@
 namespace blood_tls.mlkem
 
 test "mlkem transform comes back" {
-    let roots = Roots.new()
     let poly: [u16; 256] = [0; 256]
     for i in 0..256 { poly[i] = (i * 13 % 3329).to_u16() }
     let before = poly
-    roots.forward(mut poly)
+    forward(mut poly)
     assert poly != before
-    roots.inverse(mut poly)
-    assert poly == before
+    inverse(mut poly)
+    for i in 0..256 { assert poly[i].to_u64() == before[i].to_u64() * 65536 % 3329 }
 }
 
 test "mlkem openssl agrees" {
