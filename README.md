@@ -19,7 +19,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 159 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 160 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
@@ -74,7 +74,7 @@ If Blood code fails one of its own checks, the call returns 0 with a reason and 
 
     ./test_library.py
 
-builds both halves and runs 57 cases against local servers in about 3 seconds.
+builds both halves and runs 59 cases against local servers in about 3 seconds.
 
 As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
@@ -90,7 +90,7 @@ As a library it checks revocation only when the server staples the answer. The c
 - Authorities limited to certain host names
 - HTTP/2 with HPACK, HTTP/1.1, and brotli
 - Cookies, carried from one redirect to the next and forgotten at exit. A site cannot set one for a domain that strangers share, such as `co.uk` or `github.io`. The list of those is built in, dated 2026-12-23, and `./suffixes.py public_suffix_list.dat > suffixes.blood` renews it from [the published file](https://publicsuffix.org/list/public_suffix_list.dat).
-- As Chrome, a shorter handshake when a redirect returns to a site it has just left, with the session ticket that site gave
+- As Chrome, a shorter handshake when a redirect returns to a site it has just left, with the session ticket that site gave, in TLS 1.3 and 1.2
 - As Chrome, one connection for all redirects on the same site: from my connection a hop on httpbin.org takes 107 ms, against 360 ms on a new connection
 - The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser (see below), or of Safari 26.3, tested against recordings of the network code Safari uses
 
@@ -99,7 +99,6 @@ Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers, hashes and 
 ## What it leaves out
 
 - Older TLS 1.2 ciphers (CBC and RSA key exchange), which it refuses.
-- TLS 1.2 session tickets, which Chrome uses.
 - POST. It sends only GET.
 - Connections kept open between two runs of the command. Only the library keeps them.
 - Profiles other than Chrome and Safari.
