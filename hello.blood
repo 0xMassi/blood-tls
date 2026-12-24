@@ -89,7 +89,21 @@ pub fn shared_secret(group: u64, secret: [u8], theirs: [u8]) -> Option<Vec<u8>> 
     }
 }
 
-struct Extension { kind: u64, body: Vec<u8> }
+pub struct Extension { pub kind: u64, pub body: Vec<u8> }
+
+pub fn read_extensions(list: [u8], allowed: Vec<u64>) -> Vec<Extension> fails { blood_tls.Failed } {
+    let reader = blood_tls.reader.Reader.new(list, 0)
+    let out: Vec<Extension> = Vec.new()
+    while reader.left() > 0 {
+        let kind = reader.number(2)?
+        if !allowed.contains(kind) { fail blood_tls.Failed { why: "server answered what we did not ask" } }
+        for other in out {
+            if other.kind == kind { fail blood_tls.Failed { why: "server repeated an extension" } }
+        }
+        out.push(Extension { kind, body: reader.list(2)? })
+    }
+    out
+}
 
 pub fn client_hello(browser: Browser, host: str, entropy: Entropy, retry: Option<Retry>, offer: Option<Ticket> = .None) -> Vec<u8> {
     match browser {
@@ -313,15 +327,15 @@ pub fn server_hello(message: [u8], entropy: Entropy) -> ServerHello fails { bloo
     let rest: Vec<u8> = Vec.new()
     if reader.left() > 0 { rest = reader.list(2)? }
     if reader.left() > 0 { fail blood_tls.Failed { why: "bytes after ServerHello" } }
-    let extensions = blood_tls.reader.Reader.new(rest, 0)
+    let allowed: Vec<u64> = if is_retry { [43, 44, 51, 0xfe0d] } else { [41, 43, 51] }
     let group: u64 = 0
     let share: Vec<u8> = Vec.new()
     let cookie: Vec<u8> = Vec.new()
     let is_tls13 = false
     let is_resumed = false
-    while extensions.left() > 0 {
-        let kind = extensions.number(2)?
-        let content = extensions.list(2)?
+    for extension in read_extensions(rest, allowed)? {
+        let kind = extension.kind
+        let content = extension.body
         let body = blood_tls.reader.Reader.new(content, 0)
         if kind == 43 {
             is_tls13 = content == [3, 4]
@@ -329,7 +343,7 @@ pub fn server_hello(message: [u8], entropy: Entropy) -> ServerHello fails { bloo
             group = body.number(2)?
             if !is_retry { share = body.list(2)? }
             if body.left() > 0 { fail blood_tls.Failed { why: "wrong key share" } }
-        } else if kind == 44 && is_retry {
+        } else if kind == 44 {
             cookie = body.list(2)?
         } else if kind == 41 {
             if is_retry || content != [0, 0] { fail blood_tls.Failed { why: "wrong session resumed" } }

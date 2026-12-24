@@ -208,3 +208,22 @@ test "hello of safari is padded and never repeats grease" {
     assert hello[hello.len() - 5..hello.len()] == [0x4a, 0x4a, 0, 1, 0]
     assert holds(hello, b"\x00\x2c\x00\x08\x00\x06crumbs\x00\x1b")
 }
+
+priv fn is_retry_with(extra: [u8]) -> bool {
+    let extensions: Vec<u8> = [0, 43, 0, 2, 3, 4, 0, 51, 0, 2, 0, 23]
+    extensions.push_bytes(extra)
+    try { server_hello(server_message(RETRY_RANDOM, 1, extensions), fixed())?.is_retry } catch { blood_tls.Failed { .. } => false }
+}
+
+test "hello takes only extensions that belong in the answer" {
+    assert is_retry_with([])
+    assert is_retry_with([0xfe, 0x0d, 0, 0])
+    assert is_retry_with([0, 44, 0, 3, 0, 1, 7])
+    assert !is_retry_with([0, 41, 0, 2, 0, 0])
+    assert !is_retry_with([0x55, 0x55, 0, 0])
+    assert !is_retry_with([0, 51, 0, 2, 0, 23])
+    let good = answer(3, X25519, blood_tls.x25519.public_key(blood_tls.testing.repeated(4, 32)))
+    let crumbs = good[76..good.len()].to_vec()
+    crumbs.push_bytes([0, 44, 0, 3, 0, 1, 7])
+    assert agree(server_message(blood_tls.testing.repeated(9, 32), 3, crumbs), fixed()) == .None
+}

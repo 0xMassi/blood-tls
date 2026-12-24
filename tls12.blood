@@ -28,11 +28,9 @@ fn old_hello(message: [u8], session: [u8]) -> OldHello fails { blood_tls.Failed 
     if reader.left() > 0 { list = reader.list(2)? }
     if reader.left() > 0 { fail blood_tls.Failed { why: "bytes after ServerHello" } }
     let hello = OldHello { suite, is_ecdsa, random, is_bound: false, speaks_http2: false }
-    let extensions = blood_tls.reader.Reader.new(list, 0)
-    while extensions.left() > 0 {
-        let kind = extensions.number(2)?
-        let body = extensions.list(2)?
-        match kind {
+    for extension in blood_tls.hello.read_extensions(list, [0, 5, 10, 11, 16, 18, 23, 35, 0xff01])? {
+        let body = extension.body
+        match extension.kind {
             23 => {
                 if body.len() > 0 { fail blood_tls.Failed { why: "malformed extension" } }
                 hello.is_bound = true

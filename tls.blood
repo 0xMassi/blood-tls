@@ -161,8 +161,7 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
     tls.reading = .Some(blood_tls.keys.Keys.new(suite, server_secret))
 
     let extensions = tls.message([8])?
-    let (speaks_http2, has_settings) = read_protocol(extensions)?
-    if has_settings && browser != .Chrome { fail blood_tls.Failed { why: "server answered what we did not ask" } }
+    let (speaks_http2, has_settings) = read_protocol(extensions, browser)?
     tls.speaks_http2 = speaks_http2
     transcript.push_bytes(extensions)
     let wants_certificate = false
@@ -535,29 +534,24 @@ fn is_signed(key: blood_tls.x509.PublicKey, scheme: u64, signed: [u8], signature
 }
 
 fn read_staple(extensions: [u8]) -> Option<Vec<u8>> fails { blood_tls.Failed } {
-    let reader = blood_tls.reader.Reader.new(extensions, 0)
-    while reader.left() > 0 {
-        let kind = reader.number(2)?
-        let content = reader.list(2)?
-        let body = blood_tls.reader.Reader.new(content, 0)
-        if kind == 5 && body.number(1)? == 1 { return .Some(body.list(3)?) }
+    for extension in blood_tls.hello.read_extensions(extensions, [5, 18, 0xca34])? {
+        let body = blood_tls.reader.Reader.new(extension.body, 0)
+        if extension.kind == 5 && body.number(1)? == 1 { return .Some(body.list(3)?) }
     }
     .None
 }
 
-fn read_protocol(message: [u8]) -> (bool, bool) fails { blood_tls.Failed } {
+fn read_protocol(message: [u8], browser: blood_tls.hello.Browser = .Chrome) -> (bool, bool) fails { blood_tls.Failed } {
     let outer = blood_tls.reader.Reader.new(message, 4)
     let list = outer.list(2)?
     if outer.left() > 0 { fail blood_tls.Failed { why: "wrong extensions length" } }
-    let reader = blood_tls.reader.Reader.new(list, 0)
+    let allowed: Vec<u64> = if browser == .Chrome { [0, 10, 16, SETTINGS, 0xca34, 0xfe0d] } else { [0, 10, 16] }
     let speaks_http2 = false
     let has_settings = false
-    while reader.left() > 0 {
-        let kind = reader.number(2)?
-        let body = reader.list(2)?
-        if kind == 16 {
-            speaks_http2 = chose_http2(body)?
-        } else if kind == SETTINGS {
+    for extension in blood_tls.hello.read_extensions(list, allowed)? {
+        if extension.kind == 16 {
+            speaks_http2 = chose_http2(extension.body)?
+        } else if extension.kind == SETTINGS {
             has_settings = true
         }
     }
