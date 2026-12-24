@@ -68,16 +68,19 @@ I run it on macOS. On 2026-12-24 I also ran it on Debian 13, with Blood 0.0.22 a
 
 | | arm64 | x86-64, emulated by qemu 10 |
 |---|---|---|
-| `blood test` | 199 of 199 | 199 of 199, built with `BLOOD_CPU=generic` |
+| `blood test` | 214 of 214 | 199 of 199, built with `BLOOD_CPU=generic` |
 | `test_servers.sh`, as Chrome and as Safari | 116 of 116, twice | 116 of 116, twice |
-| `test_library.py` | 126 of 126 | 126 of 126 |
+| `test_library.py` | 133 of 133 | 126 of 126 |
 | Wycheproof, 10,364 cases | none wrong | none wrong |
 | `arithmetic.py` | 172,190 cases, none wrong | 145,311 cases, none wrong |
-| `soak.py 20` | 8,040 fetches, none wrong, 24 MB | 2,040 fetches at a quarter of the rate, none wrong, 40 MB |
-| the 79 answers of the hostile server | 78 right, as on macOS | 77 right |
+| `reliability/handshakes.py` | 132 of 132 | not run |
+| `soak.py 20` | 8,040 fetches, none wrong, 22 MB | 2,040 fetches at a quarter of the rate, none wrong, 40 MB |
+| the answers of the hostile server | 80 of 81 right, as on macOS | 77 of 79 right |
 | the timing test below | passes, \|t\| up to 2.3 | not run: an emulator's times say nothing about a real CPU |
 
-The x86-64 programs were built on arm64 with `--target x86_64-unknown-linux-gnu`. The second hostile answer they miss is endless HTTP/2 settings, which took more than 8 seconds in the emulator with other tests beside it and 3.4 alone. The hostile server's own memory check does not work on Linux yet. Measured apart, on arm64, the client never went over 99 MB.
+The x86-64 programs were built on arm64 with `--target x86_64-unknown-linux-gnu`. The second hostile answer they miss is endless HTTP/2 settings, which took more than 8 seconds in the emulator with other tests beside it and 3.4 alone. On arm64 the client never went over 99 MB there.
+
+The x86-64 column, and on arm64 Wycheproof, `arithmetic.py` and the timing test, are from a version earlier the same day.
 
 I have not run it on a real x86-64 machine, so I have no speeds for one and do not know whether its timing gives a secret away there. I have not run `breaks.py` on Linux.
 
