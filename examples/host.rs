@@ -361,10 +361,9 @@ extern "C" fn is_ready(context: *mut c_void, id: i64, patience: u64) -> i64 {
     let host = unsafe { host(context) };
     let Some(stream) = host.streams[id as usize].as_deref() else { return 0 };
     let mut found = peek_at_once(stream);
-    if patience > 0
-        && matches!(&found, Err(error) if error.kind() == ErrorKind::WouldBlock)
-        && let Some(wait) = host.left(Duration::from_nanos(patience.max(1000)))
-    {
+    let is_silent = matches!(&found, Err(error) if error.kind() == ErrorKind::WouldBlock);
+    let wait = if patience > 0 && is_silent { host.left(Duration::from_nanos(patience.max(1000))) } else { None };
+    if let Some(wait) = wait {
         found = stream.set_read_timeout(Some(wait)).and_then(|()| stream.peek(&mut [0]));
     }
     match found {
