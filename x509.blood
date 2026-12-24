@@ -510,8 +510,9 @@ fn matches(pattern: [u8], host: [u8]) -> bool {
     let suffix = pattern[1..pattern.len()]
     let dot: u64 = 0
     while dot < host.len() && host[dot] != 46 { dot += 1 }
-    dot > 0 && dot < host.len() && suffix.len() > 1 && suffix[0] == 46 && count(suffix, 46) > 1
+    dot > 0 && dot < host.len() && suffix.len() > 1 && suffix[0] == 46
         && count(suffix, 42) == 0 && is_same(suffix, host[dot..host.len()])
+        && !blood_tls.cookies.is_registry(std.text.from_utf8_lossy(without_dot(host[dot + 1..host.len()])))
 }
 
 priv fn count(bytes: [u8], wanted: u8) -> u64 {

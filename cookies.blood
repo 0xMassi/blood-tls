@@ -114,7 +114,7 @@ priv fn site(host: str) -> str {
     loop {
         let at = labels[0].len() + 1
         let rest = std.text.from_utf8_lossy(host[at..host.len()])
-        if is_shared_suffix(rest) || is_listed("!${host}") { return host }
+        if is_shared_suffix(rest) || is_exception(host) { return host }
         host = rest
         let _ = labels.try_remove(0)
     }
