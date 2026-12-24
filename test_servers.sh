@@ -109,6 +109,8 @@ make misnamed fitting P-256 "${ca}subjectAltName=DNS:example.com\n" -days 5
 make named fitting P-256 "${ca}subjectAltName=DNS:localhost\n" -days 5
 subject=/CN=fitting make renewed fitting P-256 "${ca}subjectAltName=DNS:example.com\n" -days 5
 for name in misnamed named renewed; do make "from_$name" $name P-256 "$site" -days 5; done
+subject=/CN=short make renewed_short short P-256 "$ca" -days 5
+make from_renewed_short renewed_short P-256 "$site" -days 5
 subject=/ make from_somebody somebody P-256 "$site" -days 5
 subject=/ make unnamed organised P-256 "$site" -days 5
 for name in constrained below_fitting below_excluding organised unmapped demanding; do make "from_$name" $name P-256 "$site" -days 5; done
@@ -183,6 +185,7 @@ try "self-signed" "$untrusted" alone ""
 try "missing intermediate" "$untrusted" p256 ""
 try "issued by a site" "$untrusted" from_site "p256.pem middle.pem"
 try "chain past its length limit" "$untrusted" too_deep "below_short.pem short.pem"
+try "length limit with a renewed authority below it" ,200 from_renewed_short "renewed_short.pem short.pem"
 try "expired intermediate" "$untrusted" from_old old_middle.pem
 try "authority limited to another name" "$untrusted" from_constrained constrained.pem
 try "authority limited to this name, two steps up" ,200 from_below_fitting "below_fitting.pem fitting.pem"

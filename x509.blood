@@ -117,13 +117,17 @@ pub fn verify_chain(chain: Vec<Vec<u8>>, trust: Trust, host: str) -> (PublicKey,
 }
 
 priv fn reach_root(roots: Vec<Certificate>, intermediates: Vec<Certificate>, now: i64, leaf: Certificate, child: Certificate, path: Vec<u64>, mut signatures: u64) -> Option<Vec<Link>> {
+    let below: u64 = 0
+    for i in path {
+        if !intermediates[i].is_self_issued() { below += 1 }
+    }
     for root in roots {
-        if root.has_signed(child, now, path.len(), mut signatures) && root.permits(leaf, intermediates, path) { return .Some([child.link(root)]) }
+        if root.has_signed(child, now, below, mut signatures) && root.permits(leaf, intermediates, path) { return .Some([child.link(root)]) }
     }
     if path.len() == MAX_INTERMEDIATES { return .None }
     for i in 0..intermediates.len() {
         let issuer = intermediates[i]
-        if !issuer.has_signed(child, now, path.len(), mut signatures) || !issuer.permits(leaf, intermediates, path) { continue }
+        if !issuer.has_signed(child, now, below, mut signatures) || !issuer.permits(leaf, intermediates, path) { continue }
         let longer = path.clone()
         longer.push(i)
         let .Some(links) = reach_root(roots, intermediates, now, leaf, issuer, longer, mut signatures) else { continue }
@@ -145,11 +149,12 @@ priv fn Certificate.permits(c: Certificate, leaf: Certificate, intermediates: Ve
     if !leaf.is_within(limits, c.bytes) { return false }
     for i in path {
         let below = intermediates[i]
-        let is_self_issued = below.subject.of(below.bytes) == below.issuer.of(below.bytes)
-        if !is_self_issued && !below.is_within(limits, c.bytes) { return false }
+        if !below.is_self_issued() && !below.is_within(limits, c.bytes) { return false }
     }
     true
 }
+
+priv fn Certificate.is_self_issued(c: Certificate) -> bool { c.subject.of(c.bytes) == c.issuer.of(c.bytes) }
 
 priv fn Certificate.is_within(c: Certificate, limits: blood_tls.der.Span, src: [u8]) -> bool {
     try { keeps_within(limits, src, c.extensions.names, c.bytes, c.subject.of(c.bytes))? } catch { blood_tls.der.Malformed {} => false }
