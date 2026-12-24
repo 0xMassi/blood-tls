@@ -77,6 +77,20 @@ test "http bytes after the response end the connection" {
     }
 }
 
+test "http repeated framing headers that agree are fine" {
+    for text in [
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nhi",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n",
+    ] {
+        assert attempt(text, false) == .Some(.Some(Response { status: 200, location: .None, body: [104, 105], stays_open: true }))
+    }
+}
+
+test "http control characters in headers become spaces" {
+    let .Some(response) = parse("HTTP/1.1 200 OK\r\nX-A: b\nc: d\re\u{0}\r\r\nContent-Length: 0\r\n\r\n", false)? else { return }
+    assert response.headers == [("x-a", "b c: d e"), ("content-length", "0")]
+}
+
 test "http answers to HEAD have no body" {
     for header in ["Content-Length: 5", "Transfer-Encoding: chunked", "Content-Encoding: br"] {
         let .Some(response) = parse("HTTP/1.1 200 OK\r\n${header}\r\n\r\n", false, false)? else { fail blood_tls.Failed { why: "no response" } }
@@ -137,7 +151,12 @@ test "http malformed responses are refused" {
         "HTTP/1.1 999 Odd\r\n\r\n",
         "HTTP/1.1 200 OK\r\nno colon\r\n\r\n",
         "HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: +1\r\n\r\nx",
+        "HTTP/1.1 200 OK\r\nContent-Length: 1_0\r\n\r\n0123456789",
         "HTTP/1.1 200 OK\r\nContent-Length: 99999999999999999999\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nhi!",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n",
         "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
         "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n",
         "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nabcd",
