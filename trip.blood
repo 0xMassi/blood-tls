@@ -9,10 +9,10 @@ priv const TRUSTED: i64 = 86400
 @derive(bind.Pack)
 pub struct Kept { pub host: str, pub port: u16, born: u64, until: i64, ticket: blood_tls.hello.Ticket }
 
-pub struct Line { tls: blood_tls.tls.Tls, exchange: blood_tls.http2.Exchange, until: i64 }
+pub struct Line { tls: blood_tls.tls.Tls, exchange: std.Box<blood_tls.http2.Exchange>, until: i64 }
 
 @derive(bind.Pack)
-struct Packed { tls: blood_tls.tls.Packed, exchange: blood_tls.http2.Exchange, until: i64 }
+struct Packed { tls: blood_tls.tls.Packed, exchange: Option<blood_tls.http2.Exchange>, until: i64 }
 
 pub struct Trip {
     browser: blood_tls.hello.Browser,
@@ -92,9 +92,10 @@ pub fn Trip.ride(mut trip: Trip, move target: blood_tls.http.Url, move steps: Ve
         trip.connect(target, packed, mut steps)?
     }
     loop {
-        let response = try { ask(trip, mut open.tls, mut open.exchange, target, mut steps)? } catch {
+        let exchange = open.exchange.view_of_mut()
+        let response = try { ask(trip, mut open.tls, mut exchange[0], target, mut steps)? } catch {
             blood_tls.Failed { why } => {
-                if is_reused && steps.len() == 5 && (open.exchange.is_refused || trip.can_repeat()) { return .None }
+                if is_reused && steps.len() == 5 && (open.exchange.view().is_refused || trip.can_repeat()) { return .None }
                 fail blood_tls.Failed { why }
             }
         }
@@ -103,7 +104,7 @@ pub fn Trip.ride(mut trip: Trip, move target: blood_tls.http.Url, move steps: Ve
         trip.keep_tickets(mut open, target.host, target.port)
         trip.hops += 1
         Guide.arrived(trip.url, steps, response)?
-        let stays_open = if open.tls.speaks_http2 { !open.exchange.is_closing } else { response.stays_open }
+        let stays_open = if open.tls.speaks_http2 { !open.exchange.view().is_closing } else { response.stays_open }
         let location: Option<str> = if blood_tls.http.is_move(response.status) && trip.limit > 1 { response.location.clone() } else { .None }
         let .Some(there) = location else {
             if stays_open { line = .Some(open) }
@@ -114,7 +115,8 @@ pub fn Trip.ride(mut trip: Trip, move target: blood_tls.http.Url, move steps: Ve
         if !stays_open || trip.hops == trip.limit { return .None }
         let next = try { blood_tls.http.split_url(trip.url)? } catch { blood_tls.Failed { .. } => return .None }
         let is_same = next.origin() == target.origin()
-        let is_open = is_alive(mut open.tls, mut open.exchange, LINGER, is_same && trip.browser == .Safari)
+        let exchange = open.exchange.view_of_mut()
+        let is_open = is_alive(mut open.tls, mut exchange[0], LINGER, is_same && trip.browser == .Safari)
         trip.keep_tickets(mut open, target.host, target.port)
         if !is_open { return .None }
         if !is_same {
@@ -158,16 +160,18 @@ priv fn Trip.connect(mut trip: Trip, target: blood_tls.http.Url, packed: [u8], m
     steps.push(std.sys.Clock.now())
     if tls.links.len() > 0 { until = trip.trust.now + TRUSTED }
     for link in tls.links { until = std.num.min(until, link.until) }
-    Line { tls, exchange: blood_tls.http2.Exchange.new(trip.browser), until }
+    Line { tls, exchange: std.Box.new(blood_tls.http2.Exchange.new(trip.browser)), until }
 }
 
 pub fn Trip.rest(mut t: Trip, move line: Line, host: str, port: u16) -> Option<Vec<u8>> needs { blood_tls.tls.Wire, std.sys.Clock } {
-    let is_open = is_alive(mut line.tls, mut line.exchange, 0, t.browser == .Safari)
+    let exchange = line.exchange.view_of_mut()
+    let is_open = is_alive(mut line.tls, mut exchange[0], 0, t.browser == .Safari)
     t.keep_tickets(mut line, host, port)
     let .Some(tls) = line.tls.pack() else { return .None }
     if !is_open { return .None }
     let out: buf<u8> = std.buf.new<u8>()
-    bind.Pack.pack(Packed { tls, exchange: line.exchange, until: line.until }, mut out)
+    let exchange: Option<blood_tls.http2.Exchange> = if line.tls.speaks_http2 { .Some(line.exchange.take()) } else { .None }
+    bind.Pack.pack(Packed { tls, exchange, until: line.until }, mut out)
     .Some(sealed(out.view_of()))
 }
 
@@ -185,8 +189,9 @@ pub fn Trip.wake(t: Trip, state: [u8]) -> Option<Line> needs { blood_tls.tls.Wir
         bind.Pack.unpack(state, mut reader)?
     } catch { _ => return .None }
     if packed.until < t.trust.now { return .None }
-    let line = Line { tls: packed.tls.unpack(), exchange: packed.exchange, until: packed.until }
-    if is_alive(mut line.tls, mut line.exchange, 0, t.browser == .Safari) && !line.exchange.is_lost(std.sys.Clock.now()) { .Some(line) } else { .None }
+    let line = Line { tls: packed.tls.unpack(), exchange: std.Box.new(packed.exchange ?? blood_tls.http2.Exchange.new(t.browser)), until: packed.until }
+    let exchange = line.exchange.view_of_mut()
+    if is_alive(mut line.tls, mut exchange[0], 0, t.browser == .Safari) && !exchange[0].is_lost(std.sys.Clock.now()) { .Some(line) } else { .None }
 }
 
 pub fn Kept.pack(k: Kept) -> Vec<u8> {

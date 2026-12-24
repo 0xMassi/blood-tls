@@ -96,9 +96,9 @@ COUNTED = [
 SOAKED = [
     ("files", [], "embed.blood", "                defer if !is_kept { Host.close(calls.close, calls.context, connection) }\n", ""),
     ("wrong answers", [], "http.blood", "            is_whole = n.body.len() >= count", "            is_whole = is_closed || n.body.len() >= count"),
-    ("wrong answers", [], "trip.blood", "                if is_reused && steps.len() == 5 && (open.exchange.is_refused || trip.can_repeat()) { return .None }\n", ""),
+    ("wrong answers", [], "trip.blood", "                if is_reused && steps.len() == 5 && (open.exchange.view().is_refused || trip.can_repeat()) { return .None }\n", ""),
     ("wrong answers", [], "embed.blood", "    out.push_str(origin)\n", ""),
-    ("wrong answers", [], "trip.blood", "exchange: packed.exchange, until", "exchange: blood_tls.http2.Exchange.new(t.browser), until"),
+    ("wrong answers", [], "trip.blood", "packed.exchange ?? blood_tls.http2", "blood_tls.http2"),
     ("memory", [], "reliability/soak.c", "    fetch->pages++;", "    fetch->pages++;\n    static char *volatile kept;\n    kept = malloc(65536);\n    if (kept) memset(kept, 1, 65536);"),
     ("heap-use-after-free", ["--asan"], "reliability/soak.c", ".state = malloc(size)}", ".state = (char *)(uintptr_t)state}"),
     ("hangs", [], "reliability/soak.c", "    free(body);\n    blood_thread_leave();", "    for (;;) pause();\n    free(body);\n    blood_thread_leave();"),

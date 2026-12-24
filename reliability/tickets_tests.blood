@@ -49,7 +49,7 @@ test "tickets of safari are for TLS 1.2 sessions only natively" (seed: u64) {
     let t = std.tape.fresh(seed)
     let browser = [blood_tls.hello.Browser.Chrome, .Safari][t.pick(2)]
     let trip = Trip.new(browser, blood_tls.x509.Trust { roots: [], now: 0 }, "https://a.b/", 5, [])?
-    let line = Line { tls: blood_tls.tls.Tls.plain(), exchange: blood_tls.http2.Exchange.new(browser), until: 9 }
+    let line = Line { tls: blood_tls.tls.Tls.plain(), exchange: std.Box.new(blood_tls.http2.Exchange.new(browser)), until: 9 }
     let wanted: u64 = 0
     for _ in 0..t.pick(5) {
         let ticket = blood_tls.hostile.ticket()

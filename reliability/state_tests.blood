@@ -10,7 +10,7 @@ priv fn rested(mut trip: Trip, is_old: bool) -> Vec<u8> fails { blood_tls.Failed
         let tls = blood_tls.tls.Tls.connect(.Chrome, "example.com", blood_tls.hello.fixed(), trip.trust, .Some(blood_tls.hostile.ticket()))?
         let exchange = blood_tls.http2.Exchange.new(.Chrome)
         if !is_old { let _ = exchange.request("example.com", "/", "", false, 0, [("x-a", "b")])? }
-        let .Some(state) = trip.rest(Line { tls, exchange, until: 100 }, "example.com", 443) else { fail blood_tls.Failed { why: "not kept" } }
+        let .Some(state) = trip.rest(Line { tls, exchange: std.Box.new(exchange), until: 100 }, "example.com", 443) else { fail blood_tls.Failed { why: "not kept" } }
         state
     }
 }
