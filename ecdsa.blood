@@ -53,7 +53,7 @@ priv fn accepts<F: blood_tls.field.Field + blood_tls.curve.Curve + Copy, S: bloo
     if !r_fits || !s_fits || blood_tls.field.is_zero(r) || blood_tls.field.is_zero(s) { return false }
     let .Some(hashed) = padded(digest[0..std.num.min(digest.len(), size)], size) else { return false }
     let (e, _) = blood_tls.field.read<S>(hashed)
-    let inverse = blood_tls.field.invert(s)
+    let inverse = blood_tls.field.invert_public(s)
     let with_base = blood_tls.field.multiply(e, inverse)
     let with_key = blood_tls.field.multiply(r, inverse)
     blood_tls.curve.combination_is<F, S>(with_base, with_key, key, wanted)
