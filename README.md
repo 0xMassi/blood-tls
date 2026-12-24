@@ -4,7 +4,7 @@
 
 A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMassi/rattle-tls). It began as a module-by-module port of the rattle-tls client, so a benchmark can compare the languages on the same algorithms. TLS 1.2, plain `http://`, P-384 and the library came later and exist only here.
 
-**Answer (2026-12-24):** on real sites you cannot tell it from rattle-tls, its Rust twin. On one machine, with the network out of the way, Blood finishes every kind of handshake I measured before rustls, Go, OpenSSL and BoringSSL do, 5 to 12% ahead of the closest one. Downloads are level with BoringSSL and rustls, and ChaCha20 costs fewer processor cycles. It loses on small fetches over a connection that is already open, on memory with 24 threads, and on a few pieces of cryptography. [The table](#against-rustls-go-openssl-and-boringssl-2026-12-24-apple-m4-pro) keeps every loss. When I first ran it, earlier the same day, handshakes were about three times slower than the best.
+**Answer (2026-12-24):** on real sites you cannot tell it from rattle-tls, its Rust twin. On one machine, with the network out of the way, Blood finishes every kind of handshake I measured before rustls, Go, OpenSSL and BoringSSL do, 2 to 12% ahead of the closest one. Downloads are level with BoringSSL and rustls, and ChaCha20 costs fewer processor cycles. It loses on small fetches over a connection that is already open, on memory with 24 threads, and on a few pieces of cryptography. [The table](#against-rustls-go-openssl-and-boringssl-2026-12-24-apple-m4-pro) keeps every loss. When I first ran it, earlier the same day, handshakes were about three times slower than the best.
 
 ## Use
 
@@ -189,7 +189,7 @@ Blood's time as a share of that rival's, so below 1.00 Blood is ahead. In bracke
 | RSA-2048 | 0.68 | 0.95 (0.87) | | 0.82 (0.49) | 0.77 (0.48) | 0.92 (0.77) |
 | P-256, resumed | 0.19 | 0.92 (0.87) | | 0.53 (0.31) | 0.65 (0.45) | 0.91 (0.86) |
 
-Compare the milliseconds only within a row: the rows ran at different loads. Blood wins every row, in time and in cycles, and no interval reaches 1.00. RSA-2048 is the closest one: Blood takes fewer cycles than aws-lc there but needs 14% more instructions.
+Compare the milliseconds only within a row: the rows ran at different loads. Blood wins every row, in time and in cycles, and no interval reaches 1.00. RSA-2048 is the closest one. In two more runs on a quieter machine, at load 6 to 14, Blood took 2 to 3% less time than aws-lc and 4 to 6% less than BoringSSL, and 5 to 9% fewer cycles than aws-lc. It needs 14% more instructions than aws-lc.
 
 In the full handshakes all clients check the same three signatures and use the same key exchange, and the server's log confirms it. They are built with link-time optimization, apart from Go and Homebrew's OpenSSL. ring has no ML-KEM, so it is only in one row. Blood sends Chrome's hello, which is larger, and makes the ML-KEM key even where the server cannot use it. On a public site Blood's command also checks the public logs, which no rival does and this does not count.
 
