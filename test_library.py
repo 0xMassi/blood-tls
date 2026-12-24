@@ -240,6 +240,10 @@ with tempfile.TemporaryDirectory() as folder:
     case("the same site sees the whole Referer", sent(1, "GET", b"", f"Referer: {base}/a?b\r\n"), "-H", f"Referer: {base}/a?b", f"{base}/near")
     case("another site sees only its origin", sent(1, "GET", b"", f"Referer: {base}/\r\n"), "-H", f"Referer: {base}/a?b", f"{base}/away")
     case("a plain site sees no Referer from a secure one", lambda last: sent(1, "GET", b"")(last) and "Referer" not in seen[1][1], "-H", "Referer: https://a.b/", f"{base}/away")
+    for status in ("to", "away307"):
+        address = f"{base}/away307" if status == "away307" else f"{base}/to/{web}"
+        case(f"the caller's own Origin does not leave with /{status}", lambda last: last.startswith("200") and "Origin: https://caller.test" in seen[0][1] and len(seen) == 2 and "caller" not in seen[1][1], *form, "-H", "Origin: https://caller.test", address)
+    case("nor on a GET", lambda last: last.startswith("200") and "Origin: https://caller.test" in seen[0][1] and "caller" not in seen[1][1], "-H", "Origin: https://caller.test", f"{base}/away")
     case("PATCH", sent(0, "PATCH", b"x", "Content-Length: 1\r\n"), "-X", "PATCH", "-d", "x", f"{base}/")
     case("DELETE", lambda last: sent(0, "DELETE", b"")(last) and "Content-Length" not in seen[0][1], "-X", "DELETE", f"{base}/")
     case("POST without a body", sent(0, "POST", b"", "Content-Length: 0\r\n"), "-X", "POST", f"{base}/")

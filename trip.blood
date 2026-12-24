@@ -56,6 +56,7 @@ pub fn Trip.new(browser: blood_tls.hello.Browser, move trust: blood_tls.x509.Tru
             "host" | "connection" | "content-length" | "transfer-encoding" | "accept-encoding" => {
                 fail blood_tls.Failed { why: "request header that is ours to set" }
             }
+            "origin" if asked.changes() && value != "" => asked.origin = value.clone()
             "content-type" if method == "POST" => {
                 let kind = std.text.ascii_lower_str(value)
                 asked.is_fetch = !FORMS.any({ form => kind.starts_with(form) })
@@ -224,6 +225,9 @@ priv fn Trip.turn(mut t: Trip, status: u64, from: blood_tls.http.Url) {
     if next.origin() == from.origin() { return }
     t.forget(["authorization", "proxy-authorization"])
     t.cut_referer(next)
+    for i in 0..t.extra.len() {
+        if std.text.ascii_lower_str(t.extra[i].0) == "origin" && t.extra[i].1 != from.origin() { t.extra[i] = (t.extra[i].0.clone(), "null") }
+    }
     if t.asked.origin == "" { return }
     if !t.asked.is_fetch || t.asked.origin != from.origin() { t.asked.origin = "null" }
     let is_near = next.is_secure == from.is_secure && blood_tls.cookies.is_same_site(next.host, from.host)
