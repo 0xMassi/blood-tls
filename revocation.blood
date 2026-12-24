@@ -96,7 +96,7 @@ priv fn save(folder: str, name: str, now: i64, bytes: [u8]) needs { std.sys.Fs }
     all.push_bytes(bytes)
     try {
         std.sys.Fs.make_dir_all(folder)?
-        std.sys.Fs.write("${folder}/${name}", all)?
+        std.sys.Fs.write_atomic("${folder}/${name}", all)?
     } catch { _ => () }
 }
 
