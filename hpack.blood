@@ -211,12 +211,12 @@ pub fn Encoder.start(mut e: Encoder, mut out: Vec<u8>) {
 pub fn Encoder.encode(mut e: Encoder, name: str, value: str, mut out: Vec<u8>) {
     let index: u64 = 0
     for i in 0..STATIC.len() {
-        let (known, held) = STATIC[i]
-        if known == name && held == value {
+        if STATIC[i].0 != name { continue }
+        if STATIC[i].1 == value {
             write_number(0x80, 7, i + 1, mut out)
             return
         }
-        if index == 0 && known == name { index = i + 1 }
+        if index == 0 { index = i + 1 }
     }
     let entry = Header { name: std.bytes.of_str(name), value: std.bytes.of_str(value) }
     for i in 0..e.table.len() {
