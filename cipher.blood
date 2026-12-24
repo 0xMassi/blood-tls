@@ -1,6 +1,6 @@
 namespace blood_tls.cipher
 
-pub enum Cipher { AesGcm(std.crypto.AesGcmKey), ChaCha20Poly1305([u8; 32]) }
+pub enum Cipher { AesGcm(std.Box<std.crypto.AesGcmKey>), ChaCha20Poly1305([u8; 32]) }
 
 pub fn Cipher.aes_gcm(key: [u8]) -> Cipher {
     let schedule = std.crypto.AesGcmKey.wipe_blank()
@@ -9,7 +9,7 @@ pub fn Cipher.aes_gcm(key: [u8]) -> Cipher {
         true
     } catch { _ => false }
     assert is_ready
-    .AesGcm(schedule)
+    .AesGcm(std.Box.new(schedule))
 }
 
 pub fn Cipher.chacha20_poly1305(key: [u8]) -> Cipher {
@@ -23,7 +23,7 @@ pub fn Cipher.seal(c: Cipher, nonce: [u8; 12], extra: [u8], content: [u8], last:
     let sealed = std.bytes.Bytes.from_vec(std.mem.take(mut out))
     let is_sealed = try {
         match c {
-            .AesGcm(key) => key.seal_spans(nonce, extra, content, [], last, mut sealed)?
+            .AesGcm(key) => key.view().seal_spans(nonce, extra, content, [], last, mut sealed)?
             .ChaCha20Poly1305(key) => std.crypto.chacha20_poly1305_seal_spans(key, nonce, extra, content, [], last, mut sealed)?
         }
         true
@@ -36,7 +36,7 @@ pub fn Cipher.open(c: Cipher, nonce: [u8; 12], extra: [u8], sealed: [u8], mut ou
     let opened = std.bytes.Bytes.from_vec(std.mem.take(mut out))
     let is_ours = try {
         match c {
-            .AesGcm(key) => key.open(nonce, extra, sealed, mut opened)?
+            .AesGcm(key) => key.view().open(nonce, extra, sealed, mut opened)?
             .ChaCha20Poly1305(key) => std.crypto.chacha20_poly1305_open(key, nonce, extra, sealed, mut opened)?
         }
         true
