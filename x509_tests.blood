@@ -44,3 +44,78 @@ test "x509 names match whole labels" {
     assert !matches("*.*.com", "www.example.com")
     assert !matches("", "")
 }
+
+priv fn general(tag: u8, name: str) -> Vec<u8> {
+    blood_tls.der.wrap(blood_tls.der.SEQUENCE, blood_tls.der.wrap(tag, name))
+}
+
+priv fn allows(limits: [u8], names: [u8], has_subject: bool = true) -> bool {
+    let inside = blood_tls.der.Span { from: 0, to: limits.len() }
+    try { keeps_within(inside, limits, blood_tls.der.Span.all(names), names, has_subject)? } catch { blood_tls.der.Malformed {} => false }
+}
+
+priv fn is_allowed(permitted: Vec<str>, excluded: Vec<str>, name: str) -> bool {
+    let limits: Vec<u8> = Vec.new()
+    for (tag, bases) in [(PERMITTED, permitted.clone()), (EXCLUDED, excluded.clone())] {
+        let list: Vec<u8> = Vec.new()
+        for base in bases { list.push_bytes(general(DNS_NAME, base)) }
+        if list.len() > 0 { limits.push_bytes(blood_tls.der.wrap(tag, list)) }
+    }
+    allows(limits, blood_tls.der.wrap(DNS_NAME, name))
+}
+
+test "x509 name limits agree with boringssl" {
+    let permitted = [
+        "permitted.example.com", "permitted.example2.com", "permitted.example3.com.", "alsopermitted.example.com",
+        "stillnotpermitted.excluded.permitted.example.com",
+    ]
+    let excluded = ["excluded.permitted.example.com", "extraneousexclusion.example.com"]
+    for name in [
+        "permitted.example.com", "permitted.example.com.", "a.permitted.example.com", "alsopermitted.example.com",
+        "*.foo.permitted.example.com", "*.alsopermitted.example.com", "*xcluded.permitted.example.com",
+        "exclude*.permitted.example.com", "excl*ded.permitted.example.com", "permitted.example3.com",
+        "permitted.example3.com.", "a.permitted.example3.com", "a.permitted.example3.com.",
+    ] {
+        assert is_allowed(permitted.to_vec(), excluded.to_vec(), name)
+    }
+    for name in [
+        "apermitted.example.com", "apermitted.example.com.", "excluded.permitted.example.com",
+        "a.excluded.permitted.example.com", "stillnotpermitted.excluded.permitted.example.com",
+        "a.stillnotpermitted.excluded.permitted.example.com", "extraneousexclusion.example.com",
+        "a.extraneousexclusion.example.com", "other.example.com", "other.com", "*.permitted.example.com",
+        "*.excluded.permitted.example.com", "*.example2.com", "*.", "*.*", ".*", "*",
+    ] {
+        assert !is_allowed(permitted.to_vec(), excluded.to_vec(), name)
+    }
+    for (name, is_inside) in [("com", false), ("bar.com", false), ("foobar.com", false), ("foo.bar.com", true), ("*.bar.com", true)] {
+        assert is_allowed([".bar.com"], [], name) == is_inside
+        assert is_allowed([], [".bar.com"], name) != is_inside
+    }
+    for name in ["com", "com.", "foo.com", "*.com"] { assert !is_allowed([".."], [], name) }
+    assert !is_allowed(["permitted.example.com"], ["."], "foo.com")
+    assert is_allowed(["permitted.example.com"], ["."], "permitted.example.com")
+    assert is_allowed(["permitted.example.com"], ["."], "foo.permitted.example.com")
+    assert !is_allowed(["permitted.example.com"], [""], "permitted.example.com")
+}
+
+test "x509 name limits we cannot check are refused" {
+    let site = blood_tls.der.wrap(DNS_NAME, "a.b")
+    let dns = general(DNS_NAME, "a.b")
+    let good = blood_tls.der.wrap(PERMITTED, dns)
+    assert allows(good, site)
+    let address = blood_tls.der.wrap(0x87, "1234")
+    let excluded_address = blood_tls.der.wrap(EXCLUDED, general(0x87, "12345678"))
+    assert allows(excluded_address, site)
+    assert !allows(excluded_address, address)
+    let directory = blood_tls.der.wrap(PERMITTED, general(DIRECTORY_NAME, "x"))
+    assert !allows(directory, site)
+    assert allows(directory, site, false)
+    let minimum = blood_tls.der.wrap(DNS_NAME, "a.b")
+    minimum.push_bytes(blood_tls.der.wrap(0x80, "1"))
+    assert !allows(blood_tls.der.wrap(PERMITTED, blood_tls.der.wrap(blood_tls.der.SEQUENCE, minimum)), site)
+    assert !allows([], site)
+    assert !allows(blood_tls.der.wrap(PERMITTED, []), site)
+    let twice = good.clone()
+    twice.push_bytes(good)
+    assert !allows(twice, site)
+}

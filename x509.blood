@@ -11,6 +11,9 @@ priv const RESPONDER: [u8; 8] = [0x2b, 6, 1, 5, 5, 7, 0x30, 1]
 priv const AUTHORITY_ACCESS: [u8; 8] = [0x2b, 6, 1, 5, 5, 7, 1, 1]
 priv const DNS_NAME: u8 = 0x82
 priv const URI: u8 = 0x86
+priv const DIRECTORY_NAME: u8 = 0xa4
+priv const PERMITTED: u8 = 0xa0
+priv const EXCLUDED: u8 = 0xa1
 priv const MAX_INTERMEDIATES: u64 = 6
 priv const MAX_SIGNATURES: u64 = 50
 
@@ -61,6 +64,7 @@ pub struct Extensions {
     can_serve: bool = true,
     pub can_answer: bool = false,
     names: Option<blood_tls.der.Span> = .None,
+    limits: Option<blood_tls.der.Span> = .None,
     lists: Vec<str> = [],
     responders: Vec<str> = [],
     pub has_unsupported: bool = false,
@@ -101,20 +105,21 @@ pub fn verify_chain(chain: Vec<Vec<u8>>, trust: Trust, host: str) -> (PublicKey,
         intermediates.push(parsed)
     }
     let signatures: u64 = 0
-    let .Some(links) = reach_root(roots, intermediates, trust.now, leaf, 0, mut signatures) else {
+    let .Some(links) = reach_root(roots, intermediates, trust.now, leaf, leaf, 0, false, mut signatures) else {
         fail blood_tls.Failed { why: "certificate is not from a trusted authority" }
     }
     (key, links)
 }
 
-priv fn reach_root(roots: Vec<Certificate>, intermediates: Vec<Certificate>, now: i64, child: Certificate, below: u64, mut signatures: u64) -> Option<Vec<Link>> {
+priv fn reach_root(roots: Vec<Certificate>, intermediates: Vec<Certificate>, now: i64, leaf: Certificate, child: Certificate, below: u64, is_named: bool, mut signatures: u64) -> Option<Vec<Link>> {
+    let is_named = is_named || below > 0 && child.extensions.names.is_some()
     for root in roots {
-        if root.has_signed(child, now, below, mut signatures) { return .Some([child.link(root)]) }
+        if root.has_signed(child, now, below, mut signatures) && root.permits(leaf, is_named) { return .Some([child.link(root)]) }
     }
     if below == MAX_INTERMEDIATES { return .None }
     for issuer in intermediates {
-        if !issuer.has_signed(child, now, below, mut signatures) { continue }
-        let .Some(links) = reach_root(roots, intermediates, now, issuer, below + 1, mut signatures) else { continue }
+        if !issuer.has_signed(child, now, below, mut signatures) || !issuer.permits(leaf, is_named) { continue }
+        let .Some(links) = reach_root(roots, intermediates, now, leaf, issuer, below + 1, is_named, mut signatures) else { continue }
         links.push(child.link(issuer))
         return .Some(links)
     }
@@ -126,6 +131,63 @@ priv fn Certificate.has_signed(c: Certificate, child: Certificate, now: i64, bel
     if signatures == MAX_SIGNATURES { return false }
     signatures += 1
     child.signed.is_by(child.bytes, c.key.of(c.bytes))
+}
+
+priv fn Certificate.permits(c: Certificate, leaf: Certificate, is_named: bool) -> bool {
+    let .Some(limits) = c.extensions.limits else { return true }
+    let .Some(names) = leaf.extensions.names else { return false }
+    if is_named { return false }
+    try { keeps_within(limits, c.bytes, names, leaf.bytes, leaf.subject.len() > 2)? } catch { blood_tls.der.Malformed {} => false }
+}
+
+fn keeps_within(limits: blood_tls.der.Span, src: [u8], names: blood_tls.der.Span, holder: [u8], has_subject: bool) -> bool fails { blood_tls.der.Malformed } {
+    let der = blood_tls.der.Der.new(limits)
+    if der.is_empty() { fail blood_tls.der.Malformed {} }
+    for tag in [PERMITTED, EXCLUDED] {
+        if !der.has(src, tag) { continue }
+        let list = der.inside(src, tag)?
+        let bases: Vec<blood_tls.der.Element> = Vec.new()
+        while !list.is_empty() || bases.is_empty() {
+            let subtree = list.inside(src, blood_tls.der.SEQUENCE)?
+            let base = subtree.next(src)?
+            subtree.finish()?
+            if base.tag == DIRECTORY_NAME && has_subject { return false }
+            bases.push(base)
+        }
+        let rest = blood_tls.der.Der.new(names)
+        while !rest.is_empty() {
+            let name = rest.next(holder)?
+            let is_limited = false
+            let is_inside = false
+            for base in bases {
+                if base.tag != name.tag { continue }
+                if name.tag != DNS_NAME { return false }
+                is_limited = true
+                if is_below(name.content.of(holder), base.content.of(src), tag == EXCLUDED) { is_inside = true }
+            }
+            if is_limited && is_inside == (tag == EXCLUDED) { return false }
+        }
+    }
+    der.finish()?
+    true
+}
+
+priv fn without_dot(name: [u8]) -> [u8] {
+    if name.len() > 0 && name[name.len() - 1] == 46 { name[0..name.len() - 1] } else { name }
+}
+
+priv fn is_below(name: [u8], base: [u8], is_any_match: bool) -> bool {
+    if base.len() == 0 { return true }
+    let name = without_dot(name)
+    let base = without_dot(base)
+    if is_any_match && name.len() > 2 && name[0] == 42 && name[1] == 46 {
+        let dot: u64 = 0
+        while dot < base.len() && base[dot] != 46 { dot += 1 }
+        if is_same(name[1..name.len()], base[dot..base.len()]) { return true }
+    }
+    if name.len() < base.len() { return false }
+    let start = name.len() - base.len()
+    is_same(name[start..name.len()], base) && (start == 0 || name[start - 1] == 46 || base.len() > 0 && base[0] == 46)
 }
 
 pub fn Signed.is_by(s: Signed, src: [u8], signer: [u8]) -> bool {
@@ -373,10 +435,11 @@ priv fn apply(mut out: Extensions, src: [u8], extension: Extension) fails { bloo
                 if point.is_empty() { read_uris(names, src, mut out.lists)? }
             }
         }
+        30 => { out.limits = .Some(der.expect(src, blood_tls.der.SEQUENCE)?) }
         32 => return
         _ => {
             if name != AUTHORITY_ACCESS {
-                if extension.is_critical || kind == 30 { out.has_unsupported = true }
+                if extension.is_critical { out.has_unsupported = true }
                 return
             }
             let services = der.inside(src, blood_tls.der.SEQUENCE)?

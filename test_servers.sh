@@ -80,6 +80,11 @@ make short root P-256 'basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=cri
 make below_short short P-256 "$ca" -days 5
 make_dated old_middle root "$ca" 20200101000000Z 20210101000000Z
 make constrained root P-256 "${ca}nameConstraints=critical,permitted;DNS:example.com\n" -days 30
+make fitting root P-256 "${ca}nameConstraints=critical,permitted;DNS:localhost,excluded;IP:0.0.0.0/0.0.0.0\n" -days 5
+make below_fitting fitting P-256 "$ca" -days 5
+make excluding root P-256 "${ca}nameConstraints=excluded;DNS:localhost\n" -days 5
+make below_excluding excluding P-256 "$ca" -days 5
+make organised root P-256 "${ca}nameConstraints=critical,permitted;dirName:who\n[who]\nO=nobody\n" -days 5
 make p256 middle P-256 "$site" -days 5
 make p384 middle_rsa P-384 "$site" -days 5
 make rsa middle_rsa rsa "$site" -days 5 -sha512
@@ -97,7 +102,7 @@ make alone self P-256 "$site" -days 5
 make from_site p256 P-256 "$site" -days 5
 make too_deep below_short P-256 "$site" -days 5
 make from_old old_middle P-256 "$site" -days 5
-make from_constrained constrained P-256 "$site" -days 5
+for name in constrained below_fitting below_excluding organised; do make "from_$name" $name P-256 "$site" -days 5; done
 
 try "P-256 site" ,200 p256 middle.pem
 try "P-384 site" ,200 p384 middle_rsa.pem
@@ -170,7 +175,10 @@ try "missing intermediate" "$untrusted" p256 ""
 try "issued by a site" "$untrusted" from_site "p256.pem middle.pem"
 try "chain past its length limit" "$untrusted" too_deep "below_short.pem short.pem"
 try "expired intermediate" "$untrusted" from_old old_middle.pem
-try "name-constrained intermediate" "$untrusted" from_constrained constrained.pem
+try "authority limited to another name" "$untrusted" from_constrained constrained.pem
+try "authority limited to this name, two steps up" ,200 from_below_fitting "below_fitting.pem fitting.pem"
+try "authority kept from this name, two steps up" "$untrusted" from_below_excluding "below_excluding.pem excluding.pem"
+try "authority limited by organisation" "$untrusted" from_organised organised.pem
 
 web=$((port + 100))
 python3 -m http.server --bind 127.0.0.1 "$web" > web.log 2>&1 &
