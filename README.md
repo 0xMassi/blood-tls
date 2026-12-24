@@ -81,7 +81,13 @@ A connection signed in with NTLM or Negotiate is never shared. On a local server
 
 The caller passes the prepared authorities, the redirect limit, and any extra request headers. `Authorization` and cookies are dropped when a redirect leaves the site, and cookies given for an https address never go out over http. `Referer` shrinks to its origin for another origin and is dropped from https to http. An `Origin` you give becomes `null` when a redirect leaves the site. Other extra headers go along everywhere, to other sites and from https to http too, as a browser does with them. If one holds a secret, such as `X-Api-Key`, set the redirect limit to 1 and follow redirects yourself.
 
-If Blood code fails one of its own checks, the call returns 0 with a reason and the Rust process carries on. A Rust thread must call `blood_thread_leave` before it ends, or it leaves 1 MB behind.
+If Blood code fails one of its own checks, that is a trap: the call stops there and returns 0, and the process carries on. The library gets no chance to tidy up, so three things are left to the host. Right after a call that returns 0, on the same thread, ask `blood_cdylib_last_trap()`. If it is not 0:
+
+- Treat the fetch as failed. `blood_last_trap_msg()` says what happened, and `failed` was not called.
+- Close every connection that this call opened or took from the pool and has not handed back through `keep` or `close`. In a test, each trap left one socket open.
+- Never put such a connection or its state back in the pool. What was handed over through `keep` before the trap is whole and can stay.
+
+`examples/host.rs` does all three: the sockets of a call belong to that call and close with it. A Rust thread must call `blood_thread_leave` before it ends, or it leaves 1 MB behind.
 
     ./test_library.py
 
