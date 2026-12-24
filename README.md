@@ -6,7 +6,7 @@ A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMas
 
 **Answer (2026-12-23):** on real sites you cannot tell them apart. On one machine, with the network out of the way, Blood finishes a handshake in 1.11 ms against 1.39 ms for Rust, and downloads at 141 MB/s against 193 MB/s with AES.
 
-**Against the libraries people really use (2026-12-24):** Blood loses 41 of 48 rows. Downloads are level with BoringSSL and rustls, and ChaCha20 is a little ahead. Handshakes were about three times slower, and the public-key cryptography 3 to 24 times slower. New public-key code went in later the same day: the handshake is now level with BoringSSL within the noise, and the cryptography at most 4 times slower. [The table](#against-rustls-go-openssl-and-boringssl-2026-12-24-apple-m4-pro) keeps every loss.
+**Against the libraries people really use (2026-12-24):** Blood loses 41 of 48 rows. Downloads are level with BoringSSL and rustls, and ChaCha20 is a little ahead. Handshakes were about three times slower, and the public-key cryptography 3 to 24 times slower. New public-key code and link-time optimization went in later the same day: on a P-256 certificate chain the handshake now takes 5 to 8% less time than rustls with aws-lc, and 10 to 12% less than BoringSSL. [The table](#against-rustls-go-openssl-and-boringssl-2026-12-24-apple-m4-pro) keeps every loss.
 
 ## Use
 
@@ -21,7 +21,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 177 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 184 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
@@ -50,7 +50,11 @@ Read that table with care. I wrote the cases and then fixed Blood until it passe
 
     reliability/breaks.py 1000
 
-breaks the client on purpose in 34 ways and checks that the fuzz tests, the hostile server or the comparison below notice. They catch all 34, in about 70 seconds.
+breaks the client on purpose in 46 ways and checks that the fuzz tests, the hostile server or the two programs below notice. They catch all 46. It takes a few minutes, and a second argument picks some of them, such as `'^fuzz'`.
+
+    reliability/soak.py 60
+
+fetches from 24 threads that share a pool of kept connections, against six servers, four of which cut connections while they rest or in the middle of an answer. One kept state in 50 comes back with a bit flipped. Every answer names its own request, so a page that belongs to another one shows. On 2026-12-24, in 40 seconds, 16,029 fetches gave no wrong page and no crash, left no file open, and memory stayed at 89 MB.
 
     reliability/arithmetic.py 60
 
@@ -80,7 +84,7 @@ If Blood code fails one of its own checks, the call returns 0 with a reason and 
 
     ./test_library.py
 
-builds both halves and runs 112 cases against local servers in a few seconds.
+builds both halves and runs 113 cases against local servers in a few seconds.
 
 As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
@@ -100,7 +104,7 @@ As a library it checks revocation only when the server staples the answer. The c
 - As Chrome, one connection for all redirects on the same site: from my connection a hop on httpbin.org takes 107 ms, against 360 ms on a new connection
 - The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser (see below), or of Safari 26.3, tested against recordings of the network code Safari uses
 
-Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers, hashes and X25519 come from Blood's standard library. The rest is in this repo, with no third-party dependency.
+Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers and hashes come from Blood's standard library. X25519 did too for a few hours, and is now this repo's own: a shared secret takes 12.4 us in place of 18.0, a public key 4.2 in place of 5.2 (old and new alternating, busy machine). The rest is in this repo, with no third-party dependency.
 
 ## What it leaves out
 
@@ -132,6 +136,17 @@ The standard library checks an AES tag before it decrypts. For ChaCha20 it decry
 On a CPU without AES instructions the standard library falls back to portable code. I read its source, and it does not look up memory by secret values, but I have not run it on such a machine.
 
 ## Against rustls, Go, OpenSSL and BoringSSL (2026-12-24, Apple M4 Pro)
+
+The latest result is for one case: later handshakes in one process, with a P-256 chain and X25519MLKEM768. It shows Blood's cost as a share of the rival's, in two paired runs of 54 seconds, and below 1.00 Blood is ahead. Every 99% interval is below 1.
+
+| | handshake time | processor time | cycles | instructions |
+|---|---|---|---|---|
+| rustls, aws-lc | 0.92, 0.94 | 0.90, 0.93 | 0.90, 0.92 | 0.86, 0.86 |
+| rustls, aws-lc, fat LTO | 0.93, 0.95 | 0.92, 0.94 | 0.92, 0.94 | 0.87, 0.86 |
+| BoringSSL | 0.89, 0.90 | 0.84, 0.84 | 0.84, 0.84 | 0.72, 0.71 |
+| BoringSSL, thin LTO | 0.88, 0.90 | 0.83, 0.84 | 0.83, 0.84 | 0.72, 0.72 |
+
+The last three columns also cover connecting and closing. The machine was busy, and the gain is smaller when it is calm, about 15 to 25 us of 0.3 ms against aws-lc. RSA and P-384 chains and X25519 alone are not measured this way yet. The two tables below are older.
 
 The large table is from before the new public-key code. After it, on a busier machine, so compare only within this table:
 
