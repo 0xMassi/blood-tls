@@ -64,8 +64,8 @@ pub fn RsaKey.verify_pss(k: RsaKey, hash: blood_tls.hash.Hash, message: [u8], si
 priv fn RsaKey.recover(k: RsaKey, signature: [u8]) -> Option<Vec<u8>> {
     if signature.len() != k.length { return .None }
     let .Some(plain) = k.modulus.read(signature) else { return .None }
-    let power = k.modulus.power(k.modulus.enter(plain), [k.exponent])
-    .Some(blood_tls.bignum.to_bytes(k.modulus.leave(power), k.length))
+    let power = k.modulus.power(k.modulus.enter(plain), k.exponent - 1)
+    .Some(blood_tls.bignum.to_bytes(k.modulus.multiply(power, plain), k.length))
 }
 
 priv fn mask(hash: blood_tls.hash.Hash, seed: [u8], length: u64) -> Vec<u8> {

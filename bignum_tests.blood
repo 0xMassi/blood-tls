@@ -9,9 +9,9 @@ test "bignum small arithmetic matches native" {
             for b in [0u64, 1, 2, n / 2, n - 2, n - 1] {
                 let x = a % n
                 let y = b % n
-                assert m.leave(m.multiply(m.enter([x]), m.enter([y])))[0] == x * y % n
+                assert m.multiply(m.enter([x]), [y])[0] == x * y % n
                 assert m.add([x], [y])[0] == (x + y) % n
-                assert m.subtract([x], [y])[0] == (x + n - y) % n
+                assert m.multiply(m.power(m.enter([x]), 2), [y])[0] == x * x % n * y % n
             }
         }
     }
