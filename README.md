@@ -21,7 +21,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 213 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 214 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
@@ -112,7 +112,7 @@ If Blood code fails one of its own checks, that is a trap: the call stops there 
 
     ./test_library.py
 
-builds both halves and runs 131 cases against local servers in a few seconds.
+builds both halves and runs 132 cases against local servers in a few seconds.
 
 As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
