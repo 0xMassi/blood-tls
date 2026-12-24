@@ -173,6 +173,10 @@ test "http2 chrome reports early when the last one is old" {
 
 test "http2 misbehaving servers get an error" {
     let one: Vec<u8> = [0x88]
+    let late = header("a", "b")
+    late.push(0x88)
+    let lengths = ok("content-length", "2")
+    blood_tls.testing.encode("content-length", "3", mut lengths)
     for input in [
         frames([frame(0, 1, 1, "hi")]),
         frames([frame(1, 4, 1, ok("content-length", "6")), frame(0, 1, 1, "hello")]),
@@ -185,6 +189,18 @@ test "http2 misbehaving servers get an error" {
         frames([frame(1, 4, 1, ok("a", "b\r\nset-cookie: c")), frame(0, 1, 1, "hi")]),
         frames([frame(1, 4, 1, ok("a", "b\u{0}")), frame(0, 1, 1, "hi")]),
         frames([frame(1, 4, 1, ok("a\n", "b")), frame(0, 1, 1, "hi")]),
+        frames([frame(1, 4, 1, ok("A", "b")), frame(0, 1, 1, "hi")]),
+        frames([frame(1, 4, 1, ok("a:", "b")), frame(0, 1, 1, "hi")]),
+        frames([frame(1, 4, 1, ok(":path", "/")), frame(0, 1, 1, "hi")]),
+        frames([frame(1, 4, 1, late), frame(0, 1, 1, "hi")]),
+        frames([frame(1, 4, 1, lengths), frame(0, 1, 1, "hi")]),
+        frames([frame(8, 0, 0, [0, 0, 0, 0])]),
+        frames([frame(8, 0, 1, [128, 0, 0, 0])]),
+        frames([frame(8, 0, 0, [0, 0, 1])]),
+        frames([frame(4, 0, 0, [0, 2, 0, 0, 0, 2])]),
+        frames([frame(4, 0, 0, [0, 4, 128, 0, 0, 0])]),
+        frames([frame(4, 0, 0, [0, 5, 0, 0, 63, 255])]),
+        frames([frame(4, 0, 0, [0, 5, 1, 0, 0, 0])]),
         frames([frame(1, 4, 1, header(":status", ""))]),
         frames([frame(1, 5, 1, header(":status", "100"))]),
         frames([frame(1, 4, 1, one), frame(1, 4, 1, one)]),
