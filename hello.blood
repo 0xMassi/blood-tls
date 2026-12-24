@@ -219,7 +219,7 @@ priv fn safari_hello(host: str, entropy: Entropy, retry: Option<Retry>) -> Vec<u
     let (share, cookie) = key_share(grease[1], entropy, retry)
 
     let list: Vec<Extension> = Vec.new()
-    if blood_tls.x509.address(host) is .None { list.push(Extension { kind: 0, body: blood_tls.prefixed(2, name) }) }
+    if blood_tls.x509.address(host) is .None && !host.ends_with(".") { list.push(Extension { kind: 0, body: blood_tls.prefixed(2, name) }) }
     list.push(Extension { kind: 23, body: [] })
     list.push(Extension { kind: 0xff01, body: [0] })
     list.push(Extension { kind: 10, body: blood_tls.prefixed(2, groups) })

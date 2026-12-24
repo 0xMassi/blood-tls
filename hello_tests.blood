@@ -223,6 +223,13 @@ test "hello after a retry for a cookie keeps its keys" {
     }
 }
 
+test "hello names the server as each browser does" {
+    for (host, by_chrome, by_safari) in [("a.b", true, true), ("a.b.", true, false), ("1.2.3.4", false, false)] {
+        assert shape(client_hello(.Chrome, host, fixed(), .None))?.order.contains(0) == by_chrome
+        assert shape(client_hello(.Safari, host, fixed(), .None))?.order.contains(0) == by_safari
+    }
+}
+
 test "hello of safari never repeats grease" {
     let entropy = fixed()
     entropy.grease = blood_tls.testing.repeated(0x55, 32)
