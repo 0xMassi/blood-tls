@@ -193,12 +193,13 @@ priv fn key_share(grease: u8, entropy: Entropy, retry: Option<Retry>) -> (Vec<u8
         share.push_u16_be(wanted.group.to_u16())
         share.push_bytes(blood_tls.prefixed(2, public_key(wanted.group, entropy.late_secret) ?? []))
     } else {
+        let points = blood_tls.x25519.public_keys(entropy.kem_point, entropy.secret)
         let hybrid = entropy.kem.public.clone()
-        hybrid.push_bytes(blood_tls.x25519.public_key(entropy.kem_point))
+        hybrid.push_bytes(points[0])
         share.push_bytes([grease, grease, 0, 1, 0, 0x11, 0xec])
         share.push_bytes(blood_tls.prefixed(2, hybrid))
         share.push_bytes([0, 29])
-        share.push_bytes(blood_tls.prefixed(2, blood_tls.x25519.public_key(entropy.secret)))
+        share.push_bytes(blood_tls.prefixed(2, points[1]))
     }
     (share, cookie)
 }
