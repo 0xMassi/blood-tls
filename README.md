@@ -13,7 +13,7 @@ A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMas
     blood build --lto thin -o blood-tls
     ./blood-tls https://example.com/ body.html
 
-`--lto thin` lets the compiler work across files. On 2026-12-24 it cut a fetch from 3,872 to 2,864 thousand instructions, and the build takes about 15 seconds. The speeds below without a note are from builds without it.
+`--lto thin` lets the compiler work across files. On 2026-12-24 it cut a fetch from 3,872 to 2,864 thousand instructions, and the build takes about 15 seconds. `--lto full` makes the program 4% smaller, but a handshake takes 2% longer. The speeds below without a note are from builds without it.
 
 `--safari` as the first argument sends Safari 26.3's handshake and headers in place of Chrome's. `--total SECONDS` ends the whole run after that time, 600 seconds unless you say otherwise. A name lookup cannot be interrupted, so it may overrun.
 
@@ -21,7 +21,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 188 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 199 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
@@ -50,7 +50,7 @@ Read that table with care. I wrote the cases and then fixed Blood until it passe
 
     reliability/breaks.py 1000
 
-breaks the client on purpose in 46 ways and checks that the fuzz tests, the hostile server or the two programs below notice. They catch all 46. It takes a few minutes, and a second argument picks some of them, such as `'^fuzz'`.
+breaks the client on purpose in 56 ways and checks that the fuzz tests, the hostile server or the two programs below notice. They catch all 56. It takes a few minutes, and a second argument picks some of them, such as `'^fuzz'`.
 
     reliability/soak.py 60
 
@@ -70,11 +70,12 @@ On Linux the library is called `libblood_tls.so` and the path is `$ORIGIN`. I ha
 
 The library exports two functions. `blood_tls_roots` turns the PEM text of the trusted authorities into bytes that the program keeps and shares between its threads, and `blood_tls_fetch` takes those bytes and does the rest. It never opens a socket. It asks the program that loaded it to open, read, write and close each connection, so DNS, private addresses, proxies and time limits stay in one place on the Rust side. `examples/host.rs` does all of that with nothing but Rust's standard library: it refuses private addresses on every redirect, stops at a total time limit, goes through an HTTP proxy, and runs 24 threads. Another thread can cancel a call: it shuts the socket down, which wakes a read that is waiting. A name lookup and a connect cannot be woken, and each ends at its own limit.
 
-A connection can serve the next fetch to the same site. When a fetch ends well, the library hands the host a key and a few hundred bytes that describe the open connection, and asks for them back before it opens a new one. Session tickets travel the same way. The key covers the site, the browser profile, the trusted authorities and whether the public logs are checked, so a caller with other authorities never rides on a connection it would have refused. Three things are the host's job:
+A connection can serve the next fetch to the same site. When a fetch ends well, the library hands the host a key and a few hundred bytes that describe the open connection, and asks for them back before it opens a new one. Session tickets travel the same way. The key covers the site, the browser profile, the trusted authorities and whether the public logs are checked, so a caller with other authorities never rides on a connection it would have refused. Four things are the host's job:
 
 - Add to the key every rule of yours that decides whether a connection may be opened. The library never sees them. `examples/host.rs` adds the proxy and whether private addresses are allowed: without the second, a fetch that must refuse a private address would be handed a connection another fetch had opened to it.
 - Add an identity to the key if two callers must look like strangers. Cookies and headers never stay with a connection, but the site can tell that two requests came over the same one.
 - Keep those bytes in memory only. They hold the keys of the connection.
+- Close the connection after the number of seconds that comes with it, 0 for no limit. Browsers do: Chrome after 300 over HTTP/1.1 and never over HTTP/2, Safari after 29 and 240.
 
 A connection signed in with NTLM or Negotiate is never shared. On a local server the second fetch takes 0.2 ms instead of 1.8, and with 25 ms of delay each way it takes 55 ms instead of 111.
 
@@ -84,7 +85,7 @@ If Blood code fails one of its own checks, the call returns 0 with a reason and 
 
     ./test_library.py
 
-builds both halves and runs 113 cases against local servers in a few seconds.
+builds both halves and runs 126 cases against local servers in a few seconds.
 
 As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
@@ -99,8 +100,9 @@ As a library it checks revocation only when the server staples the answer. The c
 - Certificate Transparency: a certificate from a public authority must be in enough public logs, by Chrome's rules. That takes about 0.08 ms with two proofs and 0.12 with three, after the handshake and before the request. The command line always asks for it, in the library it is a flag. The list of logs is built in, dated 2026-12-23. Run `./update_logs.py` and build again at least every 70 days: after that the check is off, as in Chrome. The command line says so, the library does not.
 - Authorities limited to certain host names
 - HTTP/2 with HPACK, HTTP/1.1, and brotli
-- Cookies, carried from one redirect to the next and forgotten at exit. A site cannot set one for a domain that strangers share, such as `co.uk` or `github.io`. The list of those is built in, dated 2026-12-23, and `./suffixes.py public_suffix_list.dat > suffixes.blood` renews it from [the published file](https://publicsuffix.org/list/public_suffix_list.dat).
-- As Chrome, a shorter handshake when a redirect returns to a site it has just left, with the session ticket that site gave, in TLS 1.3 and 1.2
+- Cookies, carried from one redirect to the next and forgotten at exit. A site cannot set one for a domain that strangers share, such as `co.uk` or `github.io`, and the `__Host-` and `__Secure-` names keep their promise. The list of those is built in, dated 2026-12-23, and `./suffixes.py public_suffix_list.dat > suffixes.blood` renews it from [the published file](https://publicsuffix.org/list/public_suffix_list.dat).
+- As Chrome, a shorter handshake when a redirect returns to a site it has just left, with the session ticket that site gave, in TLS 1.3 and 1.2, or the session's id in TLS 1.2. As Safari, only the id, and each one once.
+- As Chrome, a PING behind the request when an HTTP/2 connection has been quiet for ten seconds
 - As Chrome, one connection for all redirects on the same site: from my connection a hop on httpbin.org takes 107 ms, against 360 ms on a new connection
 - The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser (see below), or of Safari 26.3, tested against recordings of the network code Safari uses
 
@@ -113,6 +115,7 @@ Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers and hashes c
 - Connections kept open between two runs of the command. Only the library keeps them.
 - Profiles other than Chrome and Safari.
 - Authorities limited to something other than host names, such as an organisation, which it refuses rather than checks.
+- `https://` to an IPv6 address, which fails at the certificate.
 
     blood build blood_tls.timing.main --lto thin -o timing && ./timing
 
@@ -265,6 +268,11 @@ Treat the gaps as network noise. The widest, GitHub's first byte, went away when
     python3 bench/chrome/compare.py bench/chrome/chrome-158 SEEN
 
 plays visits recorded from Chrome 158 in about 4 seconds: a plain page, a key retry, redirects to the same site and to another, resumed sessions, changed header tables and a 20 MB download. All 36 checks come out the same. They cover the hello with its extensions sorted (Chrome shuffles them), the number, size and order of the records, the requests after decryption, and the reports of what the client has read. Changing one thing in the client, such as the header order or a window size by one byte, makes checks fail.
+
+    KEPT=1 FIRST_PORT=14400 bench/chrome/capture.sh SEEN ./host --threads 1 --allow-private
+    python3 bench/chrome/compare.py bench/chrome/chrome-158-kept SEEN
+
+does the same through the library for a visitor who comes back: on an open connection, after twelve quiet seconds, and on new connections resumed in three ways. All 21 checks come out the same.
 
 The recordings come from rattle-tls, except the download. The old one depended on how the bytes happened to arrive, so I recorded it again from Chrome 158.0.8127.108 with a server that pauses between frames. Chrome's own reports still varied: I made three recordings and kept the one where every read was even, which is what this client does every time.
 
