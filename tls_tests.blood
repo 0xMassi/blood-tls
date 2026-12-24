@@ -91,6 +91,34 @@ test "tls retries happen once and as agreed" {
     }
 }
 
+priv fn ending(alerts: Vec<Vec<u8>>) -> str {
+    let secret = blood_tls.testing.repeated(2, 32)
+    let theirs = blood_tls.keys.Keys.new(.Aes128Gcm, secret)
+    let input: Vec<u8> = Vec.new()
+    for alert in alerts {
+        let header: Vec<u8> = [DATA, 3, 3, 0, 19]
+        input.push_bytes(header)
+        theirs.seal(header, alert, [ALERT], mut input)
+    }
+    let tls = Tls.new()
+    tls.version = .New
+    tls.reading = .Some(blood_tls.keys.Keys.new(.Aes128Gcm, secret))
+    provide { Scripted(move input) } {
+        let out: Vec<u8> = Vec.new()
+        try { if tls.read(mut out)? { "data" } else { "closed" } } catch { blood_tls.Failed { why } => why }
+    }
+}
+
+test "tls goodbyes may say the user left" {
+    let left: Vec<u8> = [1, 90]
+    assert ending([[1, 0]]) == "closed"
+    assert ending([left.clone(), [1, 0]]) == "closed"
+    assert ending([[1, 80], [1, 0]]) == "server sent alert 80"
+    assert ending([[2, 90], [1, 0]]) == "server sent alert 90"
+    assert ending([left.clone(), left.clone(), left.clone(), left.clone(), [1, 0]]) == "closed"
+    assert ending([left.clone(), left.clone(), left.clone(), left.clone(), left.clone()]) == "server sent alert 90"
+}
+
 test "tls hostile servers get an error" {
     let hello = records([blood_tls.hello.answer(3, 29, blood_tls.x25519.public_key(blood_tls.testing.repeated(4, 32)))])
     let plain = hello.clone()

@@ -10,6 +10,7 @@ priv const SETTINGS: u64 = 0x44cd
 priv const MAX_TICKETS: u64 = 8
 priv const MAX_LIFE: u64 = 604800
 priv const MAX_WARNINGS: u64 = 4
+priv const LEFT: u8 = 90
 priv const MAX_IDLE: u64 = 32
 priv const MAX_CHANGES: u64 = 32
 
@@ -519,7 +520,7 @@ fn Tls.seal(mut t: Tls, kind: u8, content: [u8], mut out: Vec<u8>) fails { blood
 
 priv fn Tls.weigh(mut t: Tls, content: [u8]) fails { blood_tls.Failed } {
     if content.len() != 2 { fail blood_tls.Failed { why: "malformed alert" } }
-    if content[0] == 1 && content[1] != 0 && t.version != .New && t.warnings < MAX_WARNINGS {
+    if content[0] == 1 && content[1] != 0 && (t.version != .New || content[1] == LEFT) && t.warnings < MAX_WARNINGS {
         t.warnings += 1
         return
     }
