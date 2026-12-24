@@ -146,8 +146,8 @@ priv fn proof(mut t: std.Tape) {
 
 priv fn records(mut t: std.Tape) {
     if t.pick(2) == 0 {
-        let turn = blood_tls.testing.unhex(OLD_TURN)
-        let _ = blood_tls.hostile.visit(damage(mut t, turn))
+        let turn = damage(mut t, blood_tls.testing.unhex(OLD_TURN))
+        assert blood_tls.hostile.visit(turn.clone()) == blood_tls.hostile.visit(turn.clone(), 1 + t.pick(200))
         return
     }
     let s = blood_tls.hostile.serve(blood_tls.hostile.Turn {})
@@ -160,14 +160,15 @@ priv fn records(mut t: std.Tape) {
     }
     s.record(21, [1, 0])
     if t.pick(2) == 0 {
-        assert blood_tls.hostile.visit(s.out.clone()) == wanted
+        assert blood_tls.hostile.visit(s.out.clone(), t.pick(300)) == wanted
         return
     }
     let bad = damage(mut t, s.out[start..s.out.len()])
     let is_same = bad.len() >= s.out.len() - start && bad[0..s.out.len() - start] == s.out[start..s.out.len()]
     let input = s.out[0..start].to_vec()
     input.push_bytes(bad)
-    let got = blood_tls.hostile.visit(move input)
+    let got = blood_tls.hostile.visit(input.clone())
+    assert got == blood_tls.hostile.visit(input.clone(), 1 + t.pick(300))
     if !is_same { assert !got.starts_with("read") }
 }
 
@@ -196,6 +197,18 @@ priv fn first_response(input: [u8], is_closed: bool) -> Option<Option<Vec<u8>>> 
     } catch { blood_tls.Failed { .. } => .None }
 }
 
+priv fn pieces(mut t: std.Tape, input: [u8], is_closed: bool) -> Option<Option<Vec<u8>>> {
+    let incoming = blood_tls.http.Incoming.new()
+    try {
+        for part in split(mut t, input) {
+            incoming.received.push_bytes(part)
+            if incoming.take(false)? is .Some(response) { return .Some(.Some(response.body.clone())) }
+        }
+        let .Some(response) = incoming.take(is_closed)? else { return .Some(.None) }
+        .Some(.Some(response.body.clone()))
+    } catch { blood_tls.Failed { .. } => .None }
+}
+
 priv fn head(mut t: std.Tape) {
     let body = t.bytes(60)
     let good = page(mut t, body)
@@ -208,19 +221,18 @@ priv fn head(mut t: std.Tape) {
         assert first_response(cut, false) is .Some(early) && (early is .None || early == .Some(body.clone()))
     }
     let bad = damage(mut t, good)
-    let _ = first_response(bad, false)
-    let _ = first_response(bad, true)
+    for is_closed in [false, true] { assert first_response(bad, is_closed) == pieces(mut t, bad, is_closed) }
 }
 
-priv fn gather(parts: Vec<Vec<u8>>) -> Option<Vec<u8>> {
+priv fn gather(parts: Vec<Vec<u8>>) -> Option<Option<Vec<u8>>> {
     let exchange = blood_tls.http2.Exchange.new(.Chrome)
     let reply: Vec<u8> = Vec.new()
     try {
         let _ = exchange.request("a.b", "/", "", false, 0)?
         for part in parts {
-            if exchange.take(part, true, 0, mut reply)? is .Some(response) { return .Some(response.body.clone()) }
+            if exchange.take(part, true, 0, mut reply)? is .Some(response) { return .Some(.Some(response.body.clone())) }
         }
-        .None
+        .Some(.None)
     } catch { blood_tls.Failed { .. } => .None }
 }
 
@@ -232,11 +244,23 @@ priv fn frames(mut t: std.Tape) {
     let at = t.pick(block.len() + 1)
     input.push_bytes(blood_tls.hostile.frame(1, 0, 1, block[0..at]))
     input.push_bytes(blood_tls.hostile.frame(9, 4, 1, block[at..block.len()]))
-    for part in split(mut t, body) { input.push_bytes(blood_tls.hostile.frame(0, 0, 1, part)) }
-    input.push_bytes(blood_tls.hostile.frame(0, 1, 1, []))
-    assert gather([input.clone()]) == .Some(body.clone())
-    assert gather(split(mut t, input)) == .Some(body.clone())
-    assert gather([input[0..t.pick(input.len())].to_vec()]) is .None
+    let parts = split(mut t, body)
+    if parts.is_empty() || t.pick(2) == 0 { parts.push([]) }
+    for i in 0..parts.len() {
+        let flags: u8 = if i + 1 == parts.len() { 1 } else { 0 }
+        let content = parts[i].clone()
+        if t.pick(3) == 0 {
+            let padding = t.pick(9)
+            flags |= 8
+            content = [padding.to_u8()]
+            content.push_bytes(parts[i])
+            content.push_bytes(blood_tls.testing.repeated(0, padding))
+        }
+        input.push_bytes(blood_tls.hostile.frame(0, flags, 1, content))
+    }
+    assert gather([input.clone()]) == .Some(.Some(body.clone()))
+    assert gather(split(mut t, input)) == .Some(.Some(body.clone()))
+    assert gather([input[0..t.pick(input.len())].to_vec()]) == .Some(.None)
     let bad = damage(mut t, input)
     assert gather([bad.clone()]) == gather(split(mut t, bad))
 }

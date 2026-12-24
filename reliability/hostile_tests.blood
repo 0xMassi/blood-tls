@@ -1,11 +1,13 @@
 namespace blood_tls.hostile
 
-pub layer Script(move input: Vec<u8>): blood_tls.tls.Wire {
+pub layer Script(move input: Vec<u8>, step: u64): blood_tls.tls.Wire {
     fn send(_bytes: [u8]) fails { blood_tls.Failed } {}
 
     fn receive(from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
-        into.push_bytes(input[from..input.len()])
-        input.len() - from
+        let size = input.len() - from
+        if step > 0 { size = std.num.min(size, 1 + (from * 7919 + step) % step) }
+        into.push_bytes(input[from..from + size])
+        size
     }
 
     fn is_ready(from: u64, _patience: u64) -> bool fails { blood_tls.Failed } { from < input.len() }
@@ -18,14 +20,10 @@ pub fn ticket() -> blood_tls.hello.Ticket {
 }
 
 pub fn Server.record(mut s: Server, kind: u8, content: [u8]) {
-    let body = content.to_vec()
-    body.push(kind)
     let header: Vec<u8> = [23, 3, 3]
-    header.push_u16_be((body.len() + 16).to_u16())
-    let tag = s.keys.seal(header, mut body)
+    header.push_u16_be((content.len() + 17).to_u16())
     s.out.push_bytes(header)
-    s.out.push_bytes(body)
-    s.out.push_bytes(tag)
+    s.keys.seal(header, content, [kind], mut s.out)
 }
 
 pub fn Server.next_keys(mut s: Server) {
@@ -82,14 +80,14 @@ pub fn serve(turn: Turn) -> Server {
     s
 }
 
-pub fn visit(move input: Vec<u8>) -> str {
+pub fn visit(move input: Vec<u8>, step: u64 = 0) -> str {
     let trust = blood_tls.x509.Trust { roots: [], now: 0 }
-    provide { Script(move input) } {
+    provide { Script(move input, step) } {
         try {
             let tls = blood_tls.tls.Tls.connect(.Chrome, "example.com", blood_tls.hello.fixed(), trust, .Some(ticket()))?
-            let got = "read "
-            while tls.read()? is .Some(part) { got.push(std.text.from_utf8_lossy(part)) }
-            got
+            let got: Vec<u8> = std.bytes.of_str("read ")
+            while tls.read(mut got)? {}
+            std.text.from_utf8_lossy(got)
         } catch { blood_tls.Failed { why } => why }
     }
 }
@@ -174,6 +172,48 @@ test "hostile rfc 8446 4.2 repeated extensions are refused" {
 test "hostile rfc 8446 5.1 nothing follows Finished under the old keys" {
     assert !turned(Turn { after_finish: [4, 0, 0, 0] }).starts_with("read")
     assert !turned(Turn { between: [(23, [97])] }).starts_with("read")
+}
+
+test "hostile rfc 5116 2.2 a failed open gives nothing" {
+    for suite in [blood_tls.keys.Suite.Aes128Gcm, .Aes256Gcm, .ChaCha20Poly1305] {
+        let secret = blood_tls.testing.repeated(6, suite.hash().size())
+        let sealed: Vec<u8> = Vec.new()
+        let sealer = blood_tls.keys.Keys.new(suite, secret)
+        sealer.seal("extra", "a longer content than one block", [23], mut sealed)
+        let kept = b"kept".to_vec()
+        let opener = blood_tls.keys.Keys.new(suite, secret)
+        assert opener.open("extra", sealed, mut kept)
+        assert kept == b"kepta longer content than one block\x17".to_vec()
+        for i in 0..2 * sealed.len() {
+            let bad = sealed.clone()
+            if i < sealed.len() { bad[i] ^= 1 } else { bad.truncate(i - sealed.len()) }
+            let out = b"kept".to_vec()
+            let again = blood_tls.keys.Keys.new(suite, secret)
+            assert !again.open("extra", bad, mut out)
+            assert out == b"kept".to_vec()
+        }
+    }
+}
+
+test "hostile rfc 8446 5.2 a connection ends at a damaged record" {
+    let s = serve(Turn {})
+    let at = s.out.len()
+    s.record(23, "bad")
+    s.out[at + 6] ^= 1
+    s.record(23, "good")
+    let trust = blood_tls.x509.Trust { roots: [], now: 0 }
+    provide { Script(s.out.clone(), 0) } {
+        let got: Vec<u8> = Vec.new()
+        let is_open = try {
+            let tls = blood_tls.tls.Tls.connect(.Chrome, "example.com", blood_tls.hello.fixed(), trust, .Some(ticket()))?
+            for _ in 0..5 {
+                let _ = try { tls.read(mut got)? } catch { blood_tls.Failed { .. } => false }
+            }
+            true
+        } catch { blood_tls.Failed { .. } => false }
+        assert is_open
+        assert got.is_empty()
+    }
 }
 
 test "hostile rfc 8446 6 a stream cut anywhere is an error" {
