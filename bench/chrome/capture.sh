@@ -6,7 +6,7 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 shift
 client=("$@")
-next=${FIRST_PORT:-18400}
+next=${FIRST_PORT:-14400}
 work=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null || true; wait; rm -rf "$work"' EXIT
 : > "$out/ports"
