@@ -139,27 +139,26 @@ priv fn run(algorithm: str, group: std.json.Cursor, case: std.json.Cursor) -> An
 
 priv fn run_aead(algorithm: str, case: std.json.Cursor) -> Answer fails { std.json.Bad } {
     let key = bytes(case, "key")?
-    let nonce = bytes(case, "iv")?
-    if nonce.len() != 12 || key.len() == 24 { return .Skipped }
-    let is_chacha = algorithm == "CHACHA20-POLY1305"
+    let iv = bytes(case, "iv")?
+    if iv.len() != 12 || key.len() == 24 { return .Skipped }
+    let nonce: [u8; 12] = [0; 12]
+    let _ = std.slice.copy_bytes(mut nonce, iv)
+    let cipher = if algorithm == "CHACHA20-POLY1305" {
+        blood_tls.cipher.Cipher.chacha20_poly1305(key)
+    } else {
+        blood_tls.cipher.Cipher.aes_gcm(key)
+    }
     let extra = bytes(case, "aad")?
     let plain = bytes(case, "msg")?
-    let tag = bytes(case, "tag")?
-    let data = bytes(case, "ct")?
-    let is_open = if is_chacha {
-        blood_tls.chacha20poly1305.open(key, nonce, extra, mut data, tag)
-    } else {
-        blood_tls.aesgcm.open(key, nonce, extra, mut data, tag)
-    }
-    if !is_open { return .Refused }
+    let sealed = bytes(case, "ct")?
+    sealed.push_bytes(bytes(case, "tag")?)
+    let opened: Vec<u8> = []
+    if !cipher.open(nonce, extra, sealed, mut opened) { return .Refused }
     if case.field("result")?.as_str()? == "invalid" { return .Accepted }
-    if data != plain { return .Garbled }
-    let made = if is_chacha {
-        blood_tls.chacha20poly1305.seal(key, nonce, extra, mut data)
-    } else {
-        blood_tls.aesgcm.seal(key, nonce, extra, mut data)
-    }
-    accepted(data == bytes(case, "ct")? && made.to_vec() == tag)
+    if opened != plain { return .Garbled }
+    let made: Vec<u8> = []
+    cipher.seal(nonce, extra, plain, [], mut made)
+    accepted(made == sealed)
 }
 
 priv fn run_mac(algorithm: str, group: std.json.Cursor, case: std.json.Cursor) -> Answer fails { std.json.Bad, NotFound } {
