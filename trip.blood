@@ -167,11 +167,12 @@ pub fn Trip.rest(mut t: Trip, move line: Line, host: str, port: u16) -> Option<V
     if !is_open { return .None }
     let out: buf<u8> = std.buf.new<u8>()
     bind.Pack.pack(Packed { tls, exchange: line.exchange, until: line.until }, mut out)
-    .Some(out.view_of().to_vec())
+    .Some(sealed(out.view_of()))
 }
 
 pub fn Trip.wake(t: Trip, state: [u8]) -> Option<Line> needs { blood_tls.tls.Wire, std.sys.Clock } {
     let packed: Packed = try {
+        let state = opened(state)?
         let reader = bind.reader(state)?
         bind.Pack.unpack(state, mut reader)?
     } catch { _ => return .None }
@@ -183,15 +184,30 @@ pub fn Trip.wake(t: Trip, state: [u8]) -> Option<Line> needs { blood_tls.tls.Wir
 pub fn Kept.pack(k: Kept) -> Vec<u8> {
     let out: buf<u8> = std.buf.new<u8>()
     bind.Pack.pack(k, mut out)
-    out.view_of().to_vec()
+    sealed(out.view_of())
 }
 
 pub fn Trip.add_ticket(mut t: Trip, state: [u8]) {
     let kept: Kept = try {
+        let state = opened(state)?
         let reader = bind.reader(state)?
         bind.Pack.unpack(state, mut reader)?
     } catch { _ => return }
     t.tickets.push(kept)
+}
+
+priv fn sealed(state: [u8]) -> Vec<u8> {
+    let out = std.crypto.sha256(state).to_vec()
+    out.push_bytes(blood_tls.prefixed(3, state))
+    out
+}
+
+priv fn opened(state: [u8]) -> Vec<u8> fails { blood_tls.Failed } {
+    let reader = blood_tls.reader.Reader.new(state, 0)
+    let digest = reader.take(32)?
+    let inside = reader.list(3)?
+    if std.crypto.sha256(inside).to_vec() != digest { fail blood_tls.Failed { why: "kept state was changed" } }
+    inside
 }
 
 priv fn Trip.can_repeat(t: Trip) -> bool { t.asked.method != "POST" && t.asked.method != "PATCH" }
