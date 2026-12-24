@@ -1,0 +1,34 @@
+namespace blood_tls.http
+
+test "layers of content encoding come off in turn natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let body = t.bytes(300)
+    let packed = body.clone()
+    let names: Vec<str> = Vec.new()
+    let real: u64 = 0
+    for _ in 0..t.pick(9) {
+        let name = ["gzip", "X-Gzip", "deflate", "Deflate", "zstd", "identity", ""][t.pick(7)]
+        if name != "identity" && name != "" { real += 1 }
+        packed = match name {
+            "gzip" | "X-Gzip" => std.compress.gzip.compress(packed)
+            "deflate" => std.compress.deflate.deflate(packed)
+            "Deflate" => std.compress.deflate.deflate_zlib_level(packed, 6)
+            "zstd" => std.compress.zstd.compress(packed)
+            _ => packed
+        }
+        names.push(name.clone())
+    }
+    let encoding = ""
+    for i in 0..names.len() { encoding = if i > 0 && t.pick(2) == 0 { "${encoding} ,\t${std.text.ascii_lower_str(names[i])}" } else { joined(encoding, names[i]) } }
+    if real > 5 {
+        assert (try unpack(encoding, packed.clone())).ok() is .None
+        return
+    }
+    assert unpack(encoding, packed.clone())? == body
+    assert unpack(joined(encoding, "x-other"), packed.clone())? == packed
+    let bad = blood_tls.fuzz.damage(mut t, packed)
+    let _ = try { unpack(encoding, bad.clone())?.len() } catch { blood_tls.Failed { .. } => 0 }
+    if real > 0 && bad.len() > 0 && bad.len() < packed.len() && bad == packed[0..bad.len()].to_vec() {
+        assert (try unpack(encoding, bad.clone())).ok() is .None
+    }
+}
