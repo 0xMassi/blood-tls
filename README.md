@@ -19,11 +19,11 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 148 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 159 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
-runs 96 more cases against real OpenSSL servers: TLS 1.2 and 1.3, bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 96.
+runs 99 more cases against real OpenSSL servers: TLS 1.2 and 1.3, bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 99.
 
     git clone https://github.com/C2SP/wycheproof WYCHEPROOF_FOLDER
     reliability/wycheproof.py WYCHEPROOF_FOLDER
@@ -78,6 +78,8 @@ As a library it checks revocation only when the server staples the answer. The c
 - Plain `http://`, with `Secure` cookies held back
 - Certificate chains up to a trusted root: signatures, dates, usage and the site's name
 - Revocation, for every certificate below the root: the answer the server staples, then the authority's list, then a question to its OCSP responder. If none of them settles it, the connection fails, unless the certificate names no source and lives a week or less.
+- Certificate Transparency, from the command line: a certificate from a public authority must be in enough public logs, by Chrome's rules. That takes about 0.08 ms with two proofs and 0.12 with three, after the handshake and before the request. The library leaves this off. The list of logs is built in, dated 2026-12-23. Run `./update_logs.py` and build again at least every 70 days: after that the check is off, as in Chrome, and the command line says so.
+- Authorities limited to certain host names
 - HTTP/2 with HPACK, HTTP/1.1, and brotli
 - Cookies, carried from one redirect to the next and forgotten at exit. A site cannot set one for a domain that strangers share, such as `co.uk` or `github.io`. The list of those is built in, dated 2026-12-23, and `./suffixes.py public_suffix_list.dat > suffixes.blood` renews it from [the published file](https://publicsuffix.org/list/public_suffix_list.dat).
 - As Chrome, a shorter handshake when a redirect returns to a site it has just left, with the session ticket that site gave
@@ -88,13 +90,12 @@ Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers, hashes and 
 
 ## What it leaves out
 
-- Certificate Transparency. Browsers refuse a certificate that no public log has seen, and this client does not look.
 - Older TLS 1.2 ciphers (CBC and RSA key exchange), which it refuses.
 - TLS 1.2 session tickets, which Chrome uses.
 - POST. It sends only GET.
 - Connections kept open from one fetch to the next. Each fetch starts with a new handshake.
 - Profiles other than Chrome and Safari.
-- Authorities limited to certain names, which it refuses rather than checks.
+- Authorities limited to something other than host names, such as an organisation, which it refuses rather than checks.
 
     blood build blood_tls.timing.main -o timing && ./timing
 
