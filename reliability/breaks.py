@@ -29,6 +29,7 @@ BREAKS = [
     ("logs", "transparency.blood", "    key.verify(.Sha256, p.message, p.signature)", "    p.signature.len() > 60"),
     ("logs twice", "transparency.blood", "|| proof.is_embedded && logs.contains(proof.log) { continue }", "{ continue }"),
     ("state", "trip.blood", "    if std.crypto.sha256(inside).to_vec() != digest {", "    if false {"),
+    ("sites", "cookies.blood", "domain != host && !is_same_site(host, domain)", "domain != host && is_suffix"),
     ("nothing", "reader.blood", "pub struct Reader", "pub struct Reader"),
 ]
 
