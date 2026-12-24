@@ -4,9 +4,7 @@
 
 A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMassi/rattle-tls). It began as a module-by-module port of the rattle-tls client, so a benchmark can compare the languages on the same algorithms. TLS 1.2, plain `http://`, P-384 and the library came later and exist only here.
 
-**Answer (2026-12-23):** on real sites you cannot tell them apart. On one machine, with the network out of the way, Blood finishes a handshake in 1.11 ms against 1.39 ms for Rust, and downloads at 141 MB/s against 193 MB/s with AES.
-
-**Against the libraries people really use (2026-12-24):** Blood loses 41 of 48 rows. Downloads are level with BoringSSL and rustls, and ChaCha20 is a little ahead. Handshakes were about three times slower, and the public-key cryptography 3 to 24 times slower. New public-key code and link-time optimization went in later the same day. The handshake now beats all five, by 3 to 10% over the closest, with P-256 and P-384 certificates and with X25519 alone. With RSA-2048 certificates it still loses to rustls with aws-lc by 2%, and by 13% in processor cycles. [The table](#against-rustls-go-openssl-and-boringssl-2026-12-24-apple-m4-pro) keeps every loss.
+**Answer (2026-12-24):** on real sites you cannot tell it from rattle-tls, its Rust twin. On one machine, with the network out of the way, Blood finishes every kind of handshake I measured before rustls, Go, OpenSSL and BoringSSL do, 5 to 12% ahead of the closest one. Downloads are level with BoringSSL and rustls, and ChaCha20 costs fewer processor cycles. It loses on small fetches over a connection that is already open, on memory with 24 threads, and on a few pieces of cryptography. [The table](#against-rustls-go-openssl-and-boringssl-2026-12-24-apple-m4-pro) keeps every loss. When I first ran it, earlier the same day, handshakes were about three times slower than the best.
 
 ## Use
 
@@ -172,7 +170,7 @@ On a CPU without AES instructions the standard library falls back to portable co
 
 builds a small client on each library, takes turns between them against the same local server, and checks in the server's own log that every run used the cipher and key exchange it claims. It needs Rust, Go, CMake and Homebrew's OpenSSL 3. One part, such as `bench/scoreboard.py handshake`, takes about 90 seconds.
 
-Every number below comes from a machine busy with other work, at load 16 to 33 on 12 cores. "Level" means that the 99% interval includes 1.00.
+Every number below comes from a machine busy with other work, at load 13 to 33 on 12 cores. "Level" means that the 99% interval includes 1.00.
 
 ### Handshakes
 
@@ -180,13 +178,13 @@ Blood's time as a share of that rival's, so below 1.00 Blood is ahead. In bracke
 
 | certificate chain | Blood, ms | rustls, aws-lc | rustls, ring | Go | OpenSSL | BoringSSL |
 |---|---|---|---|---|---|---|
-| P-256 | 0.60 | 0.88 (0.84) | | 0.71 (0.57) | 0.61 (0.51) | 0.84 (0.77) |
-| P-384 authority | 1.17 | 0.89 (0.87) | | 0.45 (0.36) | 0.54 (0.46) | 0.59 (0.52) |
-| P-256, server without ML-KEM | 0.32 | 0.95 (0.95) | 0.96 (0.96) | 0.81 (0.66) | 0.69 (0.59) | 0.92 (0.88) |
-| RSA-2048 | 1.45 | 0.91 (0.84) | | 0.81 (0.49) | 0.78 (0.48) | level (0.78) |
-| P-256, resumed | 0.39 | 0.90 (0.88) | | 0.55 (0.37) | 0.66 (0.54) | 0.94 (0.92) |
+| P-256 | 0.54 | 0.89 (0.85) | | 0.70 (0.54) | 0.62 (0.49) | 0.84 (0.77) |
+| P-384 authority | 0.51 | 0.88 (0.85) | | 0.43 (0.34) | 0.52 (0.43) | 0.57 (0.48) |
+| P-256, server without ML-KEM | 0.27 | 0.94 (0.92) | 0.94 (0.92) | 0.78 (0.65) | 0.65 (0.54) | 0.89 (0.84) |
+| RSA-2048 | 0.68 | 0.95 (0.87) | | 0.82 (0.49) | 0.77 (0.48) | 0.92 (0.77) |
+| P-256, resumed | 0.19 | 0.92 (0.87) | | 0.53 (0.31) | 0.65 (0.45) | 0.91 (0.86) |
 
-Compare the milliseconds only within a row: the rows ran at different loads. Blood loses no row. RSA-2048 is the closest one. In five runs Blood took less time than aws-lc every time, by 1 to 9%, and less than BoringSSL in four of the five. It took fewer cycles than both in all five, but it needs 16% more instructions than aws-lc.
+Compare the milliseconds only within a row: the rows ran at different loads. Blood wins every row, in time and in cycles, and no interval reaches 1.00. RSA-2048 is the closest one: Blood takes fewer cycles than aws-lc there but needs 14% more instructions.
 
 In the full handshakes all clients check the same three signatures and use the same key exchange, and the server's log confirms it. They are built with link-time optimization, apart from Go and Homebrew's OpenSSL. ring has no ML-KEM, so it is only in one row. Blood sends Chrome's hello, which is larger, and makes the ML-KEM key even where the server cannot use it. On a public site Blood's command also checks the public logs, which no rival does and this does not count.
 
@@ -198,8 +196,8 @@ Medians. Blood wins a row in bold.
 
 | | Blood | rustls, aws-lc | rustls, ring | Go | OpenSSL | BoringSSL |
 |---|---|---|---|---|---|---|
-| **first handshake of a process, ms** | 1.04 | 29.36 | | 1.60 | 2.03 | 1.23 |
-| start of the program to first handshake, ms | 8.24 | 37.25 | | 12.46 | 12.79 | 8.37 |
+| **first handshake of a process, ms** | 0.46 | 20.74 | | 0.70 | 0.90 | 0.57 |
+| start of the program to first handshake, ms | 4.14 | 24.46 | | 6.43 | 6.78 | 4.26 |
 | **AES-128-GCM download, thousand cycles per MB** | 1552 | 1693 | 1736 | 2457 | 1633 | 1565 |
 | AES-256-GCM download, thousand cycles per MB | 1674 | 1792 | 1866 | 2560 | 1706 | 1682 |
 | **ChaCha20-Poly1305 download, thousand cycles per MB** | 2702 | 3060 | 3044 | 5386 | 2928 | 2971 |
@@ -305,17 +303,19 @@ does the same through the library for a visitor who comes back: on an open conne
 
 The recordings come from rattle-tls, except the download. The old one depended on how the bytes happened to arrive, so I recorded it again from Chrome 158.0.8127.108 with a server that pauses between frames. Chrome's own reports still varied: I made three recordings and kept the one where every read was even, which is what this client does every time.
 
-## A survey of 965 sites (2026-12-23, home connection)
+## A survey of 965 sites (home connection)
 
-I asked for one page from each site in webclaw's `targets_1000.txt`, 24 at a time.
+I asked for one page from each site in webclaw's `targets_1000.txt`, 24 at a time, through the library called from Rust.
 
-| | answered | no answer |
-|---|---|---|
-| before TLS 1.2, P-384, client certificate requests and `http://` | 904 | 61 |
-| command line now | 958 | 7 |
-| library called from Rust now | 958 | 7 |
+| | asked | answered | no answer |
+|---|---|---|---|
+| 2026-12-23, before TLS 1.2, P-384, client certificate requests and `http://` | 965 | 904 | 61 |
+| 2026-12-23, with them | 965 | 958 | 7 |
+| 2026-12-24 | 963 | 957 | 6 |
 
-Four of the seven have no DNS record. Two gave up on the request and one closed the connection.
+On the 24th I left out leboncoin, which refuses my address, and reuters, which had had its five visits. Four of the six have no DNS record. The other two gave curl no answer either. Five more failed at first, because `examples/host.rs` read the list of authorities that came with macOS, which lacks three newer ones. It now looks for Homebrew's list first, as the command line does, and all five answered. Of the 963, 336 offer HTTP/3 in their answer.
+
+The next paragraph is about the survey of the 23rd.
 
 An answer is not always the page: 66 were 403 and 39 were 404. I compared the refusals with webclaw's current client. Four sites opened for it and not for this one as Chrome: Docker Hub, Gartner, Wikiloc and Apartment Therapy. As Safari this client opened three of them, all but Gartner. A headless Chrome 158 on the same machine ended on a block page at three as well, all but Wikiloc. webclaw's client presents itself as Chrome 145, and those sites let that through.
 
