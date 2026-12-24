@@ -250,6 +250,7 @@ try "list that cannot be fetched" "$unsure" on_missing middle.pem
 python3 - $((web + 2)) <<'PY' &
 import socket, sys
 server = socket.create_server(("127.0.0.1", int(sys.argv[1])))
+open("stalling", "w").close()
 stalled = server.accept()
 answering = server.accept()[0]
 answering.recv(4096)
@@ -257,6 +258,7 @@ answering.sendall(b"HTTP/1.1 200 OK\r\n\r\n" + open("clean.crl", "rb").read())
 PY
 servers+=($!)
 disown
+for _ in $(seq 100); do [ -e stalling ] && break; sleep 0.05; done
 try "list after one stalled download" ,200 on_stalling middle.pem
 try "list cut short" "$unsure" on_garbage middle.pem
 try "list from an authority not allowed to sign one" "$unsure" under_mute mute_middle.pem
