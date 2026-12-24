@@ -1,6 +1,7 @@
 namespace blood_tls
 
 priv const BUFFER: u64 = 17408
+priv const FIRST: u64 = 4096
 priv const MAX_STATE: u64 = 131072
 priv const DIGEST: u64 = 32
 
@@ -35,12 +36,13 @@ layer Through(calls: Calls, connection: i64): blood_tls.tls.Wire needs { Host } 
         if Host.send(calls.send, calls.context, connection, bytes) < 0 { fail blood_tls.Failed { why: "send: refused by the host" } }
     }
 
-    fn receive(_from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
+    fn receive(from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
         let start = into.len()
-        into.resize(start + BUFFER, 0)
-        let count = Host.receive(calls.receive, calls.context, connection, mut into.slice_mut(start, start + BUFFER))
-        into.truncate(start + if count < 0 { 0 } else { std.num.min(count.to_u64(), BUFFER) })
-        if count < 0 || count.to_u64() > BUFFER { fail blood_tls.Failed { why: "receive: refused by the host" } }
+        let room = if from < BUFFER { FIRST } else { BUFFER }
+        into.resize(start + room, 0)
+        let count = Host.receive(calls.receive, calls.context, connection, mut into.slice_mut(start, start + room))
+        into.truncate(start + if count < 0 { 0 } else { std.num.min(count.to_u64(), room) })
+        if count < 0 || count.to_u64() > room { fail blood_tls.Failed { why: "receive: refused by the host" } }
         count.to_u64()
     }
 
