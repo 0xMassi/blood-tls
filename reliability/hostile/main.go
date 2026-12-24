@@ -101,6 +101,12 @@ func (s *session) serve() {
 		}
 	}
 	s.conn.(*net.TCPConn).CloseWrite()
+	if s.in == nil {
+		io.Copy(io.Discard, s.conn)
+	} else {
+		s.await(func() bool { return false })
+	}
+	s.conn.Close()
 }
 
 func (d *desk) try(c client, p *play, turn int) outcome {
@@ -213,6 +219,13 @@ func get(url, file string) error {
 func main() {
 	if len(os.Args) == 4 && os.Args[1] == "get" {
 		if err := get(os.Args[2], os.Args[3]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "serve" {
+		if err := pages(os.Args[2]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

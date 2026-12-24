@@ -1,4 +1,4 @@
-namespace blood_tls.numbers
+namespace blood_tls.arithmetic
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let text = std.text.from_utf8_lossy(std.sys.Fs.read(std.os.args()[0])?)

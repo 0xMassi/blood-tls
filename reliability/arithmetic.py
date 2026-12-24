@@ -510,7 +510,7 @@ def main():
     here = pathlib.Path(__file__).resolve().parent.parent
     with tempfile.TemporaryDirectory() as folder:
         runner = f"{folder}/runner"
-        subprocess.run(["blood", "build", "blood_tls.numbers.main", "--release", "-o", runner], cwd=here, check=True, stdout=sys.stderr)
+        subprocess.run(["blood", "build", "blood_tls.arithmetic.main", "--release", "-o", runner], cwd=here, check=True, stdout=sys.stderr)
         until = time.time() + seconds
         with concurrent.futures.ProcessPoolExecutor(desks) as pool:
             results = list(pool.map(work, [(runner, folder, first + i, until) for i in range(desks)]))

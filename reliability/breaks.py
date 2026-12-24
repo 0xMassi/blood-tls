@@ -99,17 +99,17 @@ def main():
             number, (name, *edit) = numbered
             package, problem = broken(work, f"counted{number}", *edit)
             if problem:
-                return f"numbers {name}", problem
-            done = subprocess.run([package / "reliability" / "numbers.py", "3", "1", "2"], capture_output=True, text=True)
+                return f"arithmetic {name}", problem
+            done = subprocess.run([package / "reliability" / "arithmetic.py", "3", "1", "2"], capture_output=True, text=True)
             lines = done.stdout.splitlines()
             if lines and lines[-1] == "DISAGREE":
-                return f"numbers {name}", "caught: " + lines[1][:60]
-            return f"numbers {name}", "NOT CAUGHT" if done.returncode == 0 else f"DID NOT RUN: {done.stderr[-400:]}"
+                return f"arithmetic {name}", "caught: " + lines[1][:60]
+            return f"arithmetic {name}", "NOT CAUGHT" if done.returncode == 0 else f"DID NOT RUN: {done.stderr[-400:]}"
 
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
             fuzzed = pool.map(fuzz, [one for one in BREAKS if wanted.search("fuzz " + one[0])])
             served = pool.map(serve, [one for one in enumerate(SERVED) if wanted.search("server " + one[1][1])])
-            counted = pool.map(count_on, [one for one in enumerate(COUNTED) if wanted.search("numbers " + one[1][0])])
+            counted = pool.map(count_on, [one for one in enumerate(COUNTED) if wanted.search("arithmetic " + one[1][0])])
             results = [*fuzzed, *served, *counted]
     for name, result in results:
         print(f"{name}: {result}")
