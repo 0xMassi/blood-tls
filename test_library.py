@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-import os, pathlib, re, socket, ssl, subprocess, sys, tempfile, threading, time
+import errno, itertools, os, pathlib, re, socket, ssl, subprocess, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 seen = []
 opened = []
+ports = itertools.count(int(os.environ.get("FIRST_PORT", 14200)))
 
 
 def answer(connection, port):
@@ -110,8 +111,13 @@ def tunnel(connection, _):
 
 
 def serve(handle, context=None):
-    listener = socket.create_server(("127.0.0.1", 0), backlog=128)
-    port = listener.getsockname()[1]
+    for port in ports:
+        try:
+            listener = socket.create_server(("127.0.0.1", port), backlog=128)
+            break
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
 
     def one(connection):
         try:
