@@ -127,7 +127,7 @@ fn Tls.finish_old(mut t: Tls, move transcript: Vec<u8>, answer: [u8], entropy: b
         reply = t.message([20])?
     }
     let expected = blood_tls.keys.prf(hash, master, "server finished", hash.digest(transcript), 12)
-    if t.reading is .None || !blood_tls.poly1305.equal(reply[4..reply.len()], expected) {
+    if t.reading is .None || !std.crypto.ct_eq(reply[4..reply.len()], expected) {
         fail blood_tls.Failed { why: "wrong server Finished" }
     }
     t.at_record_boundary()?

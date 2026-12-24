@@ -28,7 +28,7 @@ pub fn RsaKey.verify_pkcs1(k: RsaKey, hash: blood_tls.hash.Hash, message: [u8], 
     while expected.len() + tail.len() + hash.size() < k.length { expected.push_byte(0xff) }
     expected.push_bytes(tail)
     expected.push_bytes(hash.digest(message))
-    blood_tls.poly1305.equal(found, expected.view_of())
+    std.crypto.ct_eq(found, expected.view_of())
 }
 
 pub fn RsaKey.verify_pss(k: RsaKey, hash: blood_tls.hash.Hash, message: [u8], signature: [u8]) -> bool {
@@ -58,7 +58,7 @@ pub fn RsaKey.verify_pss(k: RsaKey, hash: blood_tls.hash.Hash, message: [u8], si
     let salted = std.bytes.Bytes.zeroed(8)
     salted.push_bytes(hash.digest(message))
     salted.push_bytes(block[padding..masked_length])
-    blood_tls.poly1305.equal(hash.digest(salted.view_of()), inner)
+    std.crypto.ct_eq(hash.digest(salted.view_of()), inner)
 }
 
 priv fn RsaKey.recover(k: RsaKey, signature: [u8]) -> Option<Vec<u8>> {

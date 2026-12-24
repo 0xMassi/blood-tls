@@ -109,7 +109,8 @@ pub fn Ticket.bind(t: Ticket, mut hello: Vec<u8>, before: [u8]) {
 }
 
 priv fn chrome_hello(host: str, entropy: Entropy, retry: Option<Retry>, offer: Option<Ticket>) -> Vec<u8> {
-    let dice = blood_tls.sha3.shake256(entropy.grease)
+    let dice = std.crypto.Shake256.new()
+    dice.update(entropy.grease)
     let grease = roll(mut dice, 6)
     for i in 0..6 { grease[i] = (grease[i] & 0xf0) | 0x0a }
     let last = grease[2]
@@ -254,7 +255,7 @@ priv fn whole_hello(entropy: Entropy, ciphers: [u8], extensions: [u8]) -> Vec<u8
     hello
 }
 
-priv fn roll(mut dice: blood_tls.sha3.Sponge, count: u64) -> Vec<u8> {
+priv fn roll(mut dice: std.crypto.Shake256, count: u64) -> Vec<u8> {
     let out: Vec<u8> = Vec.filled(count, 0)
     dice.squeeze(mut out)
     out

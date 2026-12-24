@@ -78,7 +78,8 @@ priv fn uniform(seed: [u8], column: u8, row: u8) -> [u16; 256] {
     let input = seed.to_vec()
     input.push(column)
     input.push(row)
-    let sponge = blood_tls.sha3.shake128(input)
+    let sponge = std.crypto.Shake128.new()
+    sponge.update(input)
     let out: [u16; 256] = [0; 256]
     let count: u64 = 0
     while count < 256 {
@@ -110,7 +111,8 @@ priv fn noise(seed: [u8], counter: u8) -> [u16; 256] {
     let input = seed.to_vec()
     input.push(counter)
     let bytes: [u8; 128] = [0; 128]
-    let sponge = blood_tls.sha3.shake256(input)
+    let sponge = std.crypto.Shake256.new()
+    sponge.update(input)
     sponge.squeeze(mut bytes)
     let out: [u16; 256] = [0; 256]
     for i in 0..256 {
@@ -178,7 +180,7 @@ pub fn Secret.new(seed: [u8], reject: [u8]) -> Secret {
     let roots = Roots.new()
     let input = seed.to_vec()
     input.push(3)
-    let seeds = blood_tls.sha3.sha3_512(input)
+    let seeds = std.crypto.sha3_512(input)
     let a = matrix(seeds[0..32])
     let s: [[u16; 256]; 3] = [[0; 256]; 3]
     for i in 0..3 {
@@ -193,7 +195,7 @@ pub fn Secret.new(seed: [u8], reject: [u8]) -> Secret {
         pack(t, 12, mut public)
     }
     for byte in seeds[0..32] { public.push(byte) }
-    let digest = blood_tls.sha3.sha3_256(public)
+    let digest = std.crypto.sha3_256(public)
     let kept: [u8; 32] = [0; 32]
     for i in 0..32 { kept[i] = reject[i] }
     Secret { s, public, digest, reject: kept }
@@ -219,16 +221,17 @@ pub fn Secret.open(k: Secret, sealed: [u8]) -> Option<[u8; 32]> {
     let input = std.bytes.Bytes.new()
     input.push_bytes(message)
     input.push_bytes(k.digest)
-    let derived = blood_tls.sha3.sha3_512(input.view_of())
+    let derived = std.crypto.sha3_512(input.view_of())
     let again = seal(k.public, message, derived[32..64], roots)
 
     input.clear()
     input.push_bytes(k.reject)
     input.push_bytes(sealed)
     let fallback: [u8; 32] = [0; 32]
-    let sponge = blood_tls.sha3.shake256(input.view_of())
+    let sponge = std.crypto.Shake256.new()
+    sponge.update(input.view_of())
     sponge.squeeze(mut fallback)
-    let mask: u8 = if blood_tls.poly1305.equal(again, sealed) { 0xff } else { 0 }
+    let mask: u8 = if std.crypto.ct_eq(again, sealed) { 0xff } else { 0 }
     let key: [u8; 32] = [0; 32]
     for i in 0..32 { key[i] = (derived[i] & mask) | (fallback[i] & ~mask) }
     .Some(key)

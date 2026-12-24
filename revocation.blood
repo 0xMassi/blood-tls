@@ -104,7 +104,7 @@ fn file_name(url: str, question: Option<Vec<u8>>) -> str {
     let key = std.bytes.of_str(url)
     key.push(0)
     if question is .Some(bytes) { key.push_bytes(bytes) }
-    blood_tls.hex(blood_tls.sha256.digest(key))
+    blood_tls.hex(std.crypto.sha256(key))
 }
 
 fn judge(bytes: [u8], is_answer: bool, link: blood_tls.x509.Link, now: i64) -> Status fails { blood_tls.Failed } {
@@ -220,8 +220,8 @@ fn question(link: blood_tls.x509.Link) -> Vec<u8> {
     hash.push_bytes([5, 0])
     let body = blood_tls.der.wrap(blood_tls.der.SEQUENCE, hash)
     let key: Vec<u8> = try { blood_tls.x509.key_bits(link.key)?.to_vec() } catch { blood_tls.der.Malformed {} => [] }
-    body.push_bytes(blood_tls.der.wrap(blood_tls.der.OCTET_STRING, blood_tls.sha1.digest(link.issuer)))
-    body.push_bytes(blood_tls.der.wrap(blood_tls.der.OCTET_STRING, blood_tls.sha1.digest(key)))
+    body.push_bytes(blood_tls.der.wrap(blood_tls.der.OCTET_STRING, std.crypto.sha1(link.issuer)))
+    body.push_bytes(blood_tls.der.wrap(blood_tls.der.OCTET_STRING, std.crypto.sha1(key)))
     body.push_bytes(blood_tls.der.wrap(blood_tls.der.INTEGER, link.serial))
     for _ in 0..5 { body = blood_tls.der.wrap(blood_tls.der.SEQUENCE, body) }
     body
@@ -313,7 +313,7 @@ priv fn names_link(fields: blood_tls.der.Der, src: [u8], link: blood_tls.x509.Li
     let bits = blood_tls.x509.key_bits(link.key)?
     if serial.of(src) != link.serial { return false }
     if hash.of(src) == SHA1 {
-        return name.of(src) == blood_tls.sha1.digest(link.issuer) && key.of(src) == blood_tls.sha1.digest(bits)
+        return name.of(src) == std.crypto.sha1(link.issuer) && key.of(src) == std.crypto.sha1(bits)
     }
-    hash.of(src) == SHA256 && name.of(src) == blood_tls.sha256.digest(link.issuer) && key.of(src) == blood_tls.sha256.digest(bits)
+    hash.of(src) == SHA256 && name.of(src) == std.crypto.sha256(link.issuer) && key.of(src) == std.crypto.sha256(bits)
 }

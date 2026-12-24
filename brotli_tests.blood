@@ -30,8 +30,8 @@ test "brotli every change to a word" {
             }
         }
     }
-    assert blood_tls.hex(blood_tls.sha256.digest(all)) == "ec11597d069c8f7bf2b8b16d7b7434900a3a040b011b1d241e5e505bd06fa1e7"
-    assert blood_tls.hex(blood_tls.sha256.digest(blood_tls.dictionary.DICTIONARY)) == "20e42eb1b511c21806d4d227d07e5dd06877d8ce7b3a817f378f313653f35c70"
+    assert blood_tls.hex(std.crypto.sha256(all)) == "ec11597d069c8f7bf2b8b16d7b7434900a3a040b011b1d241e5e505bd06fa1e7"
+    assert blood_tls.hex(std.crypto.sha256(blood_tls.dictionary.DICTIONARY)) == "20e42eb1b511c21806d4d227d07e5dd06877d8ce7b3a817f378f313653f35c70"
     for (index, length) in [(121u64 << 10, 4u64), (0u64, 3u64), (0u64, 25u64)] {
         let is_refused = try {
             push_word(index, length, mut all)?
