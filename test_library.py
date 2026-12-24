@@ -203,7 +203,10 @@ def serve(handle, context=None, is_long=False, log=None):
 
     def one(connection):
         try:
-            is_secure = context and connection.recv(1, socket.MSG_PEEK) == b"\x16"
+            first = connection.recv(1, socket.MSG_PEEK)
+            if not first:
+                return connection.close()
+            is_secure = context and first == b"\x16"
             with context.wrap_socket(connection, server_side=True) if is_secure else connection as ready:
                 log.append((port, bool(is_secure) and ready.session_reused))
                 handle(ready, port)
