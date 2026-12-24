@@ -1,0 +1,48 @@
+namespace blood_tls.trip
+
+priv fn traveller() -> Trip fails { blood_tls.Failed } {
+    Trip.new(.Chrome, blood_tls.x509.Trust { roots: [], now: 0 }, "https://example.com/", 9, [])?
+}
+
+priv fn rested(mut trip: Trip, is_old: bool) -> Vec<u8> fails { blood_tls.Failed } {
+    let input = blood_tls.hostile.serve(blood_tls.hostile.Turn {}).out.clone()
+    provide { blood_tls.hostile.Script(move input, 0), std.sys.Clock.Fixed } {
+        let tls = blood_tls.tls.Tls.connect(.Chrome, "example.com", blood_tls.hello.fixed(), trip.trust, .Some(blood_tls.hostile.ticket()))?
+        let exchange = blood_tls.http2.Exchange.new(.Chrome)
+        if !is_old { let _ = exchange.request("example.com", "/", "", false, 0, [("x-a", "b")])? }
+        let .Some(state) = trip.rest(Line { tls, exchange, until: 100 }, "example.com", 443) else { fail blood_tls.Failed { why: "not kept" } }
+        state
+    }
+}
+
+priv fn wakes(trip: Trip, state: [u8]) -> bool {
+    provide { blood_tls.hostile.Script([], 0), std.sys.Clock.Fixed } { trip.wake(state) is .Some(_) }
+}
+
+priv fn filled(state: [u8], size: u64) -> Vec<u8> {
+    let out = blood_tls.testing.repeated(0, size)
+    let _ = std.slice.copy_bytes(mut out, state)
+    out
+}
+
+test "state that was changed opens a new connection natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    try {
+        let trip = traveller()?
+        let state = rested(mut trip, t.pick(2) == 0)?
+        let space = state.len() + t.pick(2) * 5000
+        assert wakes(trip, filled(state, space))
+        assert !wakes(trip, t.bytes(200))
+        for bad in [state[0..t.pick(state.len())].to_vec(), blood_tls.fuzz.damage(mut t, state)] {
+            assert wakes(trip, filled(bad, space)) == (filled(bad, state.len()) == state)
+        }
+
+        let ticket = Kept { host: "example.com", port: 443, born: 0, until: 100, ticket: blood_tls.hostile.ticket() }.pack()
+        let count: u64 = 0
+        for given in [ticket.clone(), ticket[0..t.pick(ticket.len())].to_vec(), blood_tls.fuzz.damage(mut t, ticket)] {
+            if filled(given, ticket.len()) == ticket { count += 1 }
+            trip.add_ticket(filled(given, ticket.len() + 100))
+        }
+        assert trip.tickets.len() == count
+    } catch { blood_tls.Failed { why } => assert why == "" }
+}
