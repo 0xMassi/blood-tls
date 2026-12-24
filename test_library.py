@@ -288,6 +288,7 @@ with tempfile.TemporaryDirectory() as folder:
     for name, *args in (
         ("a server that reads slowly", folder / "host", "--allow-private", *upload, f"http://localhost:{serve(sip)}/"),
         ("a server that never reads", folder / "host", "--allow-private", f"https://localhost:{pouring}/"),
+        ("a server that never reads, command line", folder / "blood-tls", f"https://localhost:{pouring}/"),
         ("a proxy that drips", folder / "host", "--allow-private", "--proxy", f"127.0.0.1:{serve(drip_proxy)}", f"{base}/"),
     ):
         start = time.monotonic()

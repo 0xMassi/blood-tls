@@ -11,11 +11,29 @@ priv fn left(end: u64) -> u64 needs { std.sys.Clock } fails { std.sys.IoError } 
     end - now
 }
 
-priv layer Timed(end: u64): std.sys.Net needs { std.sys.Net, std.sys.Clock } {
+priv layer Timed(end: u64): std.sys.Net needs { std.sys.Net, std.sys.Clock, std.os.Libc } {
     fn connect(address: std.sys.SocketAddr, timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
         let wait = left(end)?
         if timeout is .Some(most) { wait = std.num.min(wait, most.sec.to_u64() * SECOND) }
-        std.sys.Net.connect(address, .Some(std.os.Timespec { sec: (wait / SECOND).to_i64(), nsec: (wait % SECOND).to_i64() }))?
+        let fd = std.sys.Net.connect(address, .Some(std.os.Timespec { sec: (wait / SECOND).to_i64(), nsec: (wait % SECOND).to_i64() }))?
+        errdefer std.sys.Net.close_quiet(move fd)
+        try { std.os.set_nonblocking(fd)? } catch { std.os.Errno { code } => fail std.sys.io_of(code, "") }
+        fd
+    }
+
+    fn send(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        let sent: u64 = 0
+        while sent < bytes.len() {
+            let wait = std.num.min(left(end)?, PATIENCE)
+            try { sent += std.os.send(fd, bytes[sent..bytes.len()])? } catch {
+                std.os.Errno { code } => {
+                    if code != std.os.EAGAIN { fail std.sys.io_of(code, "") }
+                    if std.os.term_poll(fd.borrow().raw_fd(), std.os.POLLOUT, ((wait + 999999) / 1000000).to_i32()) == 0 {
+                        fail std.sys.IoError { kind: .TimedOut, path: "" }
+                    }
+                }
+            }
+        }
     }
 
     fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, most: u64) -> u64 fails { std.sys.IoError } {
