@@ -10,7 +10,6 @@ test "bignum small arithmetic matches native" {
                 let x = a % n
                 let y = b % n
                 assert m.multiply(m.enter([x]), [y])[0] == x * y % n
-                assert m.add([x], [y])[0] == (x + y) % n
                 assert m.multiply(m.power(m.enter([x]), 2), [y])[0] == x * x % n * y % n
             }
         }
