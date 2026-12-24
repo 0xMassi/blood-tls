@@ -108,3 +108,21 @@ test "cookies list of shared suffixes follows its published cases" {
     assert !is_same_site("shop.co.uk", "bank.co.uk")
     assert !is_same_site("10.0.0.1", "11.0.0.1")
 }
+
+test "cookies with a prefix keep its promise" {
+    for (line, is_secure, is_kept) in [
+        ("__Host-a=1; Secure; Path=/", true, true),
+        ("__Host-a=1; Secure; Path=/", false, false),
+        ("__Host-a=1; Path=/", true, false),
+        ("__Host-a=1; Secure", true, false),
+        ("__Host-a=1; Secure; Path=/; Path=/x", true, false),
+        ("__Host-a=1; Secure; Path=/; Domain=a.b", true, false),
+        ("__Secure-a=1; Secure; Domain=a.b", true, true),
+        ("__Secure-a=1", true, false),
+        ("__SECURE-a=1", false, false),
+    ] {
+        let jar = Jar.new()
+        jar.keep(line, "a.b", "/", NOW, is_secure)
+        assert (jar.header("a.b", "/") != "") == is_kept
+    }
+}

@@ -18,6 +18,8 @@ pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64, is_secure
     let cookie = Cookie { name, value, domain: host.clone(), path: folder(path), is_shared: false, is_secure: false }
     let is_expired = false
     let has_age = false
+    let is_rooted = false
+    let has_domain = false
     for i in 1..parts.len() {
         let (key, value) = halves(parts[i])
         match std.text.ascii_lower_str(key) {
@@ -28,11 +30,15 @@ pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64, is_secure
                 let domain = std.text.ascii_lower_str(std.text.from_utf8_lossy(value[dots..value.len()]))
                 let is_suffix = is_shared_suffix(domain)
                 if !is_within(host, domain) || domain != host && is_suffix { return }
+                has_domain = true
                 cookie.domain = domain
                 cookie.is_shared = !is_suffix
             }
             "secure" => cookie.is_secure = true
-            "path" => { if value.starts_with("/") { cookie.path = value } }
+            "path" => {
+                is_rooted = value == "/"
+                cookie.path = if value.starts_with("/") { value } else { folder(path) }
+            }
             "max-age" => {
                 let age: Option<i64> = try { .Some(std.num.parse_i64(value)?) } catch { _ => .None }
                 if age is .Some(seconds) {
@@ -45,6 +51,9 @@ pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64, is_secure
         }
     }
     if cookie.is_secure && !is_secure { return }
+    let prefix = std.text.ascii_lower_str(cookie.name)
+    if prefix.starts_with("__secure-") && !cookie.is_secure { return }
+    if prefix.starts_with("__host-") && (!cookie.is_secure || !is_rooted || has_domain) { return }
     for i in 0..j.cookies.len() {
         let old = j.cookies[i]
         if old.name == cookie.name && old.domain == cookie.domain && old.path == cookie.path {
