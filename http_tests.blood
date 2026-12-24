@@ -217,7 +217,61 @@ test "http headers can be read and replaced" {
     let extra: Vec<(str, str)> = [("accept-language", "it"), ("Referer", "https://a.b/")]
     let ours = headers(.Chrome, false, extra)
     assert ours.len() == 13
-    assert ours[11] == ("Accept-Language", "it")
-    assert ours[12] == ("Referer", "https://a.b/")
-    assert request(.Chrome, split("https://a.b").get()?, "a=1", false, extra).ends_with("Accept-Language: it\r\nReferer: https://a.b/\r\nCookie: a=1\r\n\r\n")
+    assert ours[10] == ("Referer", "https://a.b/")
+    assert ours[12] == ("Accept-Language", "it")
+    assert request(.Chrome, split("https://a.b").get()?, "a=1", false, extra).ends_with("Referer: https://a.b/\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nAccept-Language: it\r\nCookie: a=1\r\n\r\n")
+}
+
+test "http redirected post is chromes" {
+    let extra: Vec<(str, str)> = [("Referer", "https://localhost:29001/start"), ("content-type", "application/x-www-form-urlencoded")]
+    let asked = Asked { method: "POST", body: std.bytes.of_str("a=bbbbb"), origin: "https://localhost:29001", site: "same-origin" }
+    let next = split("https://localhost:29001/after").get()?
+    assert request(.Chrome, next, "", true, extra, asked) == "POST /after HTTP/1.1\r\nHost: localhost:29001\r\nConnection: keep-alive\r\nContent-Length: 7\r\nCache-Control: max-age=0\r\nUpgrade-Insecure-Requests: 1\r\nContent-Type: application/x-www-form-urlencoded\r\nUser-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\r\nOrigin: https://localhost:29001\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\nsec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\nsec-ch-ua-mobile: ?0\r\nsec-ch-ua-platform: \"macOS\"\r\nReferer: https://localhost:29001/start\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nAccept-Language: en-US,en;q=0.9\r\n\r\n"
+    let _ = extra.try_remove(1)
+    asked.method = "GET"
+    asked.body = []
+    assert request(.Chrome, next, "", true, extra, asked) == "GET /after HTTP/1.1\r\nHost: localhost:29001\r\nConnection: keep-alive\r\nCache-Control: max-age=0\r\nUpgrade-Insecure-Requests: 1\r\nUser-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\nsec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\nsec-ch-ua-mobile: ?0\r\nsec-ch-ua-platform: \"macOS\"\r\nReferer: https://localhost:29001/start\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nAccept-Language: en-US,en;q=0.9\r\n\r\n"
+}
+
+priv fn recorded_post(port: str, kind: str, size: u64) -> (Vec<(str, str)>, Asked) {
+    let extra: Vec<(str, str)> = [("Referer", "https://localhost:${port}/start")]
+    if kind != "" { extra.push(("Content-Type", kind.clone())) }
+    (extra, Asked { method: "POST", body: blood_tls.testing.repeated(120, size), origin: "https://localhost:${port}", site: "same-origin", is_fetch: !kind.contains("form") })
+}
+
+test "http posts are what browsers sent" {
+    let recorded: Vec<(blood_tls.hello.Browser, str, str, u64, str)> = [
+        (.Chrome, "30803", "application/x-www-form-urlencoded", 24, "POST /form?x=1 HTTP/1.1\r\nHost: localhost:30803\r\nConnection: keep-alive\r\nContent-Length: 24\r\nCache-Control: max-age=0\r\nsec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\nsec-ch-ua-mobile: ?0\r\nsec-ch-ua-platform: \"macOS\"\r\nUpgrade-Insecure-Requests: 1\r\nContent-Type: application/x-www-form-urlencoded\r\nUser-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\r\nOrigin: https://localhost:30803\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\nReferer: https://localhost:30803/start\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nAccept-Language: en-US,en;q=0.9\r\nCookie: first=1\r\n\r\n"),
+        (.Chrome, "30809", "application/json", 7, "POST /api?x=1 HTTP/1.1\r\nHost: localhost:30809\r\nConnection: keep-alive\r\nContent-Length: 7\r\nsec-ch-ua-platform: \"macOS\"\r\nUser-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\r\nsec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\nContent-Type: application/json\r\nsec-ch-ua-mobile: ?0\r\nAccept: */*\r\nOrigin: https://localhost:30809\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\nReferer: https://localhost:30809/start\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nAccept-Language: en-US,en;q=0.9\r\nCookie: first=1\r\n\r\n"),
+        (.Chrome, "30815", "", 0, "POST /api?x=1 HTTP/1.1\r\nHost: localhost:30815\r\nConnection: keep-alive\r\nContent-Length: 0\r\nsec-ch-ua-platform: \"macOS\"\r\nUser-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\r\nsec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\nsec-ch-ua-mobile: ?0\r\nAccept: */*\r\nOrigin: https://localhost:30815\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\nReferer: https://localhost:30815/start\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nAccept-Language: en-US,en;q=0.9\r\nCookie: first=1\r\n\r\n"),
+        (.Chrome, "30821", "application/json", 20000, "POST /api?x=1 HTTP/1.1\r\nHost: localhost:30821\r\nConnection: keep-alive\r\nContent-Length: 20000\r\nsec-ch-ua-platform: \"macOS\"\r\nUser-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\r\nsec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\nContent-Type: application/json\r\nsec-ch-ua-mobile: ?0\r\nAccept: */*\r\nOrigin: https://localhost:30821\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\nReferer: https://localhost:30821/start\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nAccept-Language: en-US,en;q=0.9\r\nCookie: first=1\r\n\r\n"),
+        (.Safari, "30853", "application/x-www-form-urlencoded", 24, "POST /form?x=1 HTTP/1.1\r\nHost: localhost:30853\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nContent-Type: application/x-www-form-urlencoded\r\nOrigin: https://localhost:30853\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: navigate\r\nUser-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.3 Safari/605.1.15\r\nReferer: https://localhost:30853/start\r\nSec-Fetch-Dest: document\r\nContent-Length: 24\r\nAccept-Language: en-US,en;q=0.9\r\nPriority: u=0, i\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nCookie: first=1\r\nConnection: keep-alive\r\n\r\n"),
+        (.Safari, "30871", "application/json", 20000, "POST /api?x=1 HTTP/1.1\r\nHost: localhost:30871\r\nAccept: */*\r\nContent-Type: application/json\r\nOrigin: https://localhost:30871\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: cors\r\nUser-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.3 Safari/605.1.15\r\nReferer: https://localhost:30871/start\r\nSec-Fetch-Dest: empty\r\nContent-Length: 20000\r\nAccept-Language: en-US,en;q=0.9\r\nPriority: u=3, i\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nCookie: first=1\r\nConnection: keep-alive\r\n\r\n"),
+    ]
+    for (browser, port, kind, size, wanted) in recorded {
+        let (extra, asked) = recorded_post(port, kind, size)
+        let path = if kind.contains("form") { "form" } else { "api" }
+        assert request(browser, split("https://localhost:${port}/${path}?x=1").get()?, "first=1", false, extra, asked) == wanted
+    }
+}
+
+test "http redirected requests are in the order browsers sent" {
+    let post = Asked { method: "POST", origin: "https://a.b", site: "same-origin", is_fetch: true }
+    let turned = Asked { origin: "https://a.b", site: "same-origin", is_fetch: true, keeps_origin: true }
+    let left = Asked { origin: "https://a.b", site: "cross-site", is_fetch: true }
+    let form = Asked { origin: "https://a.b", site: "same-origin" }
+    let recorded: Vec<(blood_tls.hello.Browser, str, Asked, str)> = [
+        (.Safari, "text/plain", post.clone(), "Accept Content-Type Sec-Fetch-Site Origin Content-Length Priority Sec-Fetch-Mode User-Agent Referer Sec-Fetch-Dest Accept-Language Accept-Encoding"),
+        (.Safari, "", post, "Accept Sec-Fetch-Site Origin Referer Priority Sec-Fetch-Mode User-Agent Content-Length Sec-Fetch-Dest Accept-Language Accept-Encoding"),
+        (.Safari, "", turned, "Accept Sec-Fetch-Site Origin Priority Sec-Fetch-Mode Accept-Language Referer Sec-Fetch-Dest User-Agent Accept-Encoding"),
+        (.Safari, "", form, "Accept Sec-Fetch-Site Priority Sec-Fetch-Mode User-Agent Accept-Language Sec-Fetch-Dest Referer Accept-Encoding"),
+        (.Chrome, "", left, "sec-ch-ua-platform User-Agent sec-ch-ua sec-ch-ua-mobile Accept Sec-Fetch-Site Sec-Fetch-Mode Sec-Fetch-Dest Origin Referer Accept-Encoding Accept-Language"),
+    ]
+    for (browser, kind, asked, wanted) in recorded {
+        let extra: Vec<(str, str)> = [("Referer", "https://a.b/")]
+        if kind != "" { extra.push(("Content-Type", kind.clone())) }
+        let names: Vec<str> = Vec.new()
+        for (name, _) in headers(browser, true, extra, asked) { names.push(name.clone()) }
+        assert std.text.join(names, " ") == wanted
+    }
 }

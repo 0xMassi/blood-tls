@@ -30,12 +30,25 @@ priv const SAFARI: [(str, str); 8] = [
     ("Accept-Encoding", "gzip, deflate, br, zstd"),
 ]
 
+priv const CHROME_FETCH: [str; 13] = [
+    "Content-Length", "sec-ch-ua-platform", "User-Agent", "sec-ch-ua", "Content-Type", "sec-ch-ua-mobile", "Accept",
+    "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Referer", "Accept-Encoding", "Accept-Language",
+]
+
 pub fn is_move(status: u64) -> bool {
     status == 301 || status == 302 || status == 303 || status == 307 || status == 308
 }
 
-pub fn headers(browser: blood_tls.hello.Browser, is_redirected: bool, extra: Vec<(str, str)> = []) -> Vec<(str, str)> {
-    let out = standard_headers(browser, is_redirected)
+pub struct Asked { pub method: str = "GET", pub body: Vec<u8> = [], pub origin: str = "", pub site: str = "none", pub is_fetch: bool = false, pub keeps_origin: bool = false }
+
+pub fn Asked.changes(a: Asked) -> bool { a.method != "GET" && a.method != "HEAD" }
+
+priv fn Asked.sends_origin(a: Asked) -> bool { a.changes() || a.is_fetch && (a.keeps_origin || a.site != "same-origin") }
+
+priv fn has_header(extra: Vec<(str, str)>, name: str) -> bool { extra.any({ header => std.text.ascii_lower_str(header.0) == name }) }
+
+pub fn headers(browser: blood_tls.hello.Browser, is_redirected: bool, extra: Vec<(str, str)> = [], asked: Asked = Asked {}) -> Vec<(str, str)> {
+    let out = standard_headers(browser, is_redirected, asked, extra)
     for (name, value) in extra {
         let is_known = false
         for i in 0..out.len() {
@@ -45,22 +58,77 @@ pub fn headers(browser: blood_tls.hello.Browser, is_redirected: bool, extra: Vec
         }
         if !is_known { out.push((name.clone(), value.clone())) }
     }
+    out.retain { header => header.1 != "" || header.0 != "Content-Type" && header.0 != "Referer" }
     out
 }
 
-priv fn standard_headers(browser: blood_tls.hello.Browser, is_redirected: bool) -> Vec<(str, str)> {
-    if browser == .Safari {
-        let order: [u64; 8] = if is_redirected { [2, 3, 4, 1, 5, 0, 6, 7] } else { [0, 1, 2, 3, 4, 5, 6, 7] }
-        let out: Vec<(str, str)> = Vec.new()
-        for i in order { out.push(SAFARI[i].clone()) }
-        return out
-    }
-    let first: u64 = if is_redirected { 3 } else { 0 }
+priv fn standard_headers(browser: blood_tls.hello.Browser, is_redirected: bool, asked: Asked, extra: Vec<(str, str)>) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = Vec.new()
-    for i in first..10 { out.push(CHROME[i].clone()) }
-    for i in 0..first { out.push(CHROME[i].clone()) }
-    for i in 10..12 { out.push(CHROME[i].clone()) }
+    let names: Vec<str> = Vec.new()
+    if browser == .Safari {
+        for name in std.text.split(safari_order(is_redirected, asked, extra), " ") { names.push(name.clone()) }
+    } else if asked.is_fetch {
+        for name in CHROME_FETCH {
+            if name == (if asked.changes() { "Sec-Fetch-Site" } else { "Referer" }) { names.push("Origin") }
+            names.push(name.clone())
+        }
+    } else {
+        names.push("Content-Length")
+        names.push("Cache-Control")
+        let first: u64 = if is_redirected { 3 } else { 0 }
+        for i in first..4 { names.push(CHROME[i].0.clone()) }
+        names.push("Content-Type")
+        names.push(CHROME[4].0.clone())
+        names.push("Origin")
+        for i in 5..10 { names.push(CHROME[i].0.clone()) }
+        for i in 0..first { names.push(CHROME[i].0.clone()) }
+        names.push("Referer")
+        for i in 10..12 { names.push(CHROME[i].0.clone()) }
+    }
+    for name in names {
+        let value = asked.value(browser, name)
+        if value != "" || name == "Content-Type" || name == "Referer" { out.push((name.clone(), value)) }
+    }
     out
+}
+
+priv fn safari_order(is_redirected: bool, asked: Asked, extra: Vec<(str, str)>) -> str {
+    let is_typed = has_header(extra, "content-type")
+    if !is_redirected {
+        if !asked.changes() { return "Sec-Fetch-Dest User-Agent Accept Referer Sec-Fetch-Site Sec-Fetch-Mode Accept-Language Priority Accept-Encoding" }
+        let start = if is_typed { "Accept Content-Type Origin Sec-Fetch-Site" } else { "Sec-Fetch-Site Accept Origin" }
+        return "${start} Sec-Fetch-Mode User-Agent Referer Sec-Fetch-Dest Content-Length Accept-Language Priority Accept-Encoding"
+    }
+    if asked.changes() {
+        if is_typed { return "Accept Content-Type Sec-Fetch-Site Origin Content-Length Priority Sec-Fetch-Mode User-Agent Referer Sec-Fetch-Dest Accept-Language Accept-Encoding" }
+        return "Accept Sec-Fetch-Site Origin Referer Priority Sec-Fetch-Mode User-Agent Content-Length Sec-Fetch-Dest Accept-Language Accept-Encoding"
+    }
+    if asked.sends_origin() { return "Accept Sec-Fetch-Site Origin Priority Sec-Fetch-Mode Accept-Language Referer Sec-Fetch-Dest User-Agent Accept-Encoding" }
+    if has_header(extra, "referer") { return "Accept Sec-Fetch-Site Priority Sec-Fetch-Mode User-Agent Accept-Language Sec-Fetch-Dest Referer Accept-Encoding" }
+    "Accept Sec-Fetch-Site Sec-Fetch-Mode User-Agent Accept-Language Sec-Fetch-Dest Priority Accept-Encoding"
+}
+
+priv fn Asked.value(a: Asked, browser: blood_tls.hello.Browser, name: str) -> str {
+    match name {
+        "Content-Length" => return if a.changes() && (a.method != "DELETE" || a.body.len() > 0 || browser == .Safari) { "${a.body.len()}" } else { "" }
+        "Cache-Control" => return if a.origin != "" { "max-age=0" } else { "" }
+        "Origin" => return if a.sends_origin() { a.origin.clone() } else { "" }
+        "Sec-Fetch-Site" => return a.site.clone()
+        "Sec-Fetch-User" => { if a.origin != "" { return "" } }
+        _ => {}
+    }
+    if a.is_fetch {
+        match name {
+            "Accept" => return "*/*"
+            "Sec-Fetch-Mode" => return "cors"
+            "Sec-Fetch-Dest" => return "empty"
+            "Priority" => return "u=3, i"
+            _ => {}
+        }
+    }
+    let known: Vec<(str, str)> = if browser == .Chrome { CHROME.to_vec() } else { SAFARI.to_vec() }
+    for (key, value) in known { if key == name { return value.clone() } }
+    ""
 }
 
 @derive(Eq)
@@ -181,10 +249,10 @@ pub fn follow(url: str, location: str) -> str {
     "${before(full, "?")}/?${after(full, "?")}"
 }
 
-pub fn request(browser: blood_tls.hello.Browser, target: Url, cookies: str, is_redirected: bool, extra: Vec<(str, str)> = []) -> str {
-    let out = "GET ${target.path} HTTP/1.1\r\nHost: ${target.authority()}\r\n"
+pub fn request(browser: blood_tls.hello.Browser, target: Url, cookies: str, is_redirected: bool, extra: Vec<(str, str)> = [], asked: Asked = Asked {}) -> str {
+    let out = "${asked.method} ${target.path} HTTP/1.1\r\nHost: ${target.authority()}\r\n"
     if browser == .Chrome { out.push("Connection: keep-alive\r\n") }
-    for (name, value) in headers(browser, is_redirected, extra) {
+    for (name, value) in headers(browser, is_redirected, extra, asked) {
         if !target.is_secure && std.text.ascii_lower_str(name).starts_with("sec-") { continue }
         let value = if name == "Accept-Encoding" && !target.is_secure { "gzip, deflate" } else { value.clone() }
         out.push("${name}: ${value}\r\n")
