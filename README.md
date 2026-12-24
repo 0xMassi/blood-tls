@@ -58,7 +58,15 @@ breaks the client on purpose in 21 ways and checks that the fuzz tests or the ho
 
 On Linux the library is called `libblood_tls.so` and the path is `$ORIGIN`. I have only run it on macOS.
 
-The library exports one function, `blood_tls_fetch`. It never opens a socket. It asks the program that loaded it to open, read, write and close each connection, so DNS, private addresses, proxies and time limits stay in one place on the Rust side. `examples/host.rs` does all of that with nothing but Rust's standard library: it refuses private addresses on every redirect, stops at a total time limit, goes through an HTTP proxy, and runs 24 threads. Another thread can cancel a call: it shuts the socket down, which wakes a read that is waiting. A name lookup and a connect cannot be woken, and each ends at its own limit.
+The library exports one function, `blood_tls_fetch_2`. It never opens a socket. It asks the program that loaded it to open, read, write and close each connection, so DNS, private addresses, proxies and time limits stay in one place on the Rust side. `examples/host.rs` does all of that with nothing but Rust's standard library: it refuses private addresses on every redirect, stops at a total time limit, goes through an HTTP proxy, and runs 24 threads. Another thread can cancel a call: it shuts the socket down, which wakes a read that is waiting. A name lookup and a connect cannot be woken, and each ends at its own limit.
+
+A connection can serve the next fetch to the same site. When a fetch ends well, the library hands the host a key and a few hundred bytes that describe the open connection, and asks for them back before it opens a new one. Session tickets travel the same way. The key covers the site, the browser profile and the trusted authorities, so a caller with other authorities never rides on a connection it would have refused. Three things are the host's job:
+
+- Add the proxy to the key, as `examples/host.rs` does. The library never sees it.
+- Add an identity to the key if two callers must look like strangers. Cookies and headers never stay with a connection, but the site can tell that two requests came over the same one.
+- Keep those bytes in memory only. They hold the keys of the connection.
+
+A connection signed in with NTLM or Negotiate is never shared. On a local server the second fetch takes 0.2 ms instead of 1.8, and with 25 ms of delay each way it takes 55 ms instead of 111.
 
 The caller passes the trusted authorities as PEM text, the redirect limit, and any extra request headers. `Authorization` and cookies are dropped when a redirect leaves the site. Other extra headers go along.
 
@@ -66,7 +74,7 @@ If Blood code fails one of its own checks, the call returns 0 with a reason and 
 
     ./test_library.py
 
-builds both halves and runs 30 cases against local servers in about 3 seconds.
+builds both halves and runs 57 cases against local servers in about 3 seconds.
 
 As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
@@ -93,7 +101,7 @@ Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers, hashes and 
 - Older TLS 1.2 ciphers (CBC and RSA key exchange), which it refuses.
 - TLS 1.2 session tickets, which Chrome uses.
 - POST. It sends only GET.
-- Connections kept open from one fetch to the next. Each fetch starts with a new handshake.
+- Connections kept open between two runs of the command. Only the library keeps them.
 - Profiles other than Chrome and Safari.
 - Authorities limited to something other than host names, such as an organisation, which it refuses rather than checks.
 
