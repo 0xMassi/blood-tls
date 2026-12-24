@@ -41,6 +41,20 @@ test "hpack encoded headers come back" {
     }
 }
 
+test "hpack every byte has the code of the rfc" {
+    let codes: Vec<(u8, u8, str)> = [(48, 5, "07"), (0, 13, "ffc7"), (10, 30, "fffffff3"), (92, 19, "fffe1f"), (255, 26, "fffffbbf"), (249, 28, "ffffffef")]
+    for (byte, size, code) in codes {
+        assert unpack(blood_tls.testing.unhex(code))? == [byte]
+        assert LENGTHS[byte] == size
+    }
+    for symbol in 0..256 {
+        let length = LENGTHS[symbol].to_u64()
+        let bytes: Vec<u8> = Vec.new()
+        bytes.push_u32_be(((CODES.codes[symbol] << (32 - length)) | (0xffffffff >> length)).to_u32())
+        assert unpack(bytes[0..(length + 7) / 8])? == [symbol.to_u8()]
+    }
+}
+
 test "hpack malformed blocks are refused" {
     for block in [
         "80", "be", "ff", "ffffffffff0f", "3fe2ff03", "8220", "0001", "000161", "00016102",
