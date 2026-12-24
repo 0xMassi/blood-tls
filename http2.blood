@@ -27,7 +27,7 @@ priv const PIPE: u64 = 2097152
 priv const WAIT: u64 = 5000000000
 priv const CHROME_UPLOAD: u64 = 16375
 priv const SAFARI_UPLOAD: u64 = 16374
-priv const QUIET: u64 = 10000000000
+pub const QUIET: u64 = 10000000000
 
 priv fn windows(browser: blood_tls.hello.Browser) -> (u64, u64) {
     match browser {
@@ -90,7 +90,7 @@ pub struct Exchange {
     room: Vec<i64>,
     heard: u64,
     pings: u64,
-    is_pinging: bool,
+    pub is_pinging: bool,
 }
 
 pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
@@ -250,6 +250,17 @@ pub fn Exchange.take(mut e: Exchange, part: [u8], has_more: bool, now: u64, mut 
     if response is .Some(_) { e.idle(now, mut reply) }
     response
 }
+
+pub fn Exchange.give_up(mut e: Exchange) -> Vec<u8> {
+    e.is_refused = true
+    let body: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, 1]
+    body.push_str("Failed ping.")
+    let out: Vec<u8> = Vec.new()
+    write_frame(GO_AWAY, 0, 0, body, mut out)
+    out
+}
+
+pub fn Exchange.is_lost(e: Exchange, now: u64) -> bool { e.is_pinging && now > e.heard + QUIET }
 
 pub fn Exchange.is_holding(e: Exchange) -> bool { e.queued > 0 || e.fill > 0 }
 

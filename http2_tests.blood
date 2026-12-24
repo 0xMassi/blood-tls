@@ -342,6 +342,30 @@ test "http2 chrome asks a quiet server if it is still there" {
     }
 }
 
+test "http2 chrome leaves a server that never answered its question" {
+    let second: u64 = 1000000000
+    for (browser, at, is_answered, is_lost) in [
+        (blood_tls.hello.Browser.Chrome, 22u64, false, false),
+        (.Chrome, 23, false, true),
+        (.Chrome, 23, true, false),
+        (.Safari, 23, false, false),
+    ] {
+        let exchange = Exchange.new(browser)
+        let reply: Vec<u8> = Vec.new()
+        let page = frames([frame(1, 5, 1, [0x88])])
+        for (asked, answered) in [(0u64, 0u64), (11, 12)] {
+            let _ = exchange.request("a.b", "/", "", false, asked * second)?
+            page[page.len() - 2] = exchange.stream.to_u8()
+            let _ = exchange.take(page, false, answered * second, mut reply)?
+        }
+        if is_answered { let _ = exchange.take(frame(6, 1, 0, [0, 0, 0, 0, 0, 0, 0, 1]), false, 12 * second, mut reply)? }
+        assert exchange.is_lost(at * second) == is_lost
+    }
+    let exchange = asked(.Chrome)
+    assert blood_tls.hex(exchange.give_up()) == "00001407000000000000000000000000014661696c65642070696e672e"
+    assert exchange.is_refused
+}
+
 test "http2 closing servers are left after the response" {
     let exchange = asked(.Chrome)
     let reply: Vec<u8> = Vec.new()

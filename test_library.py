@@ -116,6 +116,38 @@ def refuse_early(connection, _):
     time.sleep(0.2)
 
 
+ROOM = (1 << 30).to_bytes(4, "big")
+
+
+def fall_silent(heard, said, reads):
+    def handle(connection, _):
+        data, asked = b"", 0
+        mine = []
+        heard.append(mine)
+        is_first = len(heard) == 1
+        connection.sendall(frame(4, 0, 0, b"\0\x04" + ROOM) + frame(8, 0, 0, ROOM))
+        while len(data) < 24:
+            data += connection.recv(65536)
+        data = data[24:]
+        while True:
+            while len(data) >= 9 and len(data) >= (end := 9 + int.from_bytes(data[:3], "big")):
+                kind, flags, stream, body = data[3], data[4], int.from_bytes(data[5:9], "big"), data[9:end]
+                data = data[end:]
+                mine.append((kind, body))
+                asked += kind == 1
+                if is_first and asked == 2:
+                    if kind == 1:
+                        connection.sendall(said)
+                        time.sleep(0 if reads else 30)
+                elif kind in (0, 1) and flags & 1:
+                    connection.sendall(frame(1, 5, stream, b"\x88"))
+            part = connection.recv(65536)
+            if not part:
+                return
+            data += part
+    return handle
+
+
 def pour(connection, _):
     connection.recv(65536)
     connection.sendall(frame(4, 0, 0, b""))
@@ -154,7 +186,8 @@ def tunnel(connection, _):
         copy(onward, connection)
 
 
-def serve(handle, context=None, is_long=False):
+def serve(handle, context=None, is_long=False, log=None):
+    log = opened if log is None else log
     for port in ports:
         try:
             listener = socket.create_server(("127.0.0.1", port), backlog=128)
@@ -170,7 +203,7 @@ def serve(handle, context=None, is_long=False):
         try:
             is_secure = context and connection.recv(1, socket.MSG_PEEK) == b"\x16"
             with context.wrap_socket(connection, server_side=True) if is_secure else connection as ready:
-                opened.append((port, bool(is_secure) and ready.session_reused))
+                log.append((port, bool(is_secure) and ready.session_reused))
                 handle(ready, port)
         except OSError:
             pass
@@ -246,6 +279,21 @@ with tempfile.TemporaryDirectory() as folder:
         is_right = expected(last) if callable(expected) else last.startswith(expected)
         verdict(name, is_right, "" if is_right else (last, seen))
 
+    ok = b"\x88"
+    (folder / "upload").write_bytes(bytes(20_000_000))
+    quiet = []
+    for name, expected, method, said, reads, body in (
+        ("GET", 200, "GET", b"", True, []),
+        ("POST", 200, "POST", b"", True, ["-d", "a=1"]),
+        ("large POST that the server does not even read", 200, "POST", b"", False, ["--file", folder / "upload"]),
+        ("GET after the head of its answer", 0, "GET", frame(1, 4, 3, ok), True, []),
+        ("POST after the head of its answer", 0, "POST", frame(1, 4, 3, ok), True, ["-d", "a=1"]),
+    ):
+        heard = []
+        address = f"https://localhost:{serve(fall_silent(heard, said, reads), contexts[3], log=[])}/"
+        command = [folder / "host", "--allow-private", "--threads", "1", address, "--wait", "12000", "-X", method, *body, address]
+        quiet.append((name, expected, heard, subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env={**os.environ, "SSL_CERT_FILE": trusted[0]})))
+
     base = f"http://127.0.0.1:{web}"
     own = ["-H", "Authorization: secret", "-H", "Cookie: mine=1", "-H", "Accept-Language: it"]
     case("plain page", "200", f"{base}/")
@@ -305,7 +353,6 @@ with tempfile.TemporaryDirectory() as folder:
     case("line break in the address", lambda last: not seen, f"{base}/a\r\nX: y")
     case("private address", lambda last: last == "000 connect: refused by the host: private address" and not seen, f"{base}/", private=False)
     case("private name", lambda last: last == "000 connect: refused by the host: private address" and not seen, f"https://localhost:{good}/", private=False)
-    (folder / "upload").write_bytes(bytes(20_000_000))
     upload = ["-X", "POST", "--file", str(folder / "upload")]
     for scheme, port in (("http", web), ("https", good)):
         case(f"an answer that comes before a large upload ends, {scheme}", lambda last: last.startswith("413"), *upload, f"{scheme}://localhost:{port}/early")
@@ -404,5 +451,10 @@ with tempfile.TemporaryDirectory() as folder:
     many = subprocess.run([folder / "host", "--allow-private", *[f"https://localhost:{good}/"] * 200], capture_output=True, text=True, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
     count = many.stdout.count("/ 200 ")
     verdict(f"{count} of 200 at once from 24 threads", count == 200)
+    for name, expected, heard, fetch in quiet:
+        last = fetch.communicate(timeout=60)[0].strip().splitlines()[-1].split(" ", 2)[2]
+        parting = [body for kind, body in heard[0] if kind == 7]
+        is_right = last.startswith("200" if expected else "000 the server went silent") and len(heard) == (2 if expected else 1)
+        verdict(f"{name} on a connection that went silent is {'sent again' if expected else 'given up'}", is_right and (parting == [b"\0\0\0\0\0\0\0\x01Failed ping."] or "not even" in name), (last, len(heard), parting))
     print(failures, "failures")
     sys.exit(failures > 0)

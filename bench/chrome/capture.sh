@@ -94,7 +94,7 @@ ask_again() {
 }
 
 if [ -n "${KEPT:-}" ]; then
-  for scene in "kept 700" "kept1 700 --http1" "quiet 12000" "back 700 --close" "back1 700 --close --http1" "old 700 --close --old" "session 700 --close --old --no-tickets"; do
+  for scene in "kept 700" "kept1 700 --http1" "quiet 12000" "silent 12000 --silent" "back 700 --close" "back1 700 --close --http1" "old 700 --close --old" "session 700 --close --old --no-tickets"; do
     set -- $scene
     until [[ $next == *[3-9]* ]]; do next=$((next + 1)); done
     echo "$1 $next" >> "$out/ports"

@@ -17,6 +17,7 @@ parser.add_argument("--page")
 parser.add_argument("--pages", type=int, default=0)
 parser.add_argument("--old", action="store_true")
 parser.add_argument("--no-tickets", action="store_true")
+parser.add_argument("--silent", action="store_true")
 parser.add_argument("--http1", action="store_true")
 parser.add_argument("--close", action="store_true")
 parser.add_argument("--large", type=int, default=0)
@@ -136,7 +137,7 @@ def large(connection, data):
 
 
 def serve(raw):
-    global done, shown
+    global done, shown, deaf
     try:
         connection = context.wrap_socket(raw, server_side=True)
     except (ssl.SSLError, OSError):
@@ -160,6 +161,10 @@ def serve(raw):
             if not alive:
                 break
             asked = requests(data)
+            if arguments.silent and len(asked) > 1 and deaf in (None, connection):
+                deaf = connection
+                end = time.time() + 15
+                continue
             for ping in [] if arguments.http1 else pings(data)[heard:]:
                 connection.sendall(ping)
                 heard += 1
@@ -209,6 +214,7 @@ def serve(raw):
 
 lock = threading.Lock()
 shown = 0
+deaf = None
 server = socket.create_server(("127.0.0.1", arguments.port))
 threading.Timer(60 if arguments.pages else 30, os._exit, (1,)).start()
 done = 0

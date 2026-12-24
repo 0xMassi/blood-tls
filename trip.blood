@@ -186,7 +186,7 @@ pub fn Trip.wake(t: Trip, state: [u8]) -> Option<Line> needs { blood_tls.tls.Wir
     } catch { _ => return .None }
     if packed.until < t.trust.now { return .None }
     let line = Line { tls: packed.tls.unpack(), exchange: packed.exchange, until: packed.until }
-    if is_alive(mut line.tls, mut line.exchange, 0, t.browser == .Safari) { .Some(line) } else { .None }
+    if is_alive(mut line.tls, mut line.exchange, 0, t.browser == .Safari) && !line.exchange.is_lost(std.sys.Clock.now()) { .Some(line) } else { .None }
 }
 
 pub fn Kept.pack(k: Kept) -> Vec<u8> {
@@ -306,10 +306,20 @@ priv fn ask(trip: Trip, mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http
             }
         }
     }
-    let is_sent = send(mut tls, exchange.request(target.authority(), target.path, cookies, is_redirected, std.sys.Clock.now(), trip.extra, trip.asked)?)?
+    let parts = exchange.request(target.authority(), target.path, cookies, is_redirected, std.sys.Clock.now(), trip.extra, trip.asked)?
+    let is_sent = try { send(mut tls, parts)? } catch {
+        blood_tls.Failed { why } => {
+            exchange.is_refused = exchange.is_pinging
+            fail blood_tls.Failed { why }
+        }
+    }
     let part: Vec<u8> = Vec.new()
     loop {
         part.clear()
+        if exchange.is_pinging && !tls.is_waiting(blood_tls.http2.QUIET)? {
+            let _ = try { send(mut tls, [exchange.give_up()])? } catch { blood_tls.Failed { .. } => false }
+            fail blood_tls.Failed { why: "the server went silent" }
+        }
         if !tls.read(mut part)? { fail blood_tls.Failed { why: "response cut short" } }
         let now = std.sys.Clock.now()
         let reply: Vec<u8> = Vec.new()
