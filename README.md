@@ -6,7 +6,7 @@ A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMas
 
 **Answer (2026-12-23):** on real sites you cannot tell them apart. On one machine, with the network out of the way, Blood finishes a handshake in 1.11 ms against 1.39 ms for Rust, and downloads at 141 MB/s against 193 MB/s with AES.
 
-**Against the libraries people really use (2026-12-24):** Blood loses 41 of 48 rows. Downloads are level with BoringSSL and rustls, and ChaCha20 is a little ahead. Handshakes were about three times slower, and the public-key cryptography 3 to 24 times slower. New public-key code and link-time optimization went in later the same day: on a P-256 certificate chain the handshake now takes 5 to 8% less time than rustls with aws-lc, and 10 to 12% less than BoringSSL. [The table](#against-rustls-go-openssl-and-boringssl-2026-12-24-apple-m4-pro) keeps every loss.
+**Against the libraries people really use (2026-12-24):** Blood loses 41 of 48 rows. Downloads are level with BoringSSL and rustls, and ChaCha20 is a little ahead. Handshakes were about three times slower, and the public-key cryptography 3 to 24 times slower. New public-key code and link-time optimization went in later the same day. The handshake now beats all five, by 3 to 10% over the closest, with P-256 and P-384 certificates and with X25519 alone. With RSA-2048 certificates it still loses to rustls with aws-lc by 2%, and by 13% in processor cycles. [The table](#against-rustls-go-openssl-and-boringssl-2026-12-24-apple-m4-pro) keeps every loss.
 
 ## Use
 
@@ -137,16 +137,22 @@ On a CPU without AES instructions the standard library falls back to portable co
 
 ## Against rustls, Go, OpenSSL and BoringSSL (2026-12-24, Apple M4 Pro)
 
-The latest result is for one case: later handshakes in one process, with a P-256 chain and X25519MLKEM768. It shows Blood's cost as a share of the rival's, in two paired runs of 54 seconds, and below 1.00 Blood is ahead. Every 99% interval is below 1.
+    bench/scoreboard.py handshake
 
-| | handshake time | processor time | cycles | instructions |
-|---|---|---|---|---|
-| rustls, aws-lc | 0.92, 0.94 | 0.90, 0.93 | 0.90, 0.92 | 0.86, 0.86 |
-| rustls, aws-lc, fat LTO | 0.93, 0.95 | 0.92, 0.94 | 0.92, 0.94 | 0.87, 0.86 |
-| BoringSSL | 0.89, 0.90 | 0.84, 0.84 | 0.84, 0.84 | 0.72, 0.71 |
-| BoringSSL, thin LTO | 0.88, 0.90 | 0.83, 0.84 | 0.83, 0.84 | 0.72, 0.72 |
+gives the latest result, in about 90 seconds. Every client stays running and is asked for one handshake at a time, in a new random order each round. Each number is Blood's time as a share of that rival's, and below 1.00 Blood is ahead. In brackets is the share of processor cycles, with connecting and closing. No 99% interval includes 1.00, except the two marked "level".
 
-The last three columns also cover connecting and closing. The machine was busy, and the gain is smaller when it is calm, about 15 to 25 us of 0.3 ms against aws-lc. RSA and P-384 chains and X25519 alone are not measured this way yet. The two tables below are older.
+| certificate chain | Blood, ms | rustls, aws-lc | rustls, ring | Go | OpenSSL | BoringSSL |
+|---|---|---|---|---|---|---|
+| P-256 | 0.36 | 0.92 (0.91) | | 0.72 (0.57) | 0.64 (0.52) | 0.87 (0.83) |
+| P-384 authority | 0.51 | 0.90 (0.87) | | 0.44 (0.35) | 0.53 (0.46) | 0.59 (0.51) |
+| P-256, server without ML-KEM | 0.30 | 0.96 (0.95) | 0.97 (0.96) | 0.82 (0.68) | 0.69 (0.58) | 0.92 (0.88) |
+| RSA-2048 | 0.68 | **1.02 (1.13)** | | 0.87 (0.61) | 0.83 (0.60) | level (level) |
+
+Blood wins every row but RSA-2048, which it loses to rustls with aws-lc. All clients check the same three signatures and use the same key exchange, and the server's log confirms it. They are built with link-time optimization, apart from Go and Homebrew's OpenSSL. ring has no ML-KEM, so it is only in one row. Blood sends Chrome's hello, which is larger, and makes the ML-KEM key even where the server cannot use it. On a public site Blood's command also checks the public logs, which no rival does and this does not count. The machine was at load 10 to 18.
+
+`bench/scoreboard.py proof` tests the method: a copy of Blood must come out level with itself, and a copy slowed by 3% must lose.
+
+The two tables below are older.
 
 The large table is from before the new public-key code. After it, on a busier machine, so compare only within this table:
 
