@@ -13,6 +13,7 @@ priv const EMAIL_ATTRIBUTE: [u8; 11] = [6, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d
 priv const EMAIL: u8 = 0x81
 priv const DNS_NAME: u8 = 0x82
 priv const URI: u8 = 0x86
+priv const ADDRESS: u8 = 0x87
 priv const DIRECTORY_NAME: u8 = 0xa4
 priv const PERMITTED: u8 = 0xa0
 priv const EXCLUDED: u8 = 0xa1
@@ -502,19 +503,23 @@ priv fn apply(mut out: Extensions, src: [u8], extension: Extension) fails { bloo
     der.finish()?
 }
 
+pub fn address(host: str) -> Option<std.sys.Ipv4Addr> { (try std.sys.Ipv4Addr.parse(host)).ok() }
+
 priv fn covers(leaf: Certificate, host: str) -> bool {
     let .Some(names) = leaf.extensions.names else { return false }
-    let is_address = true
+    let is_number = true
     for i in 0..host.len() {
         let byte = host.byte(i)
-        if (byte < 48 || byte > 57) && byte != 46 { is_address = false }
+        if (byte < 48 || byte > 57) && byte != 46 { is_number = false }
     }
-    if is_address { return false }
+    let address = address(host)
     let der = blood_tls.der.Der.new(names)
     let is_covered = false
     while !der.is_empty() {
         let name = try { der.next(leaf.bytes)? } catch { blood_tls.der.Malformed {} => return false }
-        if name.tag == DNS_NAME && matches(name.content.of(leaf.bytes), host) { is_covered = true }
+        let own = name.content.of(leaf.bytes)
+        if name.tag == DNS_NAME && !is_number && matches(own, host) { is_covered = true }
+        if name.tag == ADDRESS && address is .Some(wanted) && own == wanted.octets() { is_covered = true }
     }
     is_covered
 }

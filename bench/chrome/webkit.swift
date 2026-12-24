@@ -5,7 +5,8 @@ final class Visit: NSObject, WKNavigationDelegate {
     func webView(_: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?)
     {
-        guard challenge.protectionSpace.host == "localhost", let trust = challenge.protectionSpace.serverTrust else {
+        guard ["localhost", "127.0.0.1"].contains(challenge.protectionSpace.host),
+            let trust = challenge.protectionSpace.serverTrust else {
             return (.performDefaultHandling, nil)
         }
         return (.useCredential, URLCredential(trust: trust))

@@ -14,7 +14,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$w
   -out "$work/authority" -days 2 -subj "/CN=capture authority" 2>/dev/null
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$work/key" -out "$work/request" \
   -subj /CN=localhost 2>/dev/null
-printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost\n' > "$work/extensions"
+printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n' > "$work/extensions"
 openssl x509 -req -in "$work/request" -CA "$work/authority" -CAkey "$work/authority.key" -days 2 \
   -extfile "$work/extensions" -out "$work/certificate" 2>/dev/null
 pin=$(openssl x509 -in "$work/certificate" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)
@@ -47,7 +47,7 @@ play() {
   python3 "$here/relay.py" "$port" 127.0.0.1 $((port + 1)) 8 > "$out/$name.wire" &
   relay=$!
   listening "$port" $relay
-  browse "https://localhost:$port$path" "$name" &
+  browse "https://${host:-localhost}:$port$path" "$name" &
   browser=$!
   wait $server $beside || true
   [ ${#client[@]} -eq 0 ] || wait $browser
@@ -79,6 +79,7 @@ if [ -n "${POSTS:-}" ]; then
   exit
 fi
 visit plain "" 1 "/some/path?q=1"
+host=127.0.0.1 visit address "" 1 "/some/path?q=1"
 visit retry "" 1 "/some/path?q=1" --curve prime256v1
 visit redirect cookies 1 /start --redirect "OTHER/next?x=1"
 visit redirect1 cookies1 1 /start --http1 --redirect "OTHER/next?x=1"

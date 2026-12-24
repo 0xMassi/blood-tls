@@ -6,7 +6,7 @@ from show import hellos, show
 reference, candidate = sys.argv[1], sys.argv[2]
 shuffles = "chrome" in os.path.basename(os.path.normpath(reference))
 failed = False
-HUFFMAN = dict(zip("0123456789:acehlost", "00000 00001 00010 011001 011010 011011 011100 011101 011110 011111 1011100 00011 00100 00101 100111 101000 00111 01000 01001".split()))
+HUFFMAN = dict(zip(".0123456789:acehlost", "010111 00000 00001 00010 011001 011010 011011 011100 011101 011110 011111 1011100 00011 00100 00101 100111 101000 00111 01000 01001".split()))
 
 
 def packed(authority):
@@ -17,7 +17,8 @@ def packed(authority):
 
 def requests(folder, name):
     port = dict(line.split() for line in open(f"{folder}/ports"))[name]
-    ours, common = f"localhost:{port}", "localhost:18450"
+    host = "127.0.0.1" if name == "address" else "localhost"
+    ours, common = f"{host}:{port}", f"{host}:18450"
     out = open(f"{folder}/{name}.http").read().split()
     for i in range(1, len(out), 2):
         data = bytes.fromhex(out[i])

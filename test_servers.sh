@@ -61,7 +61,7 @@ try() {
   until (exec 3<> "/dev/tcp/127.0.0.1/$port") 2>/dev/null; do
     kill -0 $! 2>/dev/null || { echo "BROKEN   $title: $(head -1 "$port.log")"; failures=$((failures + 1)); return; }
   done
-  output=$(SSL_CERT_FILE=root.pem "$client" "https://localhost:$port/page" 2>&1 || true)
+  output=$(SSL_CERT_FILE=root.pem "$client" "https://${host-localhost}:$port/page" 2>&1 || true)
   if [[ $output == *"$wanted"* ]]; then
     echo "ok       $title"
   else
@@ -94,6 +94,9 @@ make direct root P-256 "$site" -days 5
 make_dated expired middle "$site" 20200101000000Z 20210101000000Z
 make_dated future middle "$site" 20400101000000Z 20410101000000Z
 make elsewhere middle P-256 "${site/localhost/example.com}" -days 5
+make addressed middle P-256 "${site/DNS:localhost/IP:127.0.0.1}" -days 5
+make addressed_else middle P-256 "${site/DNS:localhost/IP:127.0.0.2}" -days 5
+make misaddressed middle P-256 "${site/localhost/127.0.0.1}" -days 5
 make nameless middle P-256 "${site%subject*}" -days 5
 make client_only middle P-256 "${site/serverAuth/clientAuth}" -days 5
 make odd middle P-256 "${site}1.2.3.4=critical,ASN1:NULL\n" -days 5
@@ -175,6 +178,11 @@ untrusted="not from a trusted authority"
 try "expired" "has expired" expired middle.pem
 try "not valid yet" "not valid yet" future middle.pem
 try "another site's name" "for another site" elsewhere middle.pem
+host=127.0.0.1 try "address" ,200 addressed middle.pem
+host=127.0.0.1 try "another address" "for another site" addressed_else middle.pem
+host=127.0.0.1 try "address written as a name" "for another site" misaddressed middle.pem
+host=127.0.0.1 try "name only, visited by address" "for another site" p256 middle.pem
+try "address only, visited by name" "for another site" addressed middle.pem
 try "no names" "for another site" nameless middle.pem
 try "for clients only" "not for servers" client_only middle.pem
 try "unknown critical extension" "unsupported critical" odd middle.pem
