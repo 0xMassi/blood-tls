@@ -86,11 +86,11 @@ pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
     let limits: [u64; 2] = if browser == .Chrome {
         [(START_WINDOW + growth) / 2, window / 2]
     } else {
-        [window / 2 - 1, window / 2 - 1]
+        [(START_WINDOW + growth) / 2 - 1, 500000]
     }
     Exchange {
         browser,
-        encoder: blood_tls.hpack.Encoder.new(),
+        encoder: blood_tls.hpack.Encoder.new(browser == .Chrome),
         stream: 0,
         is_done: false,
         is_closing: false,
@@ -129,7 +129,7 @@ pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
 
 pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str, is_redirected: bool, now: u64, extra: Vec<(str, str)> = []) -> Vec<Vec<u8>> fails { blood_tls.Failed } {
     let is_chrome = e.browser == .Chrome
-    let start: Vec<u8> = Vec.new()
+    let start = std.mem.take(mut e.parting)
     if e.stream == 0 {
         let (window, growth) = windows(e.browser)
         start.push_str("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
@@ -154,7 +154,7 @@ pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str
     e.last[1] = now
     e.is_dropped = false
 
-    let block: Vec<u8> = [if is_chrome { 128 } else { 0 }, 0, 0, 0, 255]
+    let block: Vec<u8> = if is_chrome { [128, 0, 0, 0, 255] } else { [] }
     e.encoder.start(mut block)
     e.encoder.encode(":method", "GET", mut block)
     if is_chrome { e.encoder.encode(":authority", authority, mut block) }
@@ -164,17 +164,13 @@ pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str
     for (name, value) in blood_tls.http.headers(e.browser, is_redirected, extra) {
         e.encoder.encode(std.text.ascii_lower_str(name), value, mut block)
     }
-    if is_chrome {
-        for cookie in std.text.split(cookies, "; ") {
-            if cookie != "" { e.encoder.encode("cookie", cookie, mut block) }
-        }
-        e.encoder.encode("priority", "u=0, i", mut block)
-    } else if cookies != "" {
-        e.encoder.encode("cookie", cookies, mut block)
+    for cookie in std.text.split(cookies, "; ") {
+        if cookie != "" { e.encoder.encode("cookie", cookie, mut block) }
     }
+    if is_chrome { e.encoder.encode("priority", "u=0, i", mut block) }
     if block.len() > MAX_FRAME { fail blood_tls.Failed { why: "request too long" } }
     let frame: Vec<u8> = Vec.new()
-    write_frame(HEADERS, END_STREAM | END_HEADERS | PRIORITY, e.stream, block, mut frame)
+    write_frame(HEADERS, END_STREAM | END_HEADERS | if is_chrome { PRIORITY } else { 0 }, e.stream, block, mut frame)
     let out: Vec<Vec<u8>> = Vec.new()
     if is_chrome && start.len() > 0 {
         out.push(start)
@@ -496,7 +492,8 @@ priv fn Exchange.headers(mut e: Exchange, move block: Vec<u8>, flags: u8, is_las
     e.cookies = cookies
     e.fields = fields
     if is_moving && !is_last {
-        write_frame(RESET, 0, e.stream, [0, 0, 0, 8], mut e.parting)
+        let why: u8 = if e.browser == .Chrome { 8 } else { 0 }
+        write_frame(RESET, 0, e.stream, [0, 0, 0, why], mut e.parting)
         e.is_dropped = true
         return true
     }

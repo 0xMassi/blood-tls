@@ -172,15 +172,19 @@ fn read_number(block: [u8], mut at: u64, width: u64) -> u64 fails { blood_tls.Fa
     }
 }
 
-pub struct Encoder { table: Vec<Header>, size: u64, limit: u64, lowest: u64, announced: u64 }
+pub struct Encoder { table: Vec<Header>, size: u64, limit: u64, lowest: u64, announced: u64, is_chrome: bool }
 
-pub fn Encoder.new() -> Encoder {
-    Encoder { table: [], size: 0, limit: START_TABLE, lowest: START_TABLE, announced: START_TABLE }
+pub fn Encoder.new(is_chrome: bool = true) -> Encoder {
+    Encoder { table: [], size: 0, limit: START_TABLE, lowest: START_TABLE, announced: START_TABLE, is_chrome }
 }
 
 pub fn Encoder.resize(mut e: Encoder, limit: u64) {
     e.limit = limit
-    e.lowest = std.num.min(e.lowest, limit)
+    if !e.is_chrome {
+        e.limit = std.num.min(limit, START_TABLE)
+        e.announced = 0xffffffffffffffff
+    }
+    e.lowest = std.num.min(e.lowest, e.limit)
     e.evict()
 }
 
@@ -213,11 +217,12 @@ pub fn Encoder.encode(mut e: Encoder, name: str, value: str, mut out: Vec<u8>) {
         }
         if index == 0 { index = STATIC.len() + i + 1 }
     }
-    let is_kept = !name.starts_with(":") || name == ":authority"
+    let is_secret = !e.is_chrome && name == "cookie"
+    let is_kept = !is_secret && (e.is_chrome || entry.cost() <= e.limit) && (!name.starts_with(":") || name == ":authority")
     if is_kept {
         write_number(0x40, 6, index, mut out)
     } else {
-        write_number(0, 4, index, mut out)
+        write_number(if is_secret { 0x10 } else { 0 }, 4, index, mut out)
     }
     if index == 0 { write_text(name, mut out) }
     write_text(value, mut out)
