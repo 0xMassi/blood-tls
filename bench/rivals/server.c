@@ -12,7 +12,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-enum { PORTS = 8, FAMILIES = 2, SMALL = 1024, MEDIUM = 4 << 20, LARGE = 32 << 20 };
+enum { PORTS = 8, FAMILIES = 2, SMALL = 1024, MEDIUM = 4 << 20, LARGE = 32 << 20, BROWSER_LINES = 16 };
 static const char *SUITES[PORTS] = {"TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256", NULL,
                                     "TLS_AES_128_GCM_SHA256", "TLS_AES_128_GCM_SHA256", "TLS_AES_128_GCM_SHA256", "TLS_AES_128_GCM_SHA256"};
 static const char *GROUPS[PORTS] = {"X25519MLKEM768:X25519", "X25519MLKEM768:X25519", "X25519MLKEM768:X25519", NULL, "X25519", "X25519MLKEM768:X25519", "X25519MLKEM768:X25519", "X25519MLKEM768:X25519"};
@@ -47,6 +47,15 @@ static int send_all(int socket, const char *data, size_t length) {
 }
 
 static int is_kept(const char *request) { return strncmp(request, "GET /kept ", 10) == 0; }
+
+static int count_lines(const char *text) {
+    int lines = 0;
+    while ((text = strstr(text, "\r\n"))) {
+        text += 2;
+        lines++;
+    }
+    return lines;
+}
 
 static size_t answer(const char *request, char *head, size_t room) {
     if (strncmp(request, "GET /again ", 11) == 0) {
@@ -160,6 +169,7 @@ again:
         if (count <= 0) goto done;
         have += (size_t)count;
     }
+    if (is_kept(request) && count_lines(request) != BROWSER_LINES) goto done;
     size_t length = answer(request, head, sizeof head);
     if (!ssl) {
         if (send_all(visit.socket, head, strlen(head))) send_all(visit.socket, body, length);

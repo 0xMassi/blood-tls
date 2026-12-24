@@ -164,9 +164,11 @@ static void stay(void) {
     int connection = dial(addresses);
     freeaddrinfo(addresses);
     SSL *ssl = secure(connection);
-    char request[1024];
-    int length = snprintf(request, sizeof request, "GET %s HTTP/1.1\r\nHost: %s:%s\r\n\r\n", path, host, port);
+    const char *fields = getenv("FIELDS");
+    char request[2048];
     for (int i = 0; i < times; i++) {
+        int length = snprintf(request, sizeof request, "GET %s HTTP/1.1\r\nHost: %s:%s\r\n%s\r\n", path, host, port, fields ? fields : "");
+        if (length >= (int)sizeof request) fail("request");
         if (SSL_write(ssl, request, length) != length) fail("write");
         struct Reply reply = {};
         for (;;) {

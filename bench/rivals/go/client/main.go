@@ -110,9 +110,9 @@ func stay(target *url.URL, config *tls.Config, times int) error {
 	defer connection.Close()
 	secure := tls.Client(connection, config)
 	defer secure.Close()
-	reader := bufio.NewReader(secure)
+	reader, fields := bufio.NewReader(secure), os.Getenv("FIELDS")
 	for range times {
-		if _, err := fmt.Fprintf(secure, "GET %s HTTP/1.1\r\nHost: %s\r\n\r\n", target.RequestURI(), target.Host); err != nil {
+		if _, err := fmt.Fprintf(secure, "GET %s HTTP/1.1\r\nHost: %s\r\n%s\r\n", target.RequestURI(), target.Host, fields); err != nil {
 			return err
 		}
 		response, err := http.ReadResponse(reader, nil)

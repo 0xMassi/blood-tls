@@ -89,8 +89,9 @@ fn stay(target: &Target, config: &Arc<ClientConfig>, times: usize) -> Result<(),
     let socket = TcpStream::connect(&addresses[..])?;
     socket.set_nodelay(true)?;
     let mut stream = StreamOwned::new(ClientConnection::new(config.clone(), ServerName::try_from(target.host.to_string())?)?, socket);
-    let request = format!("GET {} HTTP/1.1\r\nHost: {}:{}\r\n\r\n", target.path, target.host, target.port);
+    let fields = std::env::var("FIELDS").unwrap_or_default();
     for _ in 0..times {
+        let request = format!("GET {} HTTP/1.1\r\nHost: {}:{}\r\n{fields}\r\n", target.path, target.host, target.port);
         stream.write_all(request.as_bytes())?;
         let (mut received, mut length) = (vec![0; 16384], 0);
         loop {

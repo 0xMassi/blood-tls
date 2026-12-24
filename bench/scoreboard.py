@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, collections, concurrent.futures, csv, ctypes, fcntl, hashlib, math, os, pathlib, random, re, shutil, signal, statistics, subprocess, sys, tempfile, time
+import argparse, collections, concurrent.futures, csv, ctypes, fcntl, hashlib, json, math, os, pathlib, random, re, shutil, signal, statistics, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -52,7 +52,7 @@ NOTES = {
     "allocations, one fetch": "Blood and Go hand out small blocks from pools of their own, so their runtimes count. For the rest, calls to the system allocator, caught from outside.",
     "24 threads, full handshakes: processor time per fetch": f"the cost of each further 1 KB fetch: {4 * FETCHES} fetches less {FETCHES}, so start-up is not in it. Memory is that of {FETCHES} fetches. Every fetch makes a full handshake, as the server confirms. ring has no ML-KEM and is left out. Blood runs as a library inside examples/host.rs, the rivals share one configuration.",
     "24 threads, tickets kept: processor time per fetch": "a new connection for each fetch, resumed when a ticket is there",
-    "24 threads, connections kept: processor time per fetch": "each rival thread keeps its own connection and asks with one header. Blood's threads share a pool, and Blood sends the twelve headers of a browser.",
+    "24 threads, connections kept: processor time per fetch": "every client writes the same fourteen header lines, a browser's, anew for each request, and the server hangs up on one that sends fewer. Each rival thread keeps its own connection. Blood's threads share a pool. A kept fetch costs little, so these rows count twice as many.",
     "24 threads, connections kept, HTTP/2: processor time per fetch": "one request at a time on each connection, with the thirteen headers a browser sends from both. Go's standard library is the only rival here with HTTP/2 of its own.",
     "program, stripped": "with the size of libssl and libcrypto added for openssl, which keeps them outside",
     "P-256 shared secret": "ring keeps no key between calls, so its shared secrets include drawing a fresh one",
@@ -186,8 +186,9 @@ def build_blood(checkout, name, sections):
         folder = work / f"{name}-library"
         folder.mkdir()
         run(*BLOOD_BUILD, ".", "--emit", "cdylib", "-o", folder / "libblood_tls.dylib", cwd=checkout)
-        if "--fresh" in (checkout / "examples/host.rs").read_text():
-            run("rustc", "--edition", "2024", "-O", checkout / "examples/host.rs", "-L", folder, "-C", f"link-arg=-Wl,-rpath,{folder}", "-o", work / f"{name}-host")
+        host = checkout / "examples/host.rs"
+        if "--fresh" in host.read_text():
+            run("rustc", "--edition", "2024", "-O", host if "--count" in host.read_text() else ROOT / "examples/host.rs", "-L", folder, "-C", f"link-arg=-Wl,-rpath,{folder}", "-o", work / f"{name}-host")
     print(f"build {name}: {time.monotonic() - start:.0f} s", file=sys.stderr)
 
 
@@ -484,13 +485,19 @@ def primitives():
     rows.update(kept)
 
 
+def browser_fields():
+    [table] = re.findall(r"priv const CHROME: .*?\[\n(.*?)\n\]", (ROOT / "http.blood").read_text(), re.S)
+    pairs = [json.loads(f"[{line.strip()[1:-2]}]") for line in table.splitlines()]
+    return "".join(f"{name}: {value}\r\n" for name, value in [("Connection", "keep-alive"), *pairs])
+
+
 def crowd(client, host, address, flag, count):
     server.handshakes()
     if host:
-        done = Fetch([host, "--allow-private", *([] if flag else ["--fresh"]), *[address] * count])
+        done = Fetch([host, "--count", "--allow-private", *([] if flag else ["--fresh"]), *[address] * count])
     else:
-        done = Fetch([programs[client], *([flag] if flag else []), "--threads", 24, "--times", count // 24, address])
-    if host and done.out.count(" 200 ") != count:
+        done = Fetch([programs[client], *([flag] if flag else []), "--threads", 24, "--times", count // 24, address], FIELDS=browser_fields())
+    if host and done.out != f"{count} answered 200\n":
         sys.exit(f"{client}: {done.out[-500:]}")
     done.made = collections.Counter(server.handshakes())
     if (done.made.total() > count // 4 if flag in ("--keep", "--h2") else done.made.total() != count) or (not flag and done.made["resumed"]):
@@ -514,16 +521,17 @@ def weight():
     hosts = {c: pathlib.Path(f"{programs[c]}-host") for c in clients if c in own}
     for mode, path, flag in (("full handshakes", "/small", None), ("tickets kept", "/small", "--resume"), ("connections kept", "/kept", "--keep"), ("connections kept, HTTP/2", "/", "--h2")):
         name = f"24 threads, {mode}"
+        least = 2 * FETCHES if flag in ("--keep", "--h2") else FETCHES
         for client in turns(10, [c for c in clients if (hosts[c].exists() if c in hosts else c == "go" if flag == "--h2" else c not in ("rust-ring", "rust-twin"))]):
-            few, many = (crowd(client, hosts.get(client), url(path, H2 if flag == "--h2" else 0), flag, count) for count in (FETCHES, 4 * FETCHES))
-            more = 3 * FETCHES
+            few, many = (crowd(client, hosts.get(client), url(path, H2 if flag == "--h2" else 0), flag, count) for count in (least, 4 * least))
+            more = 3 * least
             record(f"{name}: processor time per fetch", "us", client, (many.usage.processor - few.usage.processor) * 1000 / more)
             record(f"{name}: cycles per fetch", "K", client, (many.usage.cycles - few.usage.cycles) * 1000 / more)
             record(f"{name}: instructions per fetch", "K", client, (many.usage.instructions - few.usage.instructions) * 1000 / more)
             record(f"{name}: memory", "KB", client, few.resident)
             record(f"{name}: own memory", "KB", client, few.usage.footprint)
             if flag:
-                record(f"{name}: full handshakes in {4 * FETCHES} fetches", "", client, many.made["full"])
+                record(f"{name}: full handshakes in {4 * least} fetches", "", client, many.made["full"])
     for client in turns(5, clients):
         counted = work / "counted"
         counted.unlink(missing_ok=True)
