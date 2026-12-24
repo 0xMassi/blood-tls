@@ -34,19 +34,19 @@ runs the cryptography against 40 files of Wycheproof, 10,364 cases built to catc
 
     cd reliability/hostile && go build -o hostile . && ./hostile blood=PATH_TO_BLOOD_TLS
 
-serves 79 answers from a server that misbehaves or is merely unusual, and checks that the client accepts the honest ones, refuses the others, and ends within 8 seconds and 256 MB. On 2026-12-24:
+serves 81 answers from a server that misbehaves or is merely unusual, and checks that the client accepts the honest ones, refuses the others, and ends within 8 seconds and 256 MB. On 2026-12-24:
 
-| of 79 cases | Blood | Rust twin | reqwest | curl | Go net/http |
+| of 81 cases | Blood | Rust twin | reqwest | curl | Go net/http |
 |---|---|---|---|---|---|
-| right | 78 | 54 | 66 | 64 | 66 |
-| accepts what it should refuse | 0 | 17 | 4 | 9 | 5 |
+| right | 80 | 55 | 68 | 66 | 67 |
+| accepts what it should refuse | 0 | 18 | 4 | 9 | 6 |
 | refuses what it should accept | 0 | 3 | 0 | 0 | 0 |
-| never ends | 1 | 4 | 6 | 4 | 6 |
+| not done in 8 seconds | 1 | 4 | 6 | 4 | 6 |
 | over 256 MB | 0 | 0 | 3 | 0 | 0 |
 | crashes | 0 | 1 | 0 | 0 | 0 |
 | does not apply | 0 | 0 | 0 | 2 | 2 |
 
-Read that table with care. I wrote the cases and then fixed Blood until it passed them: the version before got 53 right. The others ran with their defaults, and reqwest, Go and curl leave time limits to their caller. The case Blood still fails is a server that sends one byte a second: it ends after the 600 seconds above, not within the 8 this test allows. With `--total 5` all 79 are right.
+Read that table with care. I wrote the cases and then fixed Blood until it passed them: the first version got 53 of 79 right. The others ran with their defaults, and reqwest, Go and curl leave time limits to their caller. The machine was busy with other work: the twin took 10 seconds for two pages of 32 MB, which I count as right because it needed less than 8 on a calmer machine. One of the six for reqwest is slow too rather than endless: a page of 1 MB in chunks of one byte, 17 seconds. The case Blood still fails is a server that sends one byte a second: it ends after the 600 seconds above, not within the 8 this test allows. With `--total 5` all 81 are right.
 
     reliability/breaks.py 1000
 
