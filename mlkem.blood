@@ -66,7 +66,7 @@ priv fn forward(mut f: [u16; 256]) {
 
 @inline(always)
 @overflow(wrap)
-priv fn inverse_layer(mut f: [u16; 256], length: u64) {
+priv fn inverse_layer(mut f: [u16; 256], length: u64, bound: u16) {
     let block: u64 = 0
     while block < 128 / length {
         let start = 2 * length * block
@@ -74,32 +74,32 @@ priv fn inverse_layer(mut f: [u16; 256], length: u64) {
         let ratio = ROOTS.ratio[256 / length - 1 - block]
         for i in start..start + length {
             let sum = f[i] + f[i + length]
-            f[i + length] = settle(scale(f[i + length] + 2 * Q - f[i], zeta, ratio))
-            f[i] = settle(sum)
+            f[i + length] = scale(f[i + length] + bound * Q - f[i], zeta, ratio)
+            f[i] = if length == 16 { settle(sum) } else { sum }
         }
         block += 1
     }
 }
 
 priv fn inverse(mut f: [u16; 256]) {
-    inverse_layer(mut f, 2)
-    inverse_layer(mut f, 4)
-    inverse_layer(mut f, 8)
-    inverse_layer(mut f, 16)
-    inverse_layer(mut f, 32)
-    inverse_layer(mut f, 64)
-    inverse_layer(mut f, 128)
+    inverse_layer(mut f, 2, 1)
+    inverse_layer(mut f, 4, 2)
+    inverse_layer(mut f, 8, 4)
+    inverse_layer(mut f, 16, 8)
+    inverse_layer(mut f, 32, 2)
+    inverse_layer(mut f, 64, 4)
+    inverse_layer(mut f, 128, 8)
     for i in 0..256 { f[i] = settle(scale(f[i], 512, 10079)) }
 }
 
 @overflow(wrap)
-priv fn dot(a: [[u16; 256]; 3], b: [[u16; 256]; 3]) -> [u16; 256] {
+priv fn dot(a: [[u16; 256]], step: u64, b: [[u16; 256]]) -> [u16; 256] {
     let low: [u32; 128] = [0; 128]
     let high: [u32; 128] = [0; 128]
     let cross: [u32; 128] = [0; 128]
     for k in 0..3 {
         for i in 0..128 {
-            let (a0, a1) = (a[k][2 * i].to_u32(), a[k][2 * i + 1].to_u32())
+            let (a0, a1) = (a[step * k][2 * i].to_u32(), a[step * k][2 * i + 1].to_u32())
             let (b0, b1) = (b[k][2 * i].to_u32(), b[k][2 * i + 1].to_u32())
             low[i] += a0 * b0
             high[i] += a1 * b1
@@ -199,9 +199,11 @@ priv fn unpack(data: [u8], bits: u64) -> [u16; 256] {
 }
 
 @inline(always)
-priv fn squeeze(value: u16, bits: u32) -> u16 {
-    let quotient = std.u32.mul_hi((value.to_u32() << bits) + 1664, 2642262849) >> 11
-    (quotient & ((1u32 << bits) - 1)).to_u16()
+@overflow(wrap)
+priv fn squeeze(value: u16, bits: u16) -> u16 {
+    let below = std.u16.mul_hi(value, ((65536u32 << bits.to_u32()) / 3329).to_u16())
+    let rest = (value << bits) - below * Q
+    (below + ((1664 - rest) >> 15)) & ((1u16 << bits) - 1)
 }
 
 @inline(always)
@@ -227,7 +229,7 @@ pub fn Secret.new(seed: [u8], reject: [u8]) -> Secret {
     for i in 0..6 { forward(mut small[i]) }
     for i in 0..3 { k.s[i] = small[i] }
     for row in 0..3 {
-        let sum = dot([k.a[row], k.a[3 + row], k.a[6 + row]], k.s)
+        let sum = dot(k.a[row..], 3, k.s)
         for i in 0..256 { k.t[row][i] = settle(scale(sum[i], RADIX, 44983) + small[3 + row][i]) }
         pack(k.t[row], 12, mut k.public[384 * row..384 * row + 384])
     }
@@ -247,7 +249,7 @@ pub fn Secret.open(k: Secret, sealed: [u8]) -> Option<[u8; 32]> {
         for j in 0..256 { u[i][j] = stretch(u[i][j], 10) }
         forward(mut u[i])
     }
-    let w = dot(k.s, u)
+    let w = dot(k.s, 1, u)
     inverse(mut w)
     let v = unpack(sealed[960..1088], 4)
     let message: [u8; 32] = [0; 32]
@@ -279,15 +281,14 @@ fn Secret.seal(k: Secret, message: [u8], coins: [u8]) -> [u8; 1088] {
     let small: [[u16; 256]; 7] = [[0; 256]; 7]
     noise(coins, mut small)
     for i in 0..3 { forward(mut small[i]) }
-    let y = [small[0], small[1], small[2]]
     let out: [u8; 1088] = [0; 1088]
     for column in 0..3 {
-        let u = dot([k.a[3 * column], k.a[3 * column + 1], k.a[3 * column + 2]], y)
+        let u = dot(k.a[3 * column..], 1, small)
         inverse(mut u)
         for i in 0..256 { u[i] = squeeze(settle(u[i] + small[3 + column][i]), 10) }
         pack(u, 10, mut out[320 * column..320 * column + 320])
     }
-    let v = dot(k.t, y)
+    let v = dot(k.t, 1, small)
     inverse(mut v)
     for i in 0..256 {
         let bit = (message[i / 8] >> (i % 8).to_u8()).to_u16() & 1
