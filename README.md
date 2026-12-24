@@ -25,6 +25,10 @@ runs the 214 tests, which use published vectors for the cryptography, scripted s
 
 runs 116 more cases against real OpenSSL servers: TLS 1.2 and 1.3, bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 116.
 
+    reliability/handshakes.py ./blood-tls
+
+walks 132 combinations of a handshake against OpenSSL in a few seconds: key retry, resumption, a request for a certificate, a compressed certificate, a stapled answer. OpenSSL's own log must show that each connection took the path it was meant to take. Homebrew's OpenSSL cannot compress certificates, so on macOS 12 of them are skipped and the script says so. On 2026-12-24 all 132 passed on Linux with OpenSSL 3.5, and 120 on macOS.
+
     git clone https://github.com/C2SP/wycheproof WYCHEPROOF_FOLDER
     reliability/wycheproof.py WYCHEPROOF_FOLDER
 
@@ -89,11 +93,12 @@ On Linux the library is called `libblood_tls.so` and the link argument is `'link
 
 The library exports two functions. `blood_tls_roots` turns the PEM text of the trusted authorities into bytes that the program keeps and shares between its threads, and `blood_tls_fetch` takes those bytes and does the rest. It never opens a socket. It asks the program that loaded it to open, read, write and close each connection, so DNS, private addresses, proxies and time limits stay in one place on the Rust side. `examples/host.rs` does all of that with nothing but Rust's standard library: it refuses private addresses on every redirect, stops at a total time limit, goes through an HTTP proxy, and runs 24 threads. Another thread can cancel a call: it shuts the socket down, which wakes a read that is waiting. A name lookup and a connect cannot be woken, and each ends at its own limit.
 
-A connection can serve the next fetch to the same site. When a fetch ends well, the library hands the host a key and a few hundred bytes that describe the open connection, and asks for them back before it opens a new one. Session tickets travel the same way. The key covers the site, the browser profile, the trusted authorities and whether the public logs are checked, so a caller with other authorities never rides on a connection it would have refused. Four things are the host's job:
+A connection can serve the next fetch to the same site. When a fetch ends well, the library hands the host a key and a few hundred bytes that describe the open connection, and asks for them back before it opens a new one. Session tickets travel the same way. The key covers the site, the browser profile, the trusted authorities and whether the public logs are checked, so a caller with other authorities never rides on a connection it would have refused. Five things are the host's job:
 
 - Add to the key every rule of yours that decides whether a connection may be opened. The library never sees them. `examples/host.rs` adds the proxy and whether private addresses are allowed: without the second, a fetch that must refuse a private address would be handed a connection another fetch had opened to it.
 - Add an identity to the key if two callers must look like strangers. Cookies and headers never stay with a connection, but the site can tell that two requests came over the same one.
 - Keep those bytes in memory only. They hold the keys of the connection.
+- When the kept bytes do not fit the room the library offers, return minus their length and keep them. The library asks again with enough room. It offers 4096 bytes at first.
 - Close the connection after the number of seconds that comes with it, 0 for no limit. Browsers do: Chrome after 300 over HTTP/1.1 and never over HTTP/2, Safari after 29 and 240.
 
 A connection signed in with NTLM or Negotiate is never shared. On a local server the second fetch takes 0.2 ms instead of 1.8, and with 25 ms of delay each way it takes 55 ms instead of 111.
@@ -110,7 +115,7 @@ If Blood code fails one of its own checks, that is a trap: the call stops there 
 
     ./test_library.py
 
-builds both halves and runs 132 cases against local servers in a few seconds.
+builds both halves and runs 133 cases against local servers in a few seconds.
 
 As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
