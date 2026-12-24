@@ -6,6 +6,8 @@ A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMas
 
 **Answer (2026-12-23):** on real sites you cannot tell them apart. On one machine, with the network out of the way, Blood finishes a handshake in 1.11 ms against 1.39 ms for Rust, and downloads at 141 MB/s against 193 MB/s with AES.
 
+**Against the libraries people really use (2026-12-24):** Blood loses 41 of 48 rows. Downloads are level with BoringSSL and rustls, and ChaCha20 is a little ahead. Handshakes are about three times slower, and the public-key cryptography is 3 to 24 times slower. [The table](#against-rustls-go-openssl-and-boringssl-2026-12-24-apple-m4-pro) keeps every loss.
+
 ## Use
 
     blood build -o blood-tls
@@ -91,6 +93,35 @@ The binary grew from 1251 to 1365 KB. Handshakes did not change.
 A page sent in HTTP/1.1 chunks used to be read again from the start after every record, so any server could stall the client: 16 MB in 16 KB chunks took 7.24 s and 51 MB of memory. It now takes 0.05 s and 21 MB.
 
 The standard library checks an AES tag before it decrypts. For ChaCha20 it decrypts while it checks, and wipes the result if the tag is wrong. The caller never sees it either way.
+
+On a CPU without AES instructions the standard library falls back to portable code. I read its source, and it does not look up memory by secret values, but I have not run it on such a machine.
+
+## Against rustls, Go, OpenSSL and BoringSSL (2026-12-24, Apple M4 Pro)
+
+    bench/scoreboard.py
+
+builds a small client on each library, takes turns between them against the same local server, and checks in the server's own log that every run used the cipher and key exchange it claims. It needs Rust, Go, CMake and Homebrew's OpenSSL 3, and takes about three minutes. These are medians from a run while other work kept the machine busy, so small differences mean nothing. The last column is Blood against the best of the others, and below 1.00 Blood is ahead.
+
+| | Blood | rustls, aws-lc | rustls, ring | Go | OpenSSL | BoringSSL | Blood / best |
+|---|---|---|---|---|---|---|---|
+| first handshake, X25519MLKEM768, ms | 1.54 | 20.74 | | 0.67 | 0.87 | 0.55 | 2.77 |
+| first handshake, X25519, ms | 1.46 | 22.38 | 0.52 | 0.82 | 0.95 | 0.57 | 2.80 |
+| later handshakes, X25519MLKEM768, ms | 3.11 | 1.20 | | 1.41 | 1.47 | 1.14 | 2.71 |
+| resumed handshake, ms | 1.21 | 1.01 | | 1.24 | 1.08 | 0.80 | 1.52 |
+| whole command, ms | 13.86 | 23.99 | | 5.74 | 6.13 | 3.30 | 4.20 |
+| 32 MB AES-128-GCM, processor time, ms | 16.4 | 35.2 | 16.2 | 21.7 | 17.7 | 15.1 | 1.08 |
+| 32 MB ChaCha20-Poly1305, processor time, ms | 28.0 | 49.2 | 28.9 | 46.2 | 31.3 | 28.9 | 0.97 |
+| ECDSA P-256 verify, us | 299 | 26.9 | 29.6 | 36.6 | 34.6 | 26.7 | 11.18 |
+| X25519 shared secret, us | 52.4 | 12.5 | 18.1 | 22.5 | 19.0 | 17.1 | 4.20 |
+| P-384 make key, us | 735 | 30.3 | 198 | 72.2 | 72.9 | 205 | 24.25 |
+| RSA-2048 PSS verify, us | 78.3 | 8.1 | 11.7 | 24.1 | 10.7 | 7.9 | 9.86 |
+| memory, one fetch, KB | 2896 | 3760 | 2864 | 11248 | 6704 | 2912 | 1.01 |
+| memory, 24 at once, KB | 7472 | 5776 | 4272 | 19568 | 9696 | 4544 | 1.75 |
+| processor time per fetch, 24 threads, ms | 1.96 | 0.49 | 0.35 | 0.77 | 0.67 | 0.43 | 5.57 |
+| allocations, one fetch | 48781 | 410 | 272 | 1356 | 13939 | 616 | 179 |
+| stripped program and its libraries, KB | 1365 | 3083 | 1658 | 6816 | 5681 | 1396 | 0.98 |
+
+aws-lc spends about 20 ms seeding its random generator once per process, which its first handshake pays for. The rivals send a plain hello, while Blood sends Chrome's, which makes a second X25519 key. The script also runs rattle-tls, given its folder with `--twin`, and counts it among the 48 rows. It has the smallest program (899 KB) and the lowest memory for one fetch (2416 KB).
 
 ## Benchmark against Rust (2026-12-23, Apple M4 Pro, Blood 0.0.20, rustc 1.94.0)
 
