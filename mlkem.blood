@@ -209,10 +209,10 @@ priv fn squeeze(value: u16, bits: u16) -> u16 {
 @inline(always)
 priv fn stretch(value: u16, bits: u32) -> u16 { ((value.to_u32() * 3329 + (1u32 << (bits - 1))) >> bits).to_u16() }
 
+priv struct Rows { a: [[u16; 256]; 9], s: [[u16; 256]; 3], t: [[u16; 256]; 3] }
+
 pub struct Secret {
-    a: [[u16; 256]; 9],
-    s: [[u16; 256]; 3],
-    t: [[u16; 256]; 3],
+    rows: std.Box<Rows>,
     public: Vec<u8>,
     reject: [u8; 32],
 }
@@ -222,7 +222,8 @@ pub fn Secret.new(seed: [u8], reject: [u8]) -> Secret {
     let input = seed.to_vec()
     input.push(3)
     let seeds = std.crypto.sha3_512(input)
-    let k = Secret { a: [[0; 256]; 9], s: [[0; 256]; 3], t: [[0; 256]; 3], public: Vec.filled(1184, 0), reject: [0; 32] }
+    let k = Rows { a: [[0; 256]; 9], s: [[0; 256]; 3], t: [[0; 256]; 3] }
+    let public: Vec<u8> = Vec.filled(1184, 0)
     matrix(seeds[0..32], mut k.a)
     let small: [[u16; 256]; 6] = [[0; 256]; 6]
     noise(seeds[32..64], mut small)
@@ -231,13 +232,14 @@ pub fn Secret.new(seed: [u8], reject: [u8]) -> Secret {
     for row in 0..3 {
         let sum = dot(k.a[row..], 3, k.s)
         for i in 0..256 { k.t[row][i] = settle(scale(sum[i], RADIX, 44983) + small[3 + row][i]) }
-        pack(k.t[row], 12, mut k.public[384 * row..384 * row + 384])
+        pack(k.t[row], 12, mut public[384 * row..384 * row + 384])
     }
+    let kept: [u8; 32] = [0; 32]
     for i in 0..32 {
-        k.public[1152 + i] = seeds[i]
-        k.reject[i] = reject[i]
+        public[1152 + i] = seeds[i]
+        kept[i] = reject[i]
     }
-    k
+    Secret { rows: std.Box.new(k), public, reject: kept }
 }
 
 @overflow(wrap)
@@ -249,7 +251,7 @@ pub fn Secret.open(k: Secret, sealed: [u8]) -> Option<[u8; 32]> {
         for j in 0..256 { u[i][j] = stretch(u[i][j], 10) }
         forward(mut u[i])
     }
-    let w = dot(k.s, 1, u)
+    let w = dot(k.rows.view().s, 1, u)
     inverse(mut w)
     let v = unpack(sealed[960..1088], 4)
     let message: [u8; 32] = [0; 32]
@@ -283,12 +285,12 @@ fn Secret.seal(k: Secret, message: [u8], coins: [u8]) -> [u8; 1088] {
     for i in 0..3 { forward(mut small[i]) }
     let out: [u8; 1088] = [0; 1088]
     for column in 0..3 {
-        let u = dot(k.a[3 * column..], 1, small)
+        let u = dot(k.rows.view().a[3 * column..], 1, small)
         inverse(mut u)
         for i in 0..256 { u[i] = squeeze(settle(u[i] + small[3 + column][i]), 10) }
         pack(u, 10, mut out[320 * column..320 * column + 320])
     }
-    let v = dot(k.t, 1, small)
+    let v = dot(k.rows.view().t, 1, small)
     inverse(mut v)
     for i in 0..256 {
         let bit = (message[i / 8] >> (i % 8).to_u8()).to_u16() & 1

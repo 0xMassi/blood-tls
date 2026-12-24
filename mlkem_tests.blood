@@ -1,6 +1,6 @@
 namespace blood_tls.mlkem
 
-pub fn idle() -> Secret { Secret { a: [[0; 256]; 9], s: [[0; 256]; 3], t: [[0; 256]; 3], public: [], reject: [0; 32] } }
+pub fn idle() -> Secret { Secret { rows: std.Box.new(Rows { a: [[0; 256]; 9], s: [[0; 256]; 3], t: [[0; 256]; 3] }), public: [], reject: [0; 32] } }
 
 test "mlkem transform comes back" {
     let poly: [u16; 256] = [0; 256]
