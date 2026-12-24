@@ -1,6 +1,7 @@
 namespace blood_tls.http
 
 pub const MAX_BODY: u64 = 67108864
+priv const MAX_LAYERS: u64 = 5
 priv const MAX_DOWNLOAD: u64 = 16777216
 priv const PATIENCE: u64 = 5000000000
 
@@ -400,7 +401,7 @@ priv fn read_head(received: [u8]) -> Head fails { blood_tls.Failed } {
                 }
             }
         } else if name == "content-encoding" {
-            encoding = std.text.ascii_lower_str(value)
+            encoding = joined(encoding, value)
         } else if name == "connection" {
             for option in std.text.split(std.text.ascii_lower_str(value), ",") { if option.trim() == "close" { stays_open = false } }
         } else if name == "location" && location is .None {
@@ -421,30 +422,42 @@ pub fn read_length(value: str) -> u64 fails { blood_tls.Failed } {
     count
 }
 
+pub fn joined(encoding: str, value: str) -> str {
+    let value = std.text.ascii_lower_str(value)
+    if encoding == "" { value } else { "${encoding},${value}" }
+}
+
 pub fn unpack(encoding: str, move body: Vec<u8>) -> Vec<u8> fails { blood_tls.Failed } {
-    if body.len() == 0 { return body }
+    let layers: Vec<str> = Vec.new()
+    for name in std.text.split(encoding, ",") {
+        match name.trim() {
+            "" | "identity" => {}
+            "br" | "zstd" | "gzip" | "x-gzip" | "deflate" => layers.push(name.trim())
+            _ => return body
+        }
+    }
+    if layers.len() > MAX_LAYERS { fail blood_tls.Failed { why: "too many content encodings" } }
+    for i in 0..layers.len() {
+        if body.len() > 0 { body = unpack_one(layers[layers.len() - 1 - i], body)? }
+    }
+    body
+}
+
+priv fn unpack_one(encoding: str, body: [u8]) -> Vec<u8> fails { blood_tls.Failed } {
+    if encoding == "br" { return blood_tls.brotli.unpack(body, MAX_BODY)? }
     let is_zlib = body.len() > 2 && body[0] & 15 == 8 && body[1] & 32 == 0
         && (body[0].to_u64() * 256 + body[1].to_u64()) % 31 == 0
-    match encoding {
-        "" | "identity" => return body
-        "br" => return blood_tls.brotli.unpack(body, MAX_BODY)?
-        _ => {}
-    }
     try {
         match encoding {
             "zstd" => std.compress.zstd.decompress(body, MAX_BODY)?
-            "gzip" | "x-gzip" => std.compress.gzip.decompress(body, MAX_BODY)?
             "deflate" => if is_zlib {
                 std.compress.deflate.inflate_zlib(body, std.compress.deflate.Options { max_out: MAX_BODY })?
             } else {
                 std.compress.deflate.inflate_raw(body, MAX_BODY)?
             }
-            _ => fail blood_tls.Failed { why: "body in an encoding we did not offer" }
+            _ => std.compress.gzip.decompress(body, MAX_BODY)?
         }
-    } catch {
-        blood_tls.Failed { why } => fail blood_tls.Failed { why }
-        _ => fail blood_tls.Failed { why: "damaged compressed body" }
-    }
+    } catch { _ => fail blood_tls.Failed { why: "damaged compressed body" } }
 }
 
 priv fn cut(text: str, at: str) -> Option<std.text.Pair> {

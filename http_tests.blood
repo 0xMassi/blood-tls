@@ -319,3 +319,25 @@ test "http heads may end their lines with a bare line feed" {
         }
     }
 }
+
+test "http content encodings are undone in turn" {
+    let twice = blood_tls.testing.unhex("1f8b08000000000002ff93efe6600001a6ffa73dce9e3cc9ced0b64cc08c1528000082e20d6119000000")
+    let plain: [u8] = b"hello"
+    for (encoding, body, expected) in [
+        ("gzip, gzip", twice.clone(), plain.to_vec()),
+        ("gzip,identity , x-gzip,", twice.clone(), plain.to_vec()),
+        ("utf-8", plain.to_vec(), plain.to_vec()),
+        ("utf-8, gzip", twice.clone(), twice.clone()),
+        ("gzip, gzip, gzip, gzip, gzip", [], []),
+    ] {
+        assert unpack(encoding, body.clone())? == expected
+    }
+    for (encoding, body) in [("gzip, br", twice.clone()), ("gzip, gzip, gzip, gzip, gzip, gzip", twice.clone())] {
+        assert (try unpack(encoding, body.clone())).ok() == .None
+    }
+    let head = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Encoding: GZIP\r\nContent-Length: ${twice.len()}\r\n\r\n"
+    let text = std.bytes.of_str(head)
+    text.push_bytes(twice)
+    let .Some(response) = parse(text, false)? else { fail blood_tls.Failed { why: "no response" } }
+    assert response.body == plain.to_vec()
+}

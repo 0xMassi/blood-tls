@@ -542,7 +542,7 @@ priv fn Exchange.headers(mut e: Exchange, move block: Vec<u8>, flags: u8, is_las
                 if length is .Some(other) && other != count { fail blood_tls.Failed { why: "two content lengths" } }
                 length = .Some(count)
             }
-            "content-encoding" => { encoding = std.text.ascii_lower_str(value) }
+            "content-encoding" => { encoding = blood_tls.http.joined(encoding, value) }
             "location" => { if location is .None { location = .Some(value.clone()) } }
             "set-cookie" => { cookies.push(value) }
             _ => {}
