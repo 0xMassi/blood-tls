@@ -19,7 +19,7 @@ test "hpack rfc 7541 responses" {
         let headers = decoder.decode(blood_tls.testing.unhex(block))?
         assert headers[0] == Header { name: std.bytes.of_str(":status"), value: std.bytes.of_str(status) }
         assert headers[2] == Header { name: std.bytes.of_str("date"), value: std.bytes.of_str(date) }
-        assert decoder.size == size
+        assert decoder.table.size == size
     }
 }
 

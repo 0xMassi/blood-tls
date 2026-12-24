@@ -2,6 +2,8 @@ namespace blood_tls.hpack
 
 priv const MAX_TABLE: u64 = 65536
 priv const START_TABLE: u64 = 4096
+priv const ENTRY: u64 = 32
+priv const MAX_UNUSED: u64 = 4096
 priv const MAX_HEADERS: u64 = 262144
 
 priv const LENGTHS: [u8; 257] = [
@@ -60,15 +62,69 @@ priv const STATIC: [(str, str); 61] = [
     ("via", ""), ("www-authenticate", ""),
 ]
 
-@derive(Eq, bind.Pack)
+@derive(Eq)
 pub struct Header { pub name: Vec<u8>, pub value: Vec<u8> }
 
-pub fn Header.cost(h: Header) -> u64 { h.name.len() + h.value.len() + 32 }
+pub fn Header.cost(h: Header) -> u64 { cost(h.name, h.value) }
 
 @derive(bind.Pack)
-pub struct Decoder { table: Vec<Header>, gone: u64, size: u64, limit: u64 }
+struct Table { text: Vec<u8>, ends: Vec<u64>, gone: u64, size: u64 }
 
-pub fn Decoder.new() -> Decoder { Decoder { table: [], gone: 0, size: 0, limit: MAX_TABLE } }
+priv fn Table.new() -> Table { Table { text: [], ends: [], gone: 0, size: 0 } }
+
+priv fn Table.count(t: Table) -> u64 { t.ends.len() / 2 - t.gone }
+
+priv fn Table.start(t: Table, end: u64) -> u64 { if end == 0 { 0 } else { t.ends[end - 1] } }
+
+priv fn Table.name(t: Table, back: u64) -> [u8] from { t } {
+    let end = t.ends.len() - 2 - 2 * back
+    t.text[t.start(end)..t.ends[end]]
+}
+
+priv fn Table.value(t: Table, back: u64) -> [u8] from { t } {
+    let end = t.ends.len() - 1 - 2 * back
+    t.text[t.start(end)..t.ends[end]]
+}
+
+priv fn Table.find(t: Table, name: [u8], value: [u8]) -> (u64, bool) {
+    let index: u64 = 0
+    for i in 0..t.count() {
+        if t.name(i) != name { continue }
+        if t.value(i) == value { return (STATIC.len() + i + 1, true) }
+        if index == 0 { index = STATIC.len() + i + 1 }
+    }
+    (index, false)
+}
+
+priv fn Table.push(mut t: Table, name: [u8], value: [u8], limit: u64) {
+    t.text.push_bytes(name)
+    t.ends.push(t.text.len())
+    t.text.push_bytes(value)
+    t.ends.push(t.text.len())
+    t.size += cost(name, value)
+    t.evict(limit)
+}
+
+priv fn Table.evict(mut t: Table, limit: u64) {
+    while t.size > limit {
+        t.size -= t.ends[2 * t.gone + 1] - t.start(2 * t.gone) + ENTRY
+        t.gone += 1
+    }
+    let unused = t.start(2 * t.gone)
+    if unused <= MAX_UNUSED && t.gone <= t.ends.len() / 4 { return }
+    t.text.consume(unused)
+    let ends: Vec<u64> = Vec.with_capacity(t.ends.len() - 2 * t.gone)
+    for i in 2 * t.gone..t.ends.len() { ends.push(t.ends[i] - unused) }
+    t.ends = ends
+    t.gone = 0
+}
+
+priv fn cost(name: [u8], value: [u8]) -> u64 { name.len() + value.len() + ENTRY }
+
+@derive(bind.Pack)
+pub struct Decoder { table: Table, limit: u64 }
+
+pub fn Decoder.new() -> Decoder { Decoder { table: Table.new(), limit: MAX_TABLE } }
 
 pub fn Decoder.decode(mut d: Decoder, block: [u8]) -> Vec<Header> fails { blood_tls.Failed } {
     let at: u64 = 0
@@ -80,7 +136,7 @@ pub fn Decoder.decode(mut d: Decoder, block: [u8]) -> Vec<Header> fails { blood_
             let limit = read_number(block, mut at, 5)?
             if limit > MAX_TABLE || out.len() > 0 { fail malformed() }
             d.limit = limit
-            d.evict()
+            d.table.evict(limit)
             continue
         }
         let header = Header { name: [], value: [] }
@@ -91,11 +147,7 @@ pub fn Decoder.decode(mut d: Decoder, block: [u8]) -> Vec<Header> fails { blood_
             let index = read_number(block, mut at, if is_kept { 6 } else { 4 })?
             header.name = if index == 0 { read_text(block, mut at)? } else { d.entry(index)?.name }
             header.value = read_text(block, mut at)?
-            if is_kept {
-                d.size += header.cost()
-                d.table.push(header.clone())
-                d.evict()
-            }
+            if is_kept { d.table.push(header.name, header.value, d.limit) }
         }
         total += header.cost()
         if total > MAX_HEADERS { fail malformed() }
@@ -107,26 +159,13 @@ pub fn Decoder.decode(mut d: Decoder, block: [u8]) -> Vec<Header> fails { blood_
 priv fn malformed() -> blood_tls.Failed { blood_tls.Failed { why: "malformed headers" } }
 
 priv fn Decoder.entry(d: Decoder, index: u64) -> Header fails { blood_tls.Failed } {
-    if index == 0 || index > STATIC.len() + d.table.len() - d.gone { fail malformed() }
+    if index == 0 || index > STATIC.len() + d.table.count() { fail malformed() }
     if index <= STATIC.len() {
         let (name, value) = STATIC[index - 1]
         return Header { name: std.bytes.of_str(name), value: std.bytes.of_str(value) }
     }
-    d.table[d.table.len() + STATIC.len() - index].clone()
-}
-
-priv fn Decoder.evict(mut d: Decoder) {
-    while d.size > d.limit {
-        d.size -= d.table[d.gone].cost()
-        d.table[d.gone] = Header { name: [], value: [] }
-        d.gone += 1
-    }
-    if d.gone > d.table.len() / 2 {
-        d.table.reverse()
-        d.table.truncate(d.table.len() - d.gone)
-        d.table.reverse()
-        d.gone = 0
-    }
+    let back = index - STATIC.len() - 1
+    Header { name: d.table.name(back).to_vec(), value: d.table.value(back).to_vec() }
 }
 
 priv fn read_text(block: [u8], mut at: u64) -> Vec<u8> fails { blood_tls.Failed } {
@@ -183,10 +222,10 @@ fn read_number(block: [u8], mut at: u64, width: u64) -> u64 fails { blood_tls.Fa
 }
 
 @derive(bind.Pack)
-pub struct Encoder { table: Vec<Header>, size: u64, limit: u64, lowest: u64, announced: u64, is_chrome: bool }
+pub struct Encoder { table: Table, limit: u64, lowest: u64, announced: u64, is_chrome: bool }
 
 pub fn Encoder.new(is_chrome: bool = true) -> Encoder {
-    Encoder { table: [], size: 0, limit: START_TABLE, lowest: START_TABLE, announced: START_TABLE, is_chrome }
+    Encoder { table: Table.new(), limit: START_TABLE, lowest: START_TABLE, announced: START_TABLE, is_chrome }
 }
 
 pub fn Encoder.resize(mut e: Encoder, limit: u64) {
@@ -196,7 +235,7 @@ pub fn Encoder.resize(mut e: Encoder, limit: u64) {
         e.announced = 0xffffffffffffffff
     }
     e.lowest = std.num.min(e.lowest, e.limit)
-    e.evict()
+    e.table.evict(e.limit)
 }
 
 pub fn Encoder.start(mut e: Encoder, mut out: Vec<u8>) {
@@ -209,27 +248,21 @@ pub fn Encoder.start(mut e: Encoder, mut out: Vec<u8>) {
 }
 
 pub fn Encoder.encode(mut e: Encoder, name: str, value: str, mut out: Vec<u8>) {
-    let index: u64 = 0
+    let (index, is_same) = e.table.find(name, value)
+    if is_same {
+        write_number(0x80, 7, index, mut out)
+        return
+    }
     for i in 0..STATIC.len() {
         if STATIC[i].0 != name { continue }
         if STATIC[i].1 == value {
             write_number(0x80, 7, i + 1, mut out)
             return
         }
-        if index == 0 { index = i + 1 }
-    }
-    let entry = Header { name: std.bytes.of_str(name), value: std.bytes.of_str(value) }
-    for i in 0..e.table.len() {
-        let known = e.table[e.table.len() - 1 - i]
-        if known.name != entry.name { continue }
-        if known.value == entry.value {
-            write_number(0x80, 7, STATIC.len() + i + 1, mut out)
-            return
-        }
-        if index == 0 { index = STATIC.len() + i + 1 }
+        if index == 0 || index > STATIC.len() { index = i + 1 }
     }
     let is_secret = !e.is_chrome && name == "cookie"
-    let is_kept = !is_secret && (e.is_chrome || name != "content-length") && (e.is_chrome || entry.cost() <= e.limit) && (!name.starts_with(":") || name == ":authority")
+    let is_kept = !is_secret && (e.is_chrome || name != "content-length") && (e.is_chrome || cost(name, value) <= e.limit) && (!name.starts_with(":") || name == ":authority")
     if is_kept {
         write_number(0x40, 6, index, mut out)
     } else {
@@ -237,18 +270,7 @@ pub fn Encoder.encode(mut e: Encoder, name: str, value: str, mut out: Vec<u8>) {
     }
     if index == 0 { write_text(name, mut out) }
     write_text(value, mut out)
-    if is_kept {
-        e.size += entry.cost()
-        e.table.push(entry)
-        e.evict()
-    }
-}
-
-priv fn Encoder.evict(mut e: Encoder) {
-    while e.size > e.limit {
-        let .Some(oldest) = e.table.try_remove(0) else { return }
-        e.size -= oldest.cost()
-    }
+    if is_kept { e.table.push(name, value, e.limit) }
 }
 
 priv fn write_text(text: [u8], mut out: Vec<u8>) {

@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 BREAKS = [
-    ("hpack", "hpack.blood", "    e.lowest = std.num.min(e.lowest, e.limit)\n    e.evict()", "    e.lowest = std.num.min(e.lowest, e.limit)"),
+    ("hpack", "hpack.blood", "    e.lowest = std.num.min(e.lowest, e.limit)\n    e.table.evict(e.limit)", "    e.lowest = std.num.min(e.lowest, e.limit)"),
     ("certificate", "x509.blood", "    child.signed.is_by(child.bytes, c.key.of(c.bytes))", "    true"),
     ("evidence", "revocation.blood", "if !signed.is_by(src, link.key) && !is_by_delegate(signed, parts, src, link, now)? {", "if false {"),
     ("messages", "reader.blood", "    if count > r.left() { fail blood_tls.Failed { why: \"truncated message\" } }\n", ""),
