@@ -107,31 +107,7 @@ pub fn invert(value: [u64; 4]) -> [u64; 4] {
     let (d, e): ([u64; 4], [u64; 4]) = ([0; 4], SHRUNK)
     let zeta: i64 = -1
     for _ in 0..10 {
-        let (x, y) = (f[0].to_i64(), g[0].to_i64())
-        let (u, v, q, r): (i64, i64, i64, i64) = (1, 0, 0, 1)
-        for _ in 0..3 {
-            let (m, n) = ((x & 0xfffff) - (1i64 << 41), (y & 0xfffff) - (1i64 << 62))
-            let ahead = n << 1
-            for _ in 0..20 {
-                let odd = (ahead << 62) >> 63
-                n = ahead >> 1
-                let down = zeta >> 63
-                let swap = down & odd
-                ahead = n + (((m ^ down) - down) & odd)
-                m ^= (m ^ n) & swap
-                zeta = (zeta ^ swap) - 1
-            }
-            n = ahead >> 1
-            let (a, b, c, d) = (middle(m), upper(m), middle(n), upper(n))
-            let (x2, u2, v2) = ((a * x + b * y) >> 20, a * u + b * q, a * v + b * r)
-            y = (c * x + d * y) >> 20
-            q = c * u + d * q
-            r = c * v + d * r
-            x = x2
-            u = u2
-            v = v2
-        }
-        let (u, v, q, r) = (u.to_u64(), v.to_u64(), q.to_u64(), r.to_u64())
+        let (u, v, q, r) = divide(f[0], g[0], mut zeta)
         let (h, k) = (shrink(f, g, u, v), blend(d, e, u, v))
         g = shrink(f, g, q, r)
         e = blend(d, e, q, r)
@@ -139,6 +115,36 @@ pub fn invert(value: [u64; 4]) -> [u64; 4] {
         d = k
     }
     pick(sign(f[3]), subtract([0; 4], d), d)
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn divide(f: u64, g: u64, mut zeta: i64) -> (u64, u64, u64, u64) {
+    let (x, y) = (f.to_i64(), g.to_i64())
+    let (u, v, q, r): (i64, i64, i64, i64) = (1, 0, 0, 1)
+    for _ in 0..3 {
+        let (m, n) = ((x & 0xfffff) - (1i64 << 41), (y & 0xfffff) - (1i64 << 62))
+        let ahead = n << 1
+        for _ in 0..20 {
+            let odd = (ahead << 62) >> 63
+            n = ahead >> 1
+            let down = zeta >> 63
+            let swap = down & odd
+            ahead = n + (((m ^ down) - down) & odd)
+            m ^= (m ^ n) & swap
+            zeta = (zeta ^ swap) - 1
+        }
+        n = ahead >> 1
+        let (a, b, c, d) = (middle(m), upper(m), middle(n), upper(n))
+        let (x2, u2, v2) = ((a * x + b * y) >> 20, a * u + b * q, a * v + b * r)
+        y = (c * x + d * y) >> 20
+        q = c * u + d * q
+        r = c * v + d * r
+        x = x2
+        u = u2
+        v = v2
+    }
+    (u.to_u64(), v.to_u64(), q.to_u64(), r.to_u64())
 }
 
 @inline(always)
