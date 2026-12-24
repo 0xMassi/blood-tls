@@ -511,7 +511,15 @@ priv fn apply(mut out: Extensions, src: [u8], extension: Extension) fails { bloo
     der.finish()?
 }
 
-pub fn address(host: str) -> Option<std.sys.Ipv4Addr> { (try std.sys.Ipv4Addr.parse(host)).ok() }
+pub fn address(host: str) -> Option<Vec<u8>> {
+    try {
+        if host.starts_with("[") && host.ends_with("]") {
+            .Some(std.sys.Ipv6Addr.parse(std.text.from_utf8_lossy(host[1..host.len() - 1]))?.octets().to_vec())
+        } else {
+            .Some(std.sys.Ipv4Addr.parse(host)?.octets().to_vec())
+        }
+    } catch { _ => .None }
+}
 
 priv fn covers(leaf: Certificate, host: str) -> bool {
     let .Some(names) = leaf.extensions.names else { return false }
@@ -527,7 +535,7 @@ priv fn covers(leaf: Certificate, host: str) -> bool {
         let name = try { der.next(leaf.bytes)? } catch { blood_tls.der.Malformed {} => return false }
         let own = name.content.of(leaf.bytes)
         if name.tag == DNS_NAME && !is_number && matches(own, host) { is_covered = true }
-        if name.tag == ADDRESS && address is .Some(wanted) && own == wanted.octets() { is_covered = true }
+        if name.tag == ADDRESS && address is .Some(wanted) && own == wanted { is_covered = true }
     }
     is_covered
 }

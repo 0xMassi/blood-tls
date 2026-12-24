@@ -47,18 +47,19 @@ make_dated() {
 }
 
 try() {
-  local title=$1 wanted=$2 leaf=$3 chain=$4 staple=${5:-} output extra=()
+  local title=$1 wanted=$2 leaf=$3 chain=$4 staple=${5:-} output at=127.0.0.1 extra=()
   port=$((port + 1))
+  [ "${host-}" != "[::1]" ] || at=::1
   if [ -n "$chain" ]; then
     cat $chain > "$port.chain"
     extra+=(-cert_chain "$port.chain")
   fi
   [ -z "$staple" ] || extra+=(-status_file "$staple")
-  openssl s_server -accept "127.0.0.1:$port" $version -WWW -quiet -key "$leaf.key" -cert "$leaf.pem" \
+  openssl s_server -accept "[$at]:$port" $version -WWW -quiet -key "$leaf.key" -cert "$leaf.pem" \
     -cipher DEFAULT@SECLEVEL=0 ${extra[@]+"${extra[@]}"} ${options[@]+"${options[@]}"} > "$port.log" 2>&1 &
   servers+=($!)
   disown
-  until (exec 3<> "/dev/tcp/127.0.0.1/$port") 2>/dev/null; do
+  until (exec 3<> "/dev/tcp/$at/$port") 2>/dev/null; do
     kill -0 $! 2>/dev/null || { echo "BROKEN   $title: $(head -1 "$port.log")"; failures=$((failures + 1)); return; }
   done
   output=$(SSL_CERT_FILE=root.pem "$client" "https://${host-localhost}:$port/page" 2>&1 || true)
@@ -96,6 +97,7 @@ make_dated future middle "$site" 20400101000000Z 20410101000000Z
 make elsewhere middle P-256 "${site/localhost/example.com}" -days 5
 make addressed middle P-256 "${site/DNS:localhost/IP:127.0.0.1}" -days 5
 make addressed_else middle P-256 "${site/DNS:localhost/IP:127.0.0.2}" -days 5
+make addressed_long middle P-256 "${site/DNS:localhost/IP:::1}" -days 5
 make misaddressed middle P-256 "${site/localhost/127.0.0.1}" -days 5
 make nameless middle P-256 "${site%subject*}" -days 5
 make client_only middle P-256 "${site/serverAuth/clientAuth}" -days 5
@@ -180,6 +182,8 @@ try "not valid yet" "not valid yet" future middle.pem
 try "another site's name" "for another site" elsewhere middle.pem
 host=127.0.0.1 try "address" ,200 addressed middle.pem
 host=127.0.0.1 try "another address" "for another site" addressed_else middle.pem
+host=[::1] try "IPv6 address" ,200 addressed_long middle.pem
+host=[::1] try "another IPv6 address" "for another site" addressed middle.pem
 host=127.0.0.1 try "address written as a name" "for another site" misaddressed middle.pem
 host=127.0.0.1 try "name only, visited by address" "for another site" p256 middle.pem
 host=localhost. try "name with a dot at the end" ,200 p256 middle.pem

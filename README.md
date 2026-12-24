@@ -25,7 +25,7 @@ runs the 199 tests, which use published vectors for the cryptography, scripted s
 
     ./test_servers.sh ./blood-tls
 
-runs 114 more cases against real OpenSSL servers: TLS 1.2 and 1.3, bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 114.
+runs 116 more cases against real OpenSSL servers: TLS 1.2 and 1.3, bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 116.
 
     git clone https://github.com/C2SP/wycheproof WYCHEPROOF_FOLDER
     reliability/wycheproof.py WYCHEPROOF_FOLDER
@@ -95,6 +95,7 @@ As a library it checks revocation only when the server staples the answer. The c
 - TLS 1.2 with the same three ciphers over X25519, P-256 and P-384
 - Servers that ask for a client certificate, which get an empty answer as Chrome gives
 - Plain `http://`, with `Secure` cookies held back
+- Addresses in place of names, IPv4 and IPv6, as in `https://[::1]:8443/`
 - Certificate chains up to a trusted root: signatures, dates, usage and the site's name
 - Revocation, for every certificate below the root: the answer the server staples, then the authority's list, then a question to its OCSP responder. If none of them settles it, the connection fails, unless the certificate names no source and lives a week or less.
 - Certificate Transparency: a certificate from a public authority must be in enough public logs, by Chrome's rules. That takes about 0.08 ms with two proofs and 0.12 with three, after the handshake and before the request. The command line always asks for it, in the library it is a flag. The list of logs is built in, dated 2026-12-23. Run `./update_logs.py` and build again at least every 70 days: after that the check is off, as in Chrome. The command line says so, the library does not.
@@ -115,7 +116,6 @@ Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers and hashes c
 - Connections kept open between two runs of the command. Only the library keeps them.
 - Profiles other than Chrome and Safari.
 - Authorities limited to something other than host names, such as an organisation, which it refuses rather than checks.
-- `https://` to an IPv6 address, which fails at the certificate.
 
     blood build blood_tls.timing.main --lto thin -o timing && ./timing
 
