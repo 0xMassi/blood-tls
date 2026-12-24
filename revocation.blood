@@ -10,7 +10,7 @@ priv const REFRESH: u64 = 3600
 @derive(Copy, Eq, Show)
 pub enum Status { Good, Revoked }
 
-pub fn check(links: Vec<blood_tls.x509.Link>, staple: Option<Vec<u8>>, now: i64) needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { blood_tls.Failed } {
+pub fn check(links: Vec<blood_tls.x509.Link>, staple: Option<Vec<u8>>, now: i64) needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, blood_tls.tls.Readiness, std.sys.Clock } fails { blood_tls.Failed } {
     for i in 0..links.len() {
         let ours: Option<Vec<u8>> = if i + 1 == links.len() { staple.clone() } else { .None }
         if status(links[i], ours, now)? == .Good { continue }
@@ -26,7 +26,7 @@ pub fn check_staple(links: Vec<blood_tls.x509.Link>, staple: Option<Vec<u8>>, no
     if status == .Revoked { fail blood_tls.Failed { why: "certificate was revoked" } }
 }
 
-priv fn status(link: blood_tls.x509.Link, staple: Option<Vec<u8>>, now: i64) -> Status needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { blood_tls.Failed } {
+priv fn status(link: blood_tls.x509.Link, staple: Option<Vec<u8>>, now: i64) -> Status needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, blood_tls.tls.Readiness, std.sys.Clock } fails { blood_tls.Failed } {
     let failure = "no source named"
     if staple is .Some(answer) {
         return try { judge(answer, true, link, now)? } catch {
@@ -39,7 +39,7 @@ priv fn status(link: blood_tls.x509.Link, staple: Option<Vec<u8>>, now: i64) -> 
     ask(link, now, failure)?
 }
 
-priv fn ask(link: blood_tls.x509.Link, now: i64, earlier: str) -> Status needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { blood_tls.Failed } {
+priv fn ask(link: blood_tls.x509.Link, now: i64, earlier: str) -> Status needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, blood_tls.tls.Readiness, std.sys.Clock } fails { blood_tls.Failed } {
     let failure = earlier.clone()
     for url in link.lists {
         return try { obtain(url, .None, link, now)? } catch {
@@ -61,7 +61,7 @@ priv fn ask(link: blood_tls.x509.Link, now: i64, earlier: str) -> Status needs {
     fail blood_tls.Failed { why: "cannot tell if it was revoked: ${failure}" }
 }
 
-priv fn obtain(url: str, question: Option<Vec<u8>>, link: blood_tls.x509.Link, now: i64) -> Status needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { blood_tls.Failed } {
+priv fn obtain(url: str, question: Option<Vec<u8>>, link: blood_tls.x509.Link, now: i64) -> Status needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, blood_tls.tls.Readiness, std.sys.Clock } fails { blood_tls.Failed } {
     let is_answer = question.is_some()
     let folder: Option<str> = if std.sys.Env.var("HOME") is .Some(home) { .Some("${home}/.cache/blood-tls") } else { .None }
     let name = file_name(url, question)

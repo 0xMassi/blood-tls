@@ -188,7 +188,7 @@ pub fn dial(addresses: Vec<std.sys.SocketAddr>) -> std.os.Fd needs { std.sys.Net
     fail blood_tls.Failed { why: "connect: ${why}" }
 }
 
-pub fn download(url: str, question: Option<Vec<u8>>) -> Vec<u8> needs { std.sys.Net, std.sys.Dns, std.sys.Poll } fails { blood_tls.Failed } {
+pub fn download(url: str, question: Option<Vec<u8>>) -> Vec<u8> needs { std.sys.Net, std.sys.Dns, blood_tls.tls.Readiness } fails { blood_tls.Failed } {
     let target = split_url(url)?
     if target.is_secure { fail blood_tls.Failed { why: "not a plain http:// URL" } }
     let fd = dial(resolve(target)?)?

@@ -25,15 +25,13 @@ priv layer Timed(end: u64): std.sys.Net needs { std.sys.Net, std.sys.Clock } {
     ..
 }
 
-priv layer TimedPoll(end: u64): std.sys.Poll needs { std.sys.Poll, std.sys.Clock } {
-    fn wait(mut poller: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, timeout: Option<u64>) -> u64 fails { std.sys.IoError } {
-        let most = left(end)?
-        std.sys.Poll.wait(mut poller, mut events, .Some(std.num.min(most, timeout ?? most)))?
+priv layer TimedWait(end: u64): blood_tls.tls.Readiness needs { blood_tls.tls.Readiness, std.sys.Clock } {
+    fn wait(fd: std.os.Fd, patience: u64) -> bool fails { std.sys.IoError } {
+        blood_tls.tls.Readiness.wait(fd, std.num.min(left(end)?, patience))?
     }
-    ..
 }
 
-priv layer Printer: blood_tls.trip.Guide needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } {
+priv layer Printer: blood_tls.trip.Guide needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, blood_tls.tls.Readiness, std.sys.Clock } {
     fn check(links: Vec<blood_tls.x509.Link>, staple: Option<Vec<u8>>) fails { Failed } {
         blood_tls.revocation.check(links, staple, blood_tls.roots.now())?
     }
@@ -48,7 +46,7 @@ priv layer Printer: blood_tls.trip.Guide needs { std.sys.Stdio, std.sys.Fs, std.
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.os.Libc, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
     let args = std.os.args()
     let browser: blood_tls.hello.Browser = .Chrome
     let total = TOTAL
@@ -87,7 +85,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
     }
     let end = std.sys.Clock.now() + total * SECOND
     while trip.hops < MAX_HOPS {
-        let arrived = try { provide { Timed(end), TimedPoll(end) } { travel(mut trip)? } } catch {
+        let arrived = try { provide { blood_tls.tls.Polled, Timed(end), TimedWait(end) } { travel(mut trip)? } } catch {
             blood_tls.Failed { why } => {
                 std.sys.Stdio.write_out("${trip.url},,,,,,,000\n")?
                 std.sys.Stdio.eprintln("${trip.url}: ${why}")
@@ -103,7 +101,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
     1
 }
 
-priv fn travel(mut trip: blood_tls.trip.Trip) -> Option<blood_tls.http.Response> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Failed } {
+priv fn travel(mut trip: blood_tls.trip.Trip) -> Option<blood_tls.http.Response> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, blood_tls.tls.Readiness, std.sys.Clock, std.sys.Random } fails { Failed } {
     let target = blood_tls.http.split_url(trip.url)?
     let steps: Vec<u64> = [std.sys.Clock.now()]
     let addresses = blood_tls.http.resolve(target)?

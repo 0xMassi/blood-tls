@@ -21,7 +21,7 @@ pub service blood_tls.tls.Wire {
 
 pub enum Record { Quiet, Closed, Data }
 
-pub layer blood_tls.tls.Socket(fd: std.os.Fd, patience: u64): Wire needs { std.sys.Net, std.sys.Poll } {
+pub layer blood_tls.tls.Socket(fd: std.os.Fd, patience: u64): Wire needs { std.sys.Net, Readiness } {
     fn send(bytes: [u8]) fails { blood_tls.Failed } {
         try { std.sys.Net.send(fd, bytes)? } catch {
             std.sys.IoError { kind, .. } => fail blood_tls.Failed { why: "send: ${kind}" }
@@ -30,7 +30,7 @@ pub layer blood_tls.tls.Socket(fd: std.os.Fd, patience: u64): Wire needs { std.s
 
     fn receive(_from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
         try {
-            if !wait(fd, patience)? { fail blood_tls.Failed { why: "receive: TimedOut" } }
+            if !Readiness.wait(fd, patience)? { fail blood_tls.Failed { why: "receive: TimedOut" } }
             std.sys.Net.recv_upto(fd, mut into, 17408)?
         } catch {
             std.sys.IoError { kind, .. } => fail blood_tls.Failed { why: "receive: ${kind}" }
@@ -39,19 +39,25 @@ pub layer blood_tls.tls.Socket(fd: std.os.Fd, patience: u64): Wire needs { std.s
     }
 
     fn is_ready(_from: u64, patience: u64) -> bool fails { blood_tls.Failed } {
-        try { wait(fd, patience)? } catch {
+        try { Readiness.wait(fd, patience)? } catch {
             std.sys.IoError { kind, .. } => fail blood_tls.Failed { why: "receive: ${kind}" }
         }
     }
 }
 
-priv fn wait(fd: std.os.Fd, patience: u64) -> bool needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    if std.sys.Net.readable(fd)? > 0 { return true }
-    let poller = std.sys.Poll.open()?
-    defer std.sys.Poll.close(mut poller) ?? ()
-    std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
-    let events: Vec<std.sys.PollEvent> = Vec.new()
-    std.sys.Poll.wait(mut poller, mut events, .Some(patience))? > 0
+pub service blood_tls.tls.Readiness {
+    fn wait(fd: std.os.Fd, patience: u64) -> bool fails { std.sys.IoError }
+}
+
+pub layer blood_tls.tls.Polled: Readiness needs { std.sys.Net, std.os.Libc } {
+    fn wait(fd: std.os.Fd, patience: u64) -> bool fails { std.sys.IoError } {
+        if std.sys.Net.readable(fd)? > 0 { return true }
+        loop {
+            let count = std.os.term_poll(fd.borrow().raw_fd(), std.os.POLLIN, ((patience + 999999) / 1000000).to_i32())
+            if count >= 0 { return count > 0 }
+            if count != -std.os.EINTR { fail std.sys.io_of(-count, "") }
+        }
+    }
 }
 
 @derive(Copy, Eq, bind.Pack)
