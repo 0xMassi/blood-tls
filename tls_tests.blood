@@ -281,7 +281,7 @@ priv fn updated(request: u8, count: u64) -> Option<Vec<u8>> {
     provide { Expecting(input, answers, request.to_u64()) } {
         try {
             let out: Vec<u8> = Vec.new()
-            if !tls.read(mut out)? || out != std.bytes.of_str("hello") || tls.updates != 0 { return .None }
+            if !tls.read(mut out)? || out != std.bytes.of_str("hello") || tls.idle != 0 { return .None }
             let sent: Vec<u8> = Vec.new()
             tls.seal(DATA, "again", mut sent)?
             .Some(sent)
@@ -295,8 +295,38 @@ test "tls key updates move the keys" {
     let same = blood_tls.keys.Keys.new(suite, ours)
     let expected = sealed(mut same, DATA, "again")
     assert updated(0, 1) == .Some(expected.clone())
-    assert updated(0, MAX_UPDATES) == .Some(expected)
-    assert updated(0, MAX_UPDATES + 1) is .None
+    assert updated(0, MAX_IDLE) == .Some(expected)
+    assert updated(0, MAX_IDLE + 1) is .None
     let next = blood_tls.keys.Keys.new(suite, blood_tls.keys.derive(.Sha256, ours, "traffic upd", []))
     assert updated(1, 1) == .Some(sealed(mut next, DATA, "again"))
+}
+
+priv fn arrives(kind: u8, content: [u8], count: u64) -> bool {
+    let secret = blood_tls.testing.repeated(2, 32)
+    let theirs = blood_tls.keys.Keys.new(.Aes128Gcm, secret)
+    let input: Vec<u8> = Vec.new()
+    for _ in 0..2 {
+        for _ in 0..count { input.push_bytes(sealed(mut theirs, kind, content)) }
+        input.push_bytes(sealed(mut theirs, DATA, "hello"))
+    }
+    let tls = Tls.new()
+    tls.version = .New
+    tls.reading = .Some(blood_tls.keys.Keys.new(.Aes128Gcm, secret))
+    provide { Expecting(input, [], 0) } {
+        try {
+            let out: Vec<u8> = Vec.new()
+            while out.len() < 10 {
+                if !tls.read(mut out)? { return false }
+            }
+            out == std.bytes.of_str("hellohello")
+        } catch { blood_tls.Failed { .. } => false }
+    }
+}
+
+test "tls records without data end the connection when they do not stop" {
+    let ticket: [u8] = [4, 0, 0, 14, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 7, 0, 0]
+    assert arrives(DATA, [], MAX_IDLE)
+    assert !arrives(DATA, [], MAX_IDLE + 1)
+    assert arrives(HANDSHAKE, ticket, MAX_IDLE)
+    assert !arrives(HANDSHAKE, ticket, MAX_IDLE + 1)
 }

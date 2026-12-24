@@ -10,7 +10,7 @@ priv const SETTINGS: u64 = 0x44cd
 priv const MAX_TICKETS: u64 = 8
 priv const MAX_LIFE: u64 = 604800
 priv const MAX_WARNINGS: u64 = 4
-priv const MAX_UPDATES: u64 = 32
+priv const MAX_IDLE: u64 = 32
 priv const MAX_CHANGES: u64 = 32
 
 pub service blood_tls.tls.Wire {
@@ -65,7 +65,7 @@ pub struct Tls {
     writing: Option<blood_tls.keys.Keys>,
     read_secret: Vec<u8>,
     write_secret: Vec<u8>,
-    updates: u64,
+    idle: u64,
     changes: u64,
     pending: Vec<u8>,
     input: std.bytes.Bytes,
@@ -87,7 +87,7 @@ fn Tls.new() -> Tls {
         writing: .None,
         read_secret: [],
         write_secret: [],
-        updates: 0,
+        idle: 0,
         changes: 0,
         pending: [],
         input: std.bytes.Bytes.new(),
@@ -259,9 +259,10 @@ pub fn Tls.read_record(mut t: Tls, mut into: Vec<u8>) -> Record needs { Wire } f
     }
     let start = into.len()
     let kind = t.receive(mut into)?
+    t.idle = if kind == DATA && into.len() > start { 0 } else { t.idle + 1 }
+    if t.idle > MAX_IDLE { fail blood_tls.Failed { why: "too many records without data" } }
     if kind == DATA {
         if t.pending.len() > 0 { fail blood_tls.Failed { why: "data inside a handshake message" } }
-        if into.len() > start { t.updates = 0 }
         return .Data
     }
     let content = into[start..into.len()].to_vec()
@@ -288,8 +289,6 @@ pub fn Tls.read_record(mut t: Tls, mut into: Vec<u8>) -> Record needs { Wire } f
 priv fn Tls.update_keys(mut t: Tls, message: [u8]) needs { Wire } fails { blood_tls.Failed } {
     t.at_record_boundary()?
     if message.len() != 5 || message[4] > 1 { fail blood_tls.Failed { why: "malformed key update" } }
-    if t.updates == MAX_UPDATES { fail blood_tls.Failed { why: "too many key updates" } }
-    t.updates += 1
     renew(mut t.reading, t.hash, mut t.read_secret)
     if message[4] == 0 { return }
     let answer: Vec<u8> = Vec.new()
