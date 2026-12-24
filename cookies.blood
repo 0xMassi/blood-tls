@@ -60,9 +60,8 @@ pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64, is_secure
     for i in 0..j.cookies.len() {
         let old = j.cookies[i]
         if old.name == cookie.name && old.domain == cookie.domain && old.path == cookie.path {
-            if old.is_secure && !is_secure { return }
-            let _ = j.cookies.try_remove(i)
-            break
+            if is_expired { let _ = j.cookies.try_remove(i) } else { j.cookies[i] = cookie }
+            return
         }
     }
     if !is_expired && j.cookies.len() < MAX_COOKIES { j.cookies.push(cookie) }

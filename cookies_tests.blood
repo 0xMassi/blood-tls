@@ -23,6 +23,10 @@ test "cookies go back where they belong" {
     }
     keep(mut jar, "own=new")
     assert jar.header("www.shop.com", "/a") == "own=new; all=2"
+    jar.keep("late=1", "www.shop.com", "/a/", NOW)
+    keep(mut jar, "own=newer")
+    assert jar.header("www.shop.com", "/a") == "own=newer; late=1; all=2"
+    keep(mut jar, "late=; Max-Age=0")
     keep(mut jar, "own=; expires=Thu, 01 Jan 1970 00:00:00 GMT")
     keep(mut jar, "all=x; Max-Age=0; Domain=shop.com; Path=/")
     assert jar.header("www.shop.com", "/a") == ""
