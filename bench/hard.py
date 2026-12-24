@@ -8,6 +8,7 @@ import html
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,7 @@ parser.add_argument("--who", required=True, help="name for the log of visits")
 parser.add_argument("--only", nargs="*", default=[], metavar="HOST")
 parser.add_argument("--skip", nargs="*", default=[], metavar="HOST")
 parser.add_argument("--profile", choices=PROFILES, help="one profile instead of both")
+parser.add_argument("--client", type=pathlib.Path, help="another program with the same arguments instead of this one")
 parser.add_argument("--log", type=pathlib.Path, default=pathlib.Path.home() / ".cache/blood-tls/hard-visits.csv")
 arguments = parser.parse_args()
 
@@ -83,7 +85,10 @@ if not urls:
 arguments.bodies.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor(8) as pool:
     work = pathlib.Path(folder)
-    subprocess.run(["blood", "build", "-o", work / "client"], check=True, capture_output=True, cwd=here.parent)
+    if arguments.client:
+        shutil.copy(arguments.client, work / "client")
+    else:
+        subprocess.run(["blood", "build", "-o", work / "client"], check=True, capture_output=True, cwd=here.parent)
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow(["url", "profile", "code", "bytes", "text", "title", "marks", "error"])
     for rows in pool.map(visit, urls, [work] * len(urls)):
