@@ -8,12 +8,12 @@ import sys
 import tempfile
 
 BREAKS = [
-    ("hpack", "hpack.blood", "    e.lowest = std.num.min(e.lowest, limit)\n    e.evict()", "    e.lowest = std.num.min(e.lowest, limit)"),
+    ("hpack", "hpack.blood", "    e.lowest = std.num.min(e.lowest, e.limit)\n    e.evict()", "    e.lowest = std.num.min(e.lowest, e.limit)"),
     ("certificate", "x509.blood", "    child.signed.is_by(child.bytes, c.key.of(c.bytes))", "    true"),
     ("evidence", "revocation.blood", "if !signed.is_by(src, link.key) && !is_by_delegate(signed, parts, src, link, now)? {", "if false {"),
     ("messages", "reader.blood", "    if count > r.left() { fail blood_tls.Failed { why: \"truncated message\" } }\n", ""),
     ("proof", "tls.blood", "if !is_signed(key, scheme, signed, signature, false) {", "if false {"),
-    ("records", "tls.blood", "                fail blood_tls.Failed { why: \"record fails authentication\" }\n            }\n            kind = 0", "                t.input.consume(end)\n                continue\n            }\n            kind = 0"),
+    ("records", "tls.blood", "                fail blood_tls.Failed { why: \"record fails authentication\" }\n            }\n            if", "                t.input.consume(end)\n                continue\n            }\n            if"),
     ("cut records", "tls.blood", "    while t.input.len() < count { t.fill()? }", "    if t.input.len() < count { t.fill()? }"),
     ("head", "http.blood", "            is_whole = n.body.len() >= count", "            is_whole = is_closed || n.body.len() >= count"),
     ("cut head", "http.blood", "    n.searched = std.num.max(from, size - std.num.min(size, wanted.len() - 1))", "    n.searched = size"),
@@ -28,7 +28,7 @@ SERVED = [
     ("ACCEPTS", "wrong Finished", "tls.blood", "        fail blood_tls.Failed { why: \"wrong server Finished\" }\n", ""),
     ("ACCEPTS", "downgrade mark", "tls12.blood", "{ fail blood_tls.Failed { why: \"someone forced the server down to TLS 1.2\" } }", "{}"),
     ("WRONG PAGE", "1 KB chunks", "http.blood", "        n.left -= count\n", "        n.left -= count\n        if n.left == 0 && n.body.len() > 0 { n.body[0] = 0 }\n"),
-    ("refuses", "honest page$", "tls.blood", "            if t.version != .Old { continue }", "            if t.version != .Old { fail blood_tls.Failed { why: \"broken\" } }"),
+    ("refuses", "honest page$", "tls.blood", "priv const MAX_CHANGES: u64 = 32", "priv const MAX_CHANGES: u64 = 0"),
     ("CRASHES", "endless handshake message", "tls.blood", "    if length > MAX_MESSAGE { fail blood_tls.Failed { why: \"handshake message too long\" } }", "    assert length <= MAX_MESSAGE"),
     ("MEMORY", "small br body", "http.blood", "blood_tls.brotli.unpack(body, MAX_BODY)?", "blood_tls.brotli.unpack(body, 6 * MAX_BODY)?"),
     ("HANGS", "endless settings", "http2.blood", "    if e.received > 2 * blood_tls.http.MAX_BODY { fail blood_tls.Failed { why: \"response too long\" } }\n", ""),
