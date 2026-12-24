@@ -427,8 +427,8 @@ fn read_roots(path: &str) -> Arc<Vec<u8>> {
 }
 
 fn main() {
-    let debian = "/etc/ssl/certs/ca-certificates.crt";
-    let system = if std::fs::exists(debian).unwrap_or(false) { debian } else { "/etc/ssl/cert.pem" };
+    let known = ["/etc/ssl/certs/ca-certificates.crt", "/opt/homebrew/etc/ca-certificates/cert.pem", "/etc/ssl/cert.pem"];
+    let system = known.into_iter().find(|path| std::fs::exists(path).unwrap_or(false)).expect("a file of trusted authorities");
     let roots = read_roots(&std::env::var("SSL_CERT_FILE").unwrap_or(system.into()));
     let mut options = Options { limit: 20, method: "GET".into(), total: Duration::from_secs(40), idle: Duration::MAX, hurry: 1, roots, ..Options::default() };
     let mut threads = THREADS;
