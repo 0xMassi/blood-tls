@@ -128,6 +128,27 @@ static void fetch(int is_quiet) {
     free(reply.bytes);
 }
 
+static void serve(void) {
+    struct addrinfo hints = {}, *addresses;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, port, &hints, &addresses) != 0) fail("DNS");
+    char asked[8];
+    while (fgets(asked, sizeof asked, stdin)) {
+        int connection = dial(addresses);
+        double start = now();
+        SSL *ssl = SSL_new(context);
+        if (!ssl || SSL_set_tlsext_host_name(ssl, host) != 1 || SSL_set1_host(ssl, host) != 1) fail("setup");
+        SSL_set_fd(ssl, connection);
+        if (SSL_connect(ssl) != 1) fail("handshake");
+        double taken = now() - start;
+        SSL_free(ssl);
+        close(connection);
+        printf("%.0f\n", taken * 1e6);
+        fflush(stdout);
+    }
+    freeaddrinfo(addresses);
+}
+
 static void *work(void *unused) {
     for (int i = 0; i < times; i++) fetch(1);
     return unused;
@@ -148,16 +169,17 @@ static void split(void) {
 }
 
 int main(int count, char **arguments) {
-    int threads = 0, i = 1;
+    int threads = 0, serves = 0, i = 1;
     const char *groups = "X25519MLKEM768:X25519";
     for (; i < count && arguments[i][0] == '-'; i++) {
         if (strcmp(arguments[i], "--x25519") == 0) groups = "X25519";
         if (strcmp(arguments[i], "--resume") == 0) resumes = 1;
+        if (strcmp(arguments[i], "--serve") == 0) serves = 1;
         if (strcmp(arguments[i], "--threads") == 0 && i + 1 < count) threads = atoi(arguments[++i]);
         if (strcmp(arguments[i], "--times") == 0 && i + 1 < count) times = atoi(arguments[++i]);
     }
     if (i >= count) {
-        fprintf(stderr, "usage: client [--x25519] [--resume] [--times N] [--threads N] URL [FILE]\n");
+        fprintf(stderr, "usage: client [--x25519] [--resume] [--serve] [--times N] [--threads N] URL [FILE]\n");
         return 2;
     }
     url = arguments[i];
@@ -175,6 +197,10 @@ int main(int count, char **arguments) {
             SSL_CTX_set_session_cache_mode(context, SSL_SESS_CACHE_CLIENT | SSL_SESS_CACHE_NO_INTERNAL);
             SSL_CTX_sess_set_new_cb(context, keep);
         }
+    }
+    if (serves) {
+        serve();
+        return 0;
     }
     if (threads == 0) {
         for (int turn = 0; turn < times; turn++) fetch(0);

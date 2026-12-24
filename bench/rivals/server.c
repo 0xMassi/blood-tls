@@ -12,8 +12,11 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-enum { PORTS = 4, FAMILIES = 2, SMALL = 1024, LARGE = 32 << 20 };
-static const char *SUITES[PORTS] = {"TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256", NULL};
+enum { PORTS = 7, FAMILIES = 2, SMALL = 1024, LARGE = 32 << 20 };
+static const char *SUITES[PORTS] = {"TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256", NULL,
+                                    "TLS_AES_128_GCM_SHA256", "TLS_AES_128_GCM_SHA256", "TLS_AES_128_GCM_SHA256"};
+static const char *GROUPS[PORTS] = {"X25519MLKEM768:X25519", "X25519MLKEM768:X25519", "X25519MLKEM768:X25519", NULL, "X25519", "X25519MLKEM768:X25519", "X25519MLKEM768:X25519"};
+static const char *CHAINS[PORTS] = {"p256", "p256", "p256", NULL, "p256", "rsa", "p384"};
 static char *body;
 
 struct Door {
@@ -110,11 +113,14 @@ static void *welcome(void *argument) {
     }
 }
 
-static SSL_CTX *context(const char *suite, const char *certificate, const char *key) {
+static SSL_CTX *context(int port) {
+    char certificate[32], key[32];
+    snprintf(certificate, sizeof certificate, "%s-chain.pem", CHAINS[port]);
+    snprintf(key, sizeof key, "%s-site.key", CHAINS[port]);
     SSL_CTX *made = SSL_CTX_new(TLS_server_method());
     SSL_CTX_set_min_proto_version(made, TLS1_3_VERSION);
-    if (SSL_CTX_set_ciphersuites(made, suite) != 1 || SSL_CTX_use_certificate_chain_file(made, certificate) != 1 ||
-        SSL_CTX_use_PrivateKey_file(made, key, SSL_FILETYPE_PEM) != 1 || SSL_CTX_set1_groups_list(made, "X25519MLKEM768:X25519") != 1) {
+    if (SSL_CTX_set_ciphersuites(made, SUITES[port]) != 1 || SSL_CTX_use_certificate_chain_file(made, certificate) != 1 ||
+        SSL_CTX_use_PrivateKey_file(made, key, SSL_FILETYPE_PEM) != 1 || SSL_CTX_set1_groups_list(made, GROUPS[port]) != 1) {
         ERR_print_errors_fp(stderr);
         exit(1);
     }
@@ -122,8 +128,8 @@ static SSL_CTX *context(const char *suite, const char *certificate, const char *
 }
 
 int main(int count, char **arguments) {
-    if (count != 4) {
-        fprintf(stderr, "usage: server FIRST_PORT CHAIN KEY\n");
+    if (count != 2) {
+        fprintf(stderr, "usage: server FIRST_PORT\n");
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -139,9 +145,8 @@ int main(int count, char **arguments) {
         uint16_t port = htons((uint16_t)(atoi(arguments[1]) + i / FAMILIES));
         struct sockaddr_in old = {.sin_family = AF_INET, .sin_port = port, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
         struct sockaddr_in6 new = {.sin6_family = AF_INET6, .sin6_port = port, .sin6_addr = IN6ADDR_LOOPBACK_INIT};
-        const char *suite = SUITES[i / FAMILIES];
         int is_new = i % FAMILIES, on = 1;
-        doors[i].context = suite ? context(suite, arguments[2], arguments[3]) : NULL;
+        doors[i].context = SUITES[i / FAMILIES] ? context(i / FAMILIES) : NULL;
         doors[i].listener = socket(is_new ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
         setsockopt(doors[i].listener, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
         if (bind(doors[i].listener, is_new ? (struct sockaddr *)&new : (struct sockaddr *)&old, is_new ? sizeof new : sizeof old) != 0 ||

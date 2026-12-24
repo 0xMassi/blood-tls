@@ -71,13 +71,38 @@ func fetch(address string, target *url.URL, config *tls.Config) (string, []byte,
 	return fmt.Sprintf("%s,%.3f,%.3f,%.3f,0,%.3f,%.3f,%d", address, ms(0, 1), ms(1, 2), ms(2, 3), ms(3, 4), ms(0, 5), response.StatusCode), body, nil
 }
 
+func serve(target *url.URL, config *tls.Config) error {
+	addresses, err := net.LookupHost(target.Hostname())
+	if err != nil {
+		return err
+	}
+	asked := bufio.NewReader(os.Stdin)
+	for {
+		if _, err := asked.ReadBytes('\n'); err != nil {
+			return nil
+		}
+		connection, err := net.Dial("tcp", net.JoinHostPort(addresses[0], target.Port()))
+		if err != nil {
+			return err
+		}
+		start := time.Now()
+		if err := tls.Client(connection, config).Handshake(); err != nil {
+			return err
+		}
+		taken := time.Since(start)
+		connection.Close()
+		fmt.Println(taken.Nanoseconds())
+	}
+}
+
 func main() {
 	x25519 := flag.Bool("x25519", false, "")
 	resume := flag.Bool("resume", false, "")
+	serves := flag.Bool("serve", false, "")
 	times := flag.Int("times", 1, "")
 	threads := flag.Int("threads", 0, "")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: client [--x25519] [--resume] [--times N] [--threads N] URL [FILE]")
+		fmt.Fprintln(os.Stderr, "usage: client [--x25519] [--resume] [--serve] [--times N] [--threads N] URL [FILE]")
 	}
 	flag.Parse()
 	if flag.NArg() == 0 {
@@ -108,6 +133,12 @@ func main() {
 	}
 	if *resume {
 		config.ClientSessionCache = tls.NewLRUClientSessionCache(8)
+	}
+	if *serves {
+		if err := serve(target, config); err != nil {
+			fail(address, err)
+		}
+		return
 	}
 	if *threads > 0 {
 		var group sync.WaitGroup

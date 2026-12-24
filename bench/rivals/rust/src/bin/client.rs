@@ -68,25 +68,46 @@ fn fetch(target: &Target, config: &Arc<ClientConfig>) -> Result<(String, Vec<u8>
     Ok((line, received, cut))
 }
 
+fn serve(target: &Target, config: &Arc<ClientConfig>) -> Result<(), Box<dyn Error>> {
+    let addresses: Vec<_> = (target.host, target.port).to_socket_addrs()?.collect();
+    for asked in std::io::stdin().lines() {
+        asked?;
+        let mut socket = TcpStream::connect(&addresses[..])?;
+        socket.set_nodelay(true)?;
+        let start = Instant::now();
+        let mut session = ClientConnection::new(config.clone(), ServerName::try_from(target.host.to_string())?)?;
+        while session.is_handshaking() {
+            session.complete_io(&mut socket)?;
+        }
+        let taken = start.elapsed();
+        drop(session);
+        drop(socket);
+        println!("{}", taken.as_nanos());
+    }
+    Ok(())
+}
+
 #[allow(deprecated)]
 fn run() -> Result<(), Box<dyn Error>> {
     let mut groups = provider::ALL_KX_GROUPS.to_vec();
     groups.retain(|group| matches!(group.name(), rustls::NamedGroup::X25519 | rustls::NamedGroup::X25519MLKEM768));
     groups.sort_by_key(|group| group.name() == rustls::NamedGroup::X25519);
     let (mut resumption, mut times, mut threads) = (Resumption::disabled(), 1usize, 0usize);
+    let mut serves = false;
     let mut rest = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--x25519" => groups.retain(|group| group.name() == rustls::NamedGroup::X25519),
             "--resume" => resumption = Resumption::default(),
+            "--serve" => serves = true,
             "--times" => times = args.next().ok_or("a number")?.parse()?,
             "--threads" => threads = args.next().ok_or("a number")?.parse()?,
             _ => rest.push(arg),
         }
     }
     if rest.is_empty() {
-        eprintln!("usage: client [--x25519] [--resume] [--times N] [--threads N] URL [FILE]");
+        eprintln!("usage: client [--x25519] [--resume] [--serve] [--times N] [--threads N] URL [FILE]");
         std::process::exit(2);
     }
     let target = split(&rest[0])?;
@@ -102,6 +123,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         .with_no_client_auth();
     config.resumption = resumption;
     let config = Arc::new(config);
+    if serves {
+        return serve(&target, &config);
+    }
     if threads > 0 {
         std::thread::scope(|scope| {
             for _ in 0..threads {
