@@ -63,6 +63,21 @@ visit() {
   next=$((next + 3))
 }
 
+if [ -n "${POSTS:-}" ]; then
+  icon='<link rel="icon" href="data:,">'
+  cookie="document.cookie = 'first=1'"
+  form="$icon<form method=post action='/form?x=1'><input name=first value='a b&c'><input name=second value=two></form><script>$cookie; document.forms[0].submit()</script>"
+  ask() { echo "$icon<script>$cookie; fetch('/api?x=1', {method: 'POST'$1})</script>"; }
+  json=$(ask ", headers: {'Content-Type': 'application/json'}, body: '{\"a\":1}'")
+  empty=$(ask "")
+  big=$(ask ", headers: {'Content-Type': 'application/json'}, body: 'x'.repeat(20000)")
+  for scene in form json empty big; do
+    visit $scene "" 1 /start --page "${!scene}"
+    visit ${scene}1 "" 1 /start --http1 --page "${!scene}"
+  done
+  wait
+  exit
+fi
 visit plain "" 1 "/some/path?q=1"
 visit retry "" 1 "/some/path?q=1" --curve prime256v1
 visit redirect cookies 1 /start --redirect "OTHER/next?x=1"

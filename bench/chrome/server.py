@@ -12,6 +12,7 @@ parser.add_argument("certificate")
 parser.add_argument("key")
 parser.add_argument("--curve")
 parser.add_argument("--redirect", action="append", default=[])
+parser.add_argument("--page")
 parser.add_argument("--http1", action="store_true")
 parser.add_argument("--close", action="store_true")
 parser.add_argument("--large", type=int, default=0)
@@ -26,6 +27,8 @@ context.set_alpn_protocols(["http/1.1"] if arguments.http1 else ["h2", "http/1.1
 if arguments.curve:
     context.set_ecdh_curve(arguments.curve)
 redirects = list(arguments.redirect)
+pages = [arguments.page]
+ROOM = 1 << 20
 
 
 def text(value):
@@ -46,6 +49,13 @@ def redirect(location, stream):
     for cookie in cookies:
         block += b"\x0f\x28" + text(cookie)
     return frame(1, 4, stream, block)
+
+
+def page(stream):
+    body = (pages.pop() if pages else '<link rel="icon" href="data:,">').encode()
+    if arguments.http1:
+        return b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+    return frame(1, 4, stream, b"\x88\x0f\x10" + text("text/html")) + frame(0, 1, stream, body)
 
 
 def requests(data):
@@ -120,7 +130,11 @@ def serve(raw):
     try:
         if not arguments.http1:
             table = b"" if arguments.table is None else b"\0\x01" + arguments.table.to_bytes(4, "big")
+            if arguments.page:
+                table += b"\0\x04" + ROOM.to_bytes(4, "big")
             connection.sendall(frame(4, 0, 0, table))
+            if arguments.page:
+                connection.sendall(frame(8, 0, 0, ROOM.to_bytes(4, "big")))
         while time.time() < end:
             data, alive = receive(connection, data, 0.3)
             if not alive:
@@ -129,6 +143,10 @@ def serve(raw):
             if arguments.large and asked and not answered:
                 answered = 1
                 data = large(connection, data)
+                end = time.time() + 1.5
+            while arguments.page and answered < len(asked):
+                connection.sendall(page(asked[answered]))
+                answered += 1
                 end = time.time() + 1.5
             while not arguments.large and answered < len(asked):
                 with lock:

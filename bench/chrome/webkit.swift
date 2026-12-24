@@ -11,7 +11,9 @@ final class Visit: NSObject, WKNavigationDelegate {
         return (.useCredential, URLCredential(trust: trust))
     }
 
-    func webView(_: WKWebView, didFinish _: WKNavigation!) { exit(0) }
+    func webView(_: WKWebView, didFinish _: WKNavigation!) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { exit(0) }
+    }
     func webView(_: WKWebView, didFail _: WKNavigation!, withError _: Error) { exit(1) }
     func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError _: Error) { exit(1) }
 }
