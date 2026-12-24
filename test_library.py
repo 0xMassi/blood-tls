@@ -231,7 +231,9 @@ with tempfile.TemporaryDirectory() as folder:
     case("none kept when the host does not want it", used(fresh, fresh), *in_turn, "--fresh", *[page] * 2)
     case("an idle connection is closed, its ticket used", used(fresh, resumed, resumed), *in_turn, "--idle", "0", *[page] * 3)
     case("the same over HTTP/2", used((two, False), (two, True)), *in_turn, "--idle", "0", *[page_two] * 2)
+    case("TLS 1.2 with a ticket", used((old, False), (old, True), (old, True)), *in_turn, "--idle", "0", *[f"https://localhost:{old}/"] * 3)
     case("TLS 1.2 on one connection", used((old, False)), *in_turn, *[f"https://localhost:{old}/"] * 3)
+    case("TLS 1.2 ticket under other authorities", lambda last: last.startswith("000 certificate is not from a trusted authority") and len(seen) == 1, *in_turn, "--idle", "0", f"https://localhost:{old}/", "--roots", other[0], f"https://localhost:{old}/")
     for idle in ("0", "9000"):
         case(f"other authorities share nothing, idle {idle}", lambda last: last.startswith("000 certificate is not from a trusted authority") and len(seen) == 1, *in_turn, "--idle", idle, page, "--roots", other[0], page)
         case(f"another proxy shares nothing, idle {idle}", lambda last: last.startswith("200") and opened[0] == fresh and opened[1:].count(fresh) == 2 and len(opened) == 5, *in_turn, "--idle", idle, page, "--proxy", f"127.0.0.1:{proxy}", page, "--proxy", f"127.0.0.1:{serve(tunnel)}", page)

@@ -167,7 +167,7 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
     send_hello(1, transcript)?
     let answer = tls.message([2])?
     if !blood_tls.hello.speaks_tls13(answer)? {
-        tls.finish_old(transcript, answer, entropy, host, trust)?
+        tls.finish_old(transcript, answer, entropy, host, trust, offer)?
         return tls
     }
     tls.version = .New
@@ -183,7 +183,7 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
         transcript = [254]
         transcript.push_bytes(blood_tls.prefixed(3, first))
         transcript.push_bytes(answer)
-        if offer is .Some(ticket) && ticket.hash != hash { offer = .None }
+        if offer is .Some(ticket) && ticket.cipher == 0 && ticket.hash != hash { offer = .None }
         let second = blood_tls.hello.client_hello(browser, host, entropy, .Some(blood_tls.hello.Retry { group, cookie: hello.cookie.clone() }), offer)
         if offer is .Some(ticket) { ticket.bind(mut second, transcript) }
         Wire.send([20, 3, 3, 0, 1, 1])?
@@ -202,7 +202,7 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
 
     let session: Option<Vec<u8>> = .None
     if hello.is_resumed {
-        if offer is .Some(ticket) && ticket.hash == hash { session = .Some(ticket.secret.clone()) }
+        if offer is .Some(ticket) && ticket.cipher == 0 && ticket.hash == hash { session = .Some(ticket.secret.clone()) }
         if session is .None { fail blood_tls.Failed { why: "server resumed what we did not offer" } }
     }
     let shared = hello.agree(entropy)?

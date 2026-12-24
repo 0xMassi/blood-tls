@@ -20,11 +20,11 @@ layer Recorded(move input: Vec<u8>): Wire {
     fn is_ready(from: u64, _patience: u64) -> bool fails { blood_tls.Failed } { from < input.len() }
 }
 
-priv fn visit(move input: Vec<u8>) -> str {
+priv fn visit(move input: Vec<u8>, move offer: Option<blood_tls.hello.Ticket> = .None) -> str {
     let trust = blood_tls.x509.Trust { roots: [blood_tls.testing.unhex(OLD_ROOT)], now: 1797627600 }
     provide { Recorded(move input) } {
         try {
-            let tls = Tls.connect(.Chrome, "example.com", blood_tls.hello.fixed(), trust)?
+            let tls = Tls.connect(.Chrome, "example.com", blood_tls.hello.fixed(), trust, move offer)?
             tls.write([std.bytes.of_str("GET /hi HTTP/1.0\r\n\r\n")])?
             let part: Vec<u8> = Vec.new()
             if !tls.read(mut part)? { return "nothing to read" }
@@ -89,9 +89,9 @@ priv fn hello(version: u8, tail: str, session: u8, cipher: u8, compression: u8, 
     out
 }
 
-priv fn why(message: [u8]) -> str {
+priv fn why(message: [u8], offered: u64 = 0) -> str {
     try {
-        let read = old_hello(message, blood_tls.testing.repeated(2, 32))?
+        let read = old_hello(message, blood_tls.testing.repeated(2, 32), offered)?
         "${read.suite == .Aes128Gcm} ${read.is_ecdsa} ${read.is_bound} ${read.speaks_http2}"
     } catch { blood_tls.Failed { why } => why }
 }
@@ -104,6 +104,10 @@ test "tls12 hello is read or refused" {
     assert why(hello(3, "DOWNGRD\x01", 5, 0x2b, 0, [])) == "someone forced the server down to TLS 1.2"
     assert why(hello(3, "DOWNGRD\x00", 5, 0x2b, 0, [])) == "someone forced the server down to TLS 1.2"
     assert why(hello(3, "", 2, 0x2b, 0, [])) == "server resumed what we did not offer"
+    assert why(hello(3, "", 2, 0x2b, 0, bound)) == "server resumed what we did not offer"
+    assert why(hello(3, "", 2, 0x2b, 0, bound), 0xc02b) == "true true true true"
+    assert why(hello(3, "", 2, 0x2b, 0, bound), 0xc02f) == "server resumed what we did not offer"
+    assert why(hello(3, "", 2, 0x2b, 0, []), 0xc02b) == "server resumed what we did not offer"
     assert why(hello(3, "", 5, 0x13, 0, [])) == "server wants an outdated cipher"
     assert why(hello(3, "", 5, 0x2b, 1, [])) == "wrong compression"
     assert why(hello(3, "", 5, 0x2b, 0, [0, 23, 0, 1, 0])) == "malformed extension"
@@ -112,6 +116,54 @@ test "tls12 hello is read or refused" {
     let whole = hello(3, "", 5, 0x2b, 0, bound)
     for length in 4..whole.len() {
         if length != whole.len() - bound.len() - 2 { assert !why(whole[0..length]).starts_with("true") }
+    }
+}
+
+priv fn old_ticket(secret: u8) -> blood_tls.hello.Ticket {
+    blood_tls.hello.Ticket { hash: .Sha256, secret: blood_tls.testing.repeated(secret, 48), label: [1, 2, 3], mask: 0, life: 100, age: 0, cipher: 0xc02b }
+}
+
+priv fn resumed_by(ticket: blood_tls.hello.Ticket) -> Vec<u8> {
+    let entropy = blood_tls.hello.fixed()
+    let body: Vec<u8> = [3, 3]
+    body.push_bytes(blood_tls.testing.repeated(9, 32))
+    body.push_bytes(blood_tls.prefixed(1, entropy.session))
+    body.push_bytes([0xc0, 0x2b, 0, 0, 4, 0, 23, 0, 0])
+    let answer: Vec<u8> = [2]
+    answer.push_bytes(blood_tls.prefixed(3, body))
+    let transcript = blood_tls.hello.client_hello(.Chrome, "example.com", entropy, .None, .Some(ticket.clone()))
+    transcript.push_bytes(answer)
+    let out: Vec<u8> = Vec.new()
+    write_record(HANDSHAKE, answer, mut out)
+    write_record(CHANGE, [1], mut out)
+    let seed = blood_tls.testing.repeated(9, 32)
+    seed.push_bytes(entropy.random)
+    let (_, writing) = blood_tls.keys.old_keys(.Aes128Gcm, ticket.secret, seed)
+    let server = Tls.new()
+    server.version = .Old
+    server.writing = .Some(writing)
+    let finish: Vec<u8> = [20]
+    finish.push_bytes(blood_tls.prefixed(3, blood_tls.keys.prf(.Sha256, ticket.secret, "server finished", std.crypto.sha256(transcript), 12)))
+    let _ = try { server.seal(HANDSHAKE, finish, mut out)? } catch { blood_tls.Failed { .. } => () }
+    let _ = try { server.seal(DATA, std.bytes.of_str("hello"), mut out)? } catch { blood_tls.Failed { .. } => () }
+    out
+}
+
+test "tls12 a ticket resumes with its own secret and nothing else" {
+    let good = resumed_by(old_ticket(7))
+    assert visit(good.clone(), .Some(old_ticket(7))) == "hello"
+    assert visit(good.clone()) == "server resumed what we did not offer"
+    assert visit(good.clone(), .Some(old_ticket(8))) == "record fails authentication"
+    let at: u64 = 0
+    while at < good.len() {
+        let end = at + 5 + blood_tls.number(good[at + 3..at + 5])
+        for i in at..end {
+            if i == at + 1 || i == at + 2 { continue }
+            let changed = good.clone()
+            changed[i] ^= 1
+            assert visit(changed, .Some(old_ticket(7))) != "hello"
+        }
+        at = end
     }
 }
 

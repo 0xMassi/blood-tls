@@ -59,6 +59,7 @@ pub struct Ticket {
     pub mask: u64,
     pub life: u64,
     pub age: u64,
+    pub cipher: u64 = 0,
 }
 
 pub struct Retry { pub group: u64, pub cookie: Vec<u8> }
@@ -112,6 +113,7 @@ pub fn client_hello(browser: Browser, host: str, entropy: Entropy, retry: Option
 }
 
 pub fn Ticket.bind(t: Ticket, mut hello: Vec<u8>, before: [u8]) {
+    if t.cipher != 0 { return }
     let cut = hello.len() - t.hash.size() - 3
     let early = blood_tls.hkdf.extract(t.hash, [], t.secret)
     let key = blood_tls.keys.derive(t.hash, early, "res binder", t.hash.digest([]))
@@ -152,7 +154,7 @@ priv fn chrome_hello(host: str, entropy: Entropy, retry: Option<Retry>, offer: O
     list.push(Extension { kind: 18, body: [] })
     list.push(Extension { kind: 23, body: [] })
     list.push(Extension { kind: 27, body: [2, 0, 2] })
-    list.push(Extension { kind: 35, body: [] })
+    list.push(Extension { kind: 35, body: if offer is .Some(ticket) && ticket.cipher != 0 { ticket.label.clone() } else { [] } })
     list.push(Extension { kind: 43, body: blood_tls.prefixed(1, versions) })
     list.push(Extension { kind: 44, body: blood_tls.prefixed(2, cookie) })
     list.push(Extension { kind: 45, body: [1, 1] })
@@ -169,7 +171,7 @@ priv fn chrome_hello(host: str, entropy: Entropy, retry: Option<Retry>, offer: O
     let extensions: Vec<u8> = [grease[1], grease[1], 0, 0]
     write_extensions(list, mut extensions)
     extensions.push_bytes([last, last, 0, 1, 0])
-    if offer is .Some(ticket) {
+    if offer is .Some(ticket) && ticket.cipher == 0 {
         let identity = blood_tls.prefixed(2, ticket.label)
         identity.push_u32_be(((ticket.age + ticket.mask) & 0xffffffff).to_u32())
         let keys = blood_tls.prefixed(2, identity)
