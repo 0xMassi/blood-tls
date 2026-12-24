@@ -35,7 +35,7 @@ SERVED = [
 ]
 
 COUNTED = [
-    ("sum past the word", "field.blood", "ct_mask_u64(borrow & (1 - carry))", "ct_mask_u64(borrow)"),
+    ("sum past the word", "field.blood", "sub_borrow(carry, 0, borrow)", "sub_borrow(0, 0, borrow)"),
     ("equal points", "curve.blood", "    let (sum, h, r) = join(left, right, true)\n    if blood_tls.field.is_zero(h) && blood_tls.field.is_zero(r) { double(left) } else { sum }", "    let (sum, _, _) = join(left, right, true)\n    sum"),
     ("r + n below p", "curve.blood", "    !fits && blood_tls.field.is_zero(blood_tls.field.subtract(found, expected))", "    false"),
     ("coordinate past p", "curve.blood", "if x_fits && y_fits && blood_tls", "if y_fits && blood_tls"),

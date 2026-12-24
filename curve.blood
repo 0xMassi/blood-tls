@@ -17,7 +17,8 @@ pub fn read<F: blood_tls.field.Field + Curve + Copy>(encoded: [u8]) -> Option<Fl
     if encoded.len() != 1 + 2 * size || encoded[0] != 4 { return .None }
     let (x, x_fits) = blood_tls.field.read<F>(encoded[1..1 + size])
     let (y, y_fits) = blood_tls.field.read<F>(encoded[1 + size..1 + 2 * size])
-    let less = blood_tls.field.subtract(blood_tls.field.square(x), triple(blood_tls.field.Field.one<F>()))
+    let one = blood_tls.field.Field.one<F>()
+    let less = blood_tls.field.subtract(blood_tls.field.square(x), blood_tls.field.add(blood_tls.field.add(one, one), one))
     let right = blood_tls.field.add(blood_tls.field.multiply(less, x), Curve.b<F>())
     let gap = blood_tls.field.subtract(blood_tls.field.square(y), right)
     if x_fits && y_fits && blood_tls.field.is_zero(gap) { .Some(Flat { x, y }) } else { .None }
@@ -176,22 +177,16 @@ priv fn Point.flatten<F: blood_tls.field.Field + Copy>(point: Point<F>, back: F)
     }
 }
 
-@inline(always)
-priv fn twofold<F: blood_tls.field.Field + Copy>(value: F) -> F { blood_tls.field.add(value, value) }
-
-@inline(always)
-priv fn triple<F: blood_tls.field.Field + Copy>(value: F) -> F { blood_tls.field.add(twofold(value), value) }
-
 priv fn double<F: blood_tls.field.Field + Copy>(p: Point<F>) -> Point<F> {
     let delta = blood_tls.field.square(p.z)
-    let gamma2 = twofold(blood_tls.field.square(p.y))
-    let beta4 = twofold(blood_tls.field.multiply(p.x, gamma2))
-    let less = blood_tls.field.subtract(p.x, delta)
-    let alpha = triple(blood_tls.field.multiply(less, blood_tls.field.add(p.x, delta)))
-    let x = blood_tls.field.subtract(blood_tls.field.square(alpha), twofold(beta4))
-    let steep = blood_tls.field.multiply(alpha, blood_tls.field.subtract(beta4, x))
-    let y = blood_tls.field.subtract(steep, twofold(blood_tls.field.square(gamma2)))
-    Point { x, y, z: twofold(blood_tls.field.multiply(p.y, p.z)) }
+    let gamma = blood_tls.field.square(p.y)
+    let beta = blood_tls.field.multiply(p.x, gamma)
+    let third = blood_tls.field.multiply(blood_tls.field.subtract(p.x, delta), blood_tls.field.add(p.x, delta))
+    let alpha = blood_tls.field.add(third, blood_tls.field.halve(third))
+    let x = blood_tls.field.subtract(blood_tls.field.subtract(blood_tls.field.square(alpha), beta), beta)
+    let steep = blood_tls.field.multiply(alpha, blood_tls.field.subtract(beta, x))
+    let y = blood_tls.field.subtract(steep, blood_tls.field.square(gamma))
+    Point { x, y, z: blood_tls.field.multiply(p.y, p.z) }
 }
 
 priv fn add<F: blood_tls.field.Field + Copy>(left: Point<F>, right: Point<F>) -> Point<F> {
@@ -223,7 +218,7 @@ priv fn join<F: blood_tls.field.Field + Copy>(left: Point<F>, right: Point<F>, i
     let h2 = blood_tls.field.square(h)
     let h3 = blood_tls.field.multiply(h, h2)
     let v = blood_tls.field.multiply(u1, h2)
-    let x = blood_tls.field.subtract(blood_tls.field.subtract(blood_tls.field.square(r), h3), twofold(v))
+    let x = blood_tls.field.subtract(blood_tls.field.subtract(blood_tls.field.subtract(blood_tls.field.square(r), h3), v), v)
     let steep = blood_tls.field.multiply(r, blood_tls.field.subtract(v, x))
     let y = blood_tls.field.subtract(steep, blood_tls.field.multiply(s1, h3))
     (Point { x, y, z: blood_tls.field.multiply(h, z) }, h, r)

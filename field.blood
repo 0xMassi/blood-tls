@@ -10,12 +10,14 @@ pub trait Field {
     fn reduce(mut wide: [u64; 12]) -> Self
 }
 
+@inline(always)
 pub fn multiply<F: Field>(x: F, y: F) -> F {
     let wide: [u64; 12] = [0; 12]
     product(F.limbs(x), F.limbs(y), mut wide)
     F.reduce(mut wide)
 }
 
+@inline(always)
 pub fn square<F: Field>(x: F) -> F {
     let wide: [u64; 12] = [0; 12]
     self_product(F.limbs(x), mut wide)
@@ -25,15 +27,43 @@ pub fn square<F: Field>(x: F) -> F {
 @inline(always)
 pub fn add<F: Field>(x: F, y: F) -> F {
     let (left, right) = (F.limbs(x), F.limbs(y))
-    let sum: [u64; 6] = [0; 6]
+    let opposite: [u64; 6] = [0; 6]
+    let borrow: u64 = 0
+    for i in 0..F.size() {
+        let (low, next) = std.u64.sub_borrow(F.modulus()[i], right[i], borrow)
+        opposite[i] = low
+        borrow = next
+    }
+    borrow = 0
+    let out: [u64; 6] = [0; 6]
+    for i in 0..F.size() {
+        let (low, next) = std.u64.sub_borrow(left[i], opposite[i], borrow)
+        out[i] = low
+        borrow = next
+    }
+    let mask = std.crypto.ct_mask_u64(borrow)
     let carry: u64 = 0
     for i in 0..F.size() {
-        let (low, next) = std.u64.add_carry(left[i], right[i], carry)
+        let (low, next) = std.u64.add_carry(out[i], F.modulus()[i] & mask, carry)
+        out[i] = low
+        carry = next
+    }
+    F.from(out)
+}
+
+@inline(always)
+pub fn halve<F: Field>(x: F) -> F {
+    let mask = std.crypto.ct_mask_u64(F.limbs(x)[0] & 1)
+    let sum: [u64; 7] = [0; 7]
+    let carry: u64 = 0
+    for i in 0..F.size() {
+        let (low, next) = std.u64.add_carry(F.limbs(x)[i], F.modulus()[i] & mask, carry)
         sum[i] = low
         carry = next
     }
+    sum[F.size()] = carry
     let out: [u64; 6] = [0; 6]
-    let _ = settle(sum, carry, F.modulus()[0..F.size()], mut out)
+    for i in 0..F.size() { out[i] = (sum[i] >> 1) | (sum[i + 1] << 63) }
     F.from(out)
 }
 
@@ -185,8 +215,14 @@ pub fn settle(value: [u64], carry: u64, modulus: [u64], mut out: [u64]) -> u64 {
         out[i] = low
         borrow = next
     }
-    let below = std.crypto.ct_mask_u64(borrow & (1 - carry))
-    for i in 0..modulus.len() { out[i] ^= below & (out[i] ^ value[i]) }
+    let (_, under) = std.u64.sub_borrow(carry, 0, borrow)
+    let below = std.crypto.ct_mask_u64(under)
+    let back: u64 = 0
+    for i in 0..modulus.len() {
+        let (low, next) = std.u64.add_carry(out[i], modulus[i] & below, back)
+        out[i] = low
+        back = next
+    }
     below
 }
 
@@ -200,7 +236,10 @@ pub fn reduce<F: Field>(mut wide: [u64; 12], inverse: u64) -> F {
         top = clear<F>(mut wide, inverse, 4, top)
         top = clear<F>(mut wide, inverse, 5, top)
     }
-    finish(wide, [0; 6], top)
+    let out: [u64; 6] = [0; 6]
+    let size = F.size()
+    let _ = settle(wide[size..2 * size], top, F.modulus()[0..size], mut out)
+    F.from(out)
 }
 
 @inline(always)
@@ -229,16 +268,8 @@ priv fn clear<F: Field>(mut wide: [u64; 12], inverse: u64, at: u64, top: u64) ->
 }
 
 @inline(always)
-pub fn finish<F: Field>(wide: [u64; 12], low: [u64; 6], top: u64) -> F {
-    let size = F.size()
-    let sum: [u64; 6] = [0; 6]
-    let carry: u64 = 0
-    for i in 0..size {
-        let (limb, next) = std.u64.add_carry(wide[size + i], low[i], carry)
-        sum[i] = limb
-        carry = next
-    }
-    let out: [u64; 6] = [0; 6]
-    let _ = settle(sum, carry | top, F.modulus()[0..F.size()], mut out)
-    F.from(out)
+pub fn finish<F: Field>(wide: [u64; 12], low: [u64; 6]) -> F {
+    let high: [u64; 6] = [0; 6]
+    for i in 0..F.size() { high[i] = wide[F.size() + i] }
+    add(F.from(high), F.from(low))
 }

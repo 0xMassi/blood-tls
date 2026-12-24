@@ -26,7 +26,7 @@ impl blood_tls.field.Field for Prime {
         let low: [u64; 6] = [0; 6]
         for i in 0..6 { low[i] = wide[i] }
         for _ in 0..6 { low = fold(low) }
-        blood_tls.field.finish(wide, low, 0)
+        blood_tls.field.finish(wide, low)
     }
 }
 

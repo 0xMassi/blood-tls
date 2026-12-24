@@ -26,7 +26,7 @@ impl blood_tls.field.Field for Prime {
         let low: [u64; 6] = [0; 6]
         for i in 0..4 { low[i] = wide[i] }
         for _ in 0..4 { low = fold(low) }
-        blood_tls.field.finish(wide, low, 0)
+        blood_tls.field.finish(wide, low)
     }
 }
 
@@ -50,12 +50,11 @@ impl blood_tls.field.Field for Order {
 @overflow(wrap)
 priv fn fold(value: [u64; 6]) -> [u64; 6] {
     let first = value[0]
-    let (low, borrow) = std.u64.sub_borrow(first, first << 32, 0)
-    let high = first - (first >> 32) - borrow
+    let part = std.u64.mul_wide(first, 0xffffffff00000001)
     let (a, carry) = std.u64.add_carry(value[1], first << 32, 0)
     let (b, carry) = std.u64.add_carry(value[2], first >> 32, carry)
-    let (c, carry) = std.u64.add_carry(value[3], low, carry)
-    [a, b, c, high + carry, 0, 0]
+    let (c, carry) = std.u64.add_carry(value[3], part.lo, carry)
+    [a, b, c, part.hi + carry, 0, 0]
 }
 
 impl blood_tls.curve.Curve for Prime {
