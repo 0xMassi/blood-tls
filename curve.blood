@@ -184,8 +184,7 @@ priv fn double<F: blood_tls.field.Field + Copy>(p: Point<F>) -> Point<F> {
     let third = blood_tls.field.multiply(blood_tls.field.subtract(p.x, delta), blood_tls.field.add(p.x, delta))
     let alpha = blood_tls.field.add(third, blood_tls.field.halve(third))
     let x = blood_tls.field.subtract(blood_tls.field.subtract(blood_tls.field.square(alpha), beta), beta)
-    let steep = blood_tls.field.multiply(alpha, blood_tls.field.subtract(beta, x))
-    let y = blood_tls.field.subtract(steep, blood_tls.field.square(gamma))
+    let y = blood_tls.field.multiply_less_square(alpha, blood_tls.field.subtract(beta, x), gamma)
     Point { x, y, z: blood_tls.field.multiply(p.y, p.z) }
 }
 
@@ -219,7 +218,6 @@ priv fn join<F: blood_tls.field.Field + Copy>(left: Point<F>, right: Point<F>, i
     let h3 = blood_tls.field.multiply(h, h2)
     let v = blood_tls.field.multiply(u1, h2)
     let x = blood_tls.field.subtract(blood_tls.field.subtract(blood_tls.field.subtract(blood_tls.field.square(r), h3), v), v)
-    let steep = blood_tls.field.multiply(r, blood_tls.field.subtract(v, x))
-    let y = blood_tls.field.subtract(steep, blood_tls.field.multiply(s1, h3))
+    let y = blood_tls.field.multiply_less(r, blood_tls.field.subtract(v, x), s1, h3)
     (Point { x, y, z: blood_tls.field.multiply(h, z) }, h, r)
 }

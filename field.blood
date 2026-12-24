@@ -25,6 +25,41 @@ pub fn square<F: Field>(x: F) -> F {
 }
 
 @inline(always)
+pub fn multiply_less<F: Field>(x: F, y: F, away: F, by: F) -> F {
+    let (wide, other): ([u64; 12], [u64; 12]) = ([0; 12], [0; 12])
+    product(F.limbs(x), F.limbs(y), mut wide)
+    product(F.limbs(away), F.limbs(by), mut other)
+    take(mut wide, other, F.modulus(), F.size())
+    F.reduce(mut wide)
+}
+
+@inline(always)
+pub fn multiply_less_square<F: Field>(x: F, y: F, away: F) -> F {
+    let (wide, other): ([u64; 12], [u64; 12]) = ([0; 12], [0; 12])
+    product(F.limbs(x), F.limbs(y), mut wide)
+    self_product(F.limbs(away), mut other)
+    take(mut wide, other, F.modulus(), F.size())
+    F.reduce(mut wide)
+}
+
+@inline(always)
+priv fn take(mut wide: [u64; 12], other: [u64; 12], modulus: [u64; 6], size: u64) {
+    let borrow: u64 = 0
+    for i in 0..2 * size {
+        let (low, next) = std.u64.sub_borrow(wide[i], other[i], borrow)
+        wide[i] = low
+        borrow = next
+    }
+    let mask = std.crypto.ct_mask_u64(borrow)
+    let carry: u64 = 0
+    for i in 0..size {
+        let (low, next) = std.u64.add_carry(wide[size + i], modulus[i] & mask, carry)
+        wide[size + i] = low
+        carry = next
+    }
+}
+
+@inline(always)
 pub fn add<F: Field>(x: F, y: F) -> F {
     let (left, right) = (F.limbs(x), F.limbs(y))
     let opposite: [u64; 6] = [0; 6]
