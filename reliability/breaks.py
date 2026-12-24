@@ -46,6 +46,8 @@ SERVED = [
 
 COUNTED = [
     ("sum past the word", "field.blood", "sub_borrow(carry, 0, borrow)", "sub_borrow(0, 0, borrow)"),
+    ("fewer division steps", "field.blood", "    for _ in 0..5 * size / 2 {", "    for _ in 0..5 * size / 2 - 1 {"),
+    ("window without its sign", "curve.blood", "blood_tls.field.choose(negative, blood_tls.field.subtract(blood_tls.field.zero<F>(), row.y), row.y)", "row.y"),
     ("equal points", "curve.blood", "    let (sum, h, r) = join(left, right, true)\n    if blood_tls.field.is_zero(h) && blood_tls.field.is_zero(r) { double(left) } else { sum }", "    let (sum, _, _) = join(left, right, true)\n    sum"),
     ("r + n below p", "curve.blood", "    !fits && blood_tls.field.is_zero(blood_tls.field.subtract(found, expected))", "    false"),
     ("coordinate past p", "curve.blood", "if x_fits && y_fits && blood_tls", "if y_fits && blood_tls"),

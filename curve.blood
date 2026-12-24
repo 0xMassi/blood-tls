@@ -44,16 +44,21 @@ pub fn shared_secret<F: blood_tls.field.Field + Curve + Copy, S: blood_tls.field
 
 priv fn multiply<F: blood_tls.field.Field + Copy, S: blood_tls.field.Field + Copy>(secret: [u8], point: Flat<F>) -> Option<Flat<F>> {
     let (scalar, _) = blood_tls.field.read<S>(secret)
-    let bytes: [u8; 48] = [0; 48]
-    blood_tls.field.write(scalar, mut bytes)
+    let limbs = plain(scalar)
     let base = point.lift()
-    let table: [Point<F>; 16] = [infinity<F>(); 16]
-    for i in 1..16 { table[i] = add(table[i - 1], base) }
+    let table: [Point<F>; 16] = [base; 16]
+    for i in 1..16 { table[i] = if i % 2 == 1 { double(table[i / 2]) } else { add_flat(table[i - 1], base) } }
     let out = infinity<F>()
-    for i in 0..2 * secret.len() {
-        for _ in 0..4 { out = double(out) }
-        let digit = (bytes[i / 2].to_u64() >> (4 * (1 - i % 2))) & 15
-        let row = pick(table, digit)
+    let count = 64 * blood_tls.field.Field.size<S>() / 5 + 1
+    for step in 0..count {
+        let at = 5 * (count - 1 - step)
+        if step > 0 { for _ in 0..5 { out = double(out) } }
+        let above = limbs[at / 64] >> (at % 64) | limbs[at / 64 + 1] << 1 << (63 - at % 64)
+        let below = if at == 0 { 0 } else { limbs[(at - 1) / 64] >> ((at - 1) % 64) & 1 }
+        let window = (above & 31) << 1 | below
+        let negative = std.crypto.ct_mask_u64(window >> 5)
+        let row = pick(table, ((window ^ (negative & 63)) + 1) >> 1)
+        row.y = blood_tls.field.choose(negative, blood_tls.field.subtract(blood_tls.field.zero<F>(), row.y), row.y)
         let (sum, _, _) = meet(out, row)
         sum = choose(blood_tls.field.zero_mask(row.z), out, sum)
         out = choose(blood_tls.field.zero_mask(out.z), row, sum)
@@ -62,9 +67,18 @@ priv fn multiply<F: blood_tls.field.Field + Copy, S: blood_tls.field.Field + Cop
     .Some(out.flatten(blood_tls.field.invert(out.z)))
 }
 
-priv fn pick<F: blood_tls.field.Field + Copy>(table: [Point<F>; 16], digit: u64) -> Point<F> {
+priv fn plain<S: blood_tls.field.Field + Copy>(scalar: S) -> [u64; 7] {
+    let bytes: [u8; 48] = [0; 48]
+    blood_tls.field.write(scalar, mut bytes)
+    let out: [u64; 7] = [0; 7]
+    let size = blood_tls.field.Field.size<S>()
+    for i in 0..size { out[i] = std.bytes.load_u64_be(bytes, 8 * (size - 1 - i)) }
+    out
+}
+
+priv fn pick<F: blood_tls.field.Field + Copy>(table: [Point<F>; 16], count: u64) -> Point<F> {
     let out = infinity<F>()
-    for i in 1..16 { out = choose(std.crypto.ct_mask_u64(std.crypto.ct_is_zero_u64(i ^ digit)), table[i], out) }
+    for i in 0..16 { out = choose(std.crypto.ct_mask_u64(std.crypto.ct_is_zero_u64((i + 1) ^ count)), table[i], out) }
     out
 }
 
@@ -114,11 +128,8 @@ pub fn combination_is<F: blood_tls.field.Field + Curve + Copy, S: blood_tls.fiel
 priv fn row(digit: i16) -> u64 { digit.abs().to_u64() / 2 }
 
 priv fn signed_digits<S: blood_tls.field.Field + Copy>(scalar: S, width: u64) -> [i16; 385] {
-    let limbs: [u64; 7] = [0; 7]
-    let bytes: [u8; 48] = [0; 48]
-    blood_tls.field.write(scalar, mut bytes)
+    let limbs = plain(scalar)
     let size = blood_tls.field.Field.size<S>()
-    for i in 0..size { limbs[i] = std.bytes.load_u64_be(bytes, 8 * (size - 1 - i)) }
     let out: [i16; 385] = [0; 385]
     let carry: u64 = 0
     let at: u64 = 0

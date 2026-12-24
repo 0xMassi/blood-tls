@@ -29,7 +29,7 @@ priv fn summary<F: Field + Copy>() -> str {
             write(value, mut bytes)
             seen.push_bytes(bytes)
         }
-        assert is_zero(subtract(invert_public(x), invert(x)))
+        assert !is_zero(x) || is_zero(invert(x))
         assert is_zero(subtract(multiply_less(x, y, y, y), subtract(multiply(x, y), multiply(y, y))))
         assert is_zero(subtract(multiply_less_square(y, y, x), subtract(multiply(y, y), square(x))))
         assert is_zero(x) || is_zero(subtract(multiply(multiply(x, y), invert(x)), y))

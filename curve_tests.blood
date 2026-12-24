@@ -54,3 +54,30 @@ test "curve fast and constant-time sums agree" {
     agrees<blood_tls.p256.Prime, blood_tls.p256.Order>()?
     agrees<blood_tls.p384.Prime, blood_tls.p384.Order>()?
 }
+
+priv fn mirrored<F: blood_tls.field.Field + Curve + Copy, S: blood_tls.field.Field + Copy>() fails { NotFound } {
+    let one = blood_tls.field.Field.one<S>()
+    let nothing = blood_tls.field.zero<S>()
+    let size = 8 * blood_tls.field.Field.size<S>()
+    let owner = nothing
+    for _ in 0..70 {
+        owner = blood_tls.field.add(owner, one)
+        let (near, far): (Vec<u8>, Vec<u8>) = (Vec.filled(size, 0), Vec.filled(size, 0))
+        blood_tls.field.write(owner, mut near)
+        blood_tls.field.write(blood_tls.field.subtract(nothing, owner), mut far)
+        let (first, second) = (public_key<F, S>(near).get()?, public_key<F, S>(far).get()?)
+        let (left, right) = (read<F>(first).get()?, read<F>(second).get()?)
+        assert blood_tls.field.is_zero(blood_tls.field.subtract(left.x, right.x))
+        assert blood_tls.field.is_zero(blood_tls.field.add(left.y, right.y))
+        let wanted: Vec<u8> = Vec.filled(size, 0)
+        blood_tls.field.write(left.x, mut wanted)
+        assert combination_is<F, S>(owner, nothing, Curve.base<F>(), wanted)
+    }
+    let zero: Vec<u8> = Vec.filled(size, 0)
+    assert public_key<F, S>(zero) is .None
+}
+
+test "curve scalars next to zero and to the order give mirrored points" {
+    mirrored<blood_tls.p256.Prime, blood_tls.p256.Order>()?
+    mirrored<blood_tls.p384.Prime, blood_tls.p384.Order>()?
+}
