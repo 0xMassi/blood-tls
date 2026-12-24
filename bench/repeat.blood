@@ -30,7 +30,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
             let fd = blood_tls.http.dial(addresses)?
             defer std.sys.Net.close_quiet(move fd)
             steps.push(std.sys.Clock.now())
-            let _ = provide { blood_tls.tls.Socket(fd, PATIENCE), Printer } { trip.ride(move target, move steps)? }
+            let line: Option<blood_tls.trip.Line> = .None
+            let _ = provide { blood_tls.tls.Socket(fd, PATIENCE), Printer } { trip.ride(move target, move steps, mut line)? }
         }
         std.sys.Stdio.eprintln("allocations ${std.perf.heap_allocs()} ${std.perf.heap_bytes()}")
         0

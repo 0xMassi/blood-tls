@@ -3,20 +3,42 @@ import os, pathlib, re, socket, ssl, subprocess, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 seen = []
+opened = []
 
 
 def answer(connection, port):
+    while answer_one(connection, port):
+        pass
+
+
+def answer_one(connection, port):
     request = b""
     while b"\r\n\r\n" not in request:
-        part = connection.recv(4096)
+        part = connection.recv(65536)
         if not part:
-            return
+            return False
         request += part
-    path = request.split(b" ")[1].decode()
-    seen.append((path, request.decode()))
-    moves = {"/away": f"http://localhost:{port}/echo", "/near": "/echo"}
+    head, body = request.split(b"\r\n\r\n", 1)
+    length = re.search(rb"(?i)\r\ncontent-length: (\d+)", head)
+    while length and len(body) < int(length[1]):
+        body += connection.recv(65536)
+    method, path = head.decode().split(" ")[:2]
+    seen.append((path, head.decode() + "\r\n", body))
+    away = f"http://localhost:{port}/echo"
+    moves = {"/away": (302, away), "/away307": (307, away), "/near": (302, "/echo"), **{f"/{status}": (status, "/echo") for status in (301, 302, 303, 307, 308)}}
     if path in moves:
-        connection.sendall(f"HTTP/1.1 302 Found\r\nLocation: {moves[path]}\r\nSet-Cookie: s=1\r\nContent-Length: 0\r\n\r\n".encode())
+        status, target = moves[path]
+        connection.sendall(f"HTTP/1.1 {status} Moved\r\nLocation: {target}\r\nSet-Cookie: s=1\r\nContent-Length: 0\r\n\r\n".encode())
+    elif path == "/deaf":
+        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        connection.recv(65536)
+    elif path == "/cut":
+        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nx")
+    elif path.startswith("/size/"):
+        size = int(path[6:])
+        connection.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n".encode() + b"x" * size)
+    elif path == "/extra":
+        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
     elif path == "/slow":
         connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n")
         for _ in range(60):
@@ -24,6 +46,44 @@ def answer(connection, port):
             time.sleep(0.2)
     else:
         connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+    return path not in ("/slow", "/last", "/deaf", "/cut")
+
+
+def frame(kind, flags, stream, body):
+    return len(body).to_bytes(3, "big") + bytes([kind, flags]) + stream.to_bytes(4, "big") + body
+
+
+def answer_two(connection, _):
+    data = b""
+
+    def take(count):
+        nonlocal data
+        while len(data) < count:
+            part = connection.recv(65536)
+            if not part:
+                raise OSError
+            data += part
+        out, data = data[:count], data[count:]
+        return out
+
+    connection.sendall(frame(4, 0, 0, b"\0\x04" + (1000).to_bytes(4, "big")))
+    take(24)
+    bodies = {}
+    while True:
+        head = take(9)
+        body = take(int.from_bytes(head[:3], "big"))
+        kind, flags, stream = head[3], head[4], int.from_bytes(head[5:], "big")
+        if kind == 1:
+            bodies[stream] = b""
+            blocks = body
+        if kind == 0:
+            bodies[stream] += body
+            if body and not flags & 1:
+                for level in (0, stream):
+                    connection.sendall(frame(8, 0, level, len(body).to_bytes(4, "big")))
+        if kind in (0, 1) and flags & 1:
+            seen.append((stream, blocks, bodies[stream]))
+            connection.sendall(frame(1, 5, stream, b"\x88"))
 
 
 def copy(source, target):
@@ -53,6 +113,7 @@ def serve(handle, context=None):
     def one(connection):
         try:
             with context.wrap_socket(connection, server_side=True) if context else connection as ready:
+                opened.append((port, context is not None and ready.session_reused))
                 handle(ready, port)
         except OSError:
             pass
@@ -94,12 +155,14 @@ with tempfile.TemporaryDirectory() as folder:
     trusted, other = certificate(folder, "trusted"), certificate(folder, "other")
     web = serve(answer)
     proxy = serve(tunnel)
-    contexts = [ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER) for _ in range(3)]
-    for context, pair in zip(contexts, (trusted, other, trusted)):
+    contexts = [ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER) for _ in range(4)]
+    for context, pair in zip(contexts, (trusted, other, trusted, trusted)):
         context.load_cert_chain(*pair[1:])
     contexts[2].maximum_version = ssl.TLSVersion.TLSv1_2
+    contexts[3].set_alpn_protocols(["h2"])
+    two = serve(answer_two, contexts[3])
     dripping = serve(drip)
-    good, bad, old = (serve(answer, context) for context in contexts)
+    good, bad, old = (serve(answer, context) for context in contexts[:3])
     failures = 0
 
     def verdict(name, is_right, detail=""):
@@ -113,6 +176,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     def case(name, expected, *args, private=True):
         seen.clear()
+        opened.clear()
         flags = ["--allow-private"] if private else []
         result = subprocess.run([folder / "host", *flags, *args], capture_output=True, text=True, timeout=30, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
         lines = result.stdout.strip().splitlines()
@@ -131,6 +195,8 @@ with tempfile.TemporaryDirectory() as folder:
     case("own headers", lambda last: last.startswith("200") and all(line in seen[0][1] for line in ("Authorization: secret", "Cookie: mine=1", "Accept-Language: it\r\n")) and seen[0][1].count("Accept-Language") == 1, *own, f"{base}/")
     case("redirect on the same site keeps them", lambda last: last.startswith("200") and "Authorization: secret" in seen[1][1] and "mine=1; s=1" in seen[1][1], *own, f"{base}/near")
     case("redirect to another site drops secrets", lambda last: last.startswith("200") and "secret" not in seen[1][1] and "Cookie" not in seen[1][1], *own, f"{base}/away")
+    case("GET with a body", lambda last: last.startswith("000") and not seen, "-d", "x", f"{base}/")
+    case("unknown method", lambda last: last.startswith("000") and not seen, "-X", "get", f"{base}/")
     case("no redirects", lambda last: last.startswith("302") and len(seen) == 1, "--limit", "1", f"{base}/near")
     case("too many redirects", "000 too many redirects", "--limit", "0", f"{base}/near")
     for header in ("X: a\nY: b", "X: a\rY: b", "Host: other", "Content-Length: 5", "nothing", ": x"):
@@ -152,6 +218,38 @@ with tempfile.TemporaryDirectory() as folder:
         peaks.append(os.wait4(many.pid, 0)[2].ru_maxrss / (1 if sys.platform == "darwin" else 1 / 1024))
         verdict(f"{cancelled} of {count} cancelled from 24 threads", cancelled == count)
     verdict(f"memory grew by {(peaks[1] - peaks[0]) / 1e6:.1f} MB over 900 more", peaks[1] - peaks[0] < 4e6)
+    page, page_two = f"https://localhost:{good}/", f"https://localhost:{two}/"
+    in_turn = ["--threads", "1"]
+    fresh, resumed = (good, False), (good, True)
+
+    def used(*connections):
+        return lambda last: last.startswith("200") and opened == list(connections)
+
+    case("one connection for three fetches", lambda last: used(fresh)(last) and len(seen) == 3, *in_turn, *[page] * 3)
+    case("one connection for three fetches over HTTP/2", lambda last: used((two, False))(last) and [stream for stream, *_ in seen] == [1, 3, 5], *in_turn, *[page_two] * 3)
+    case("one plain connection for two fetches", used((web, False)), *in_turn, *[f"{base}/"] * 2)
+    case("none kept when the host does not want it", used(fresh, fresh), *in_turn, "--fresh", *[page] * 2)
+    case("an idle connection is closed, its ticket used", used(fresh, resumed, resumed), *in_turn, "--idle", "0", *[page] * 3)
+    case("the same over HTTP/2", used((two, False), (two, True)), *in_turn, "--idle", "0", *[page_two] * 2)
+    case("TLS 1.2 on one connection", used((old, False)), *in_turn, *[f"https://localhost:{old}/"] * 3)
+    for idle in ("0", "9000"):
+        case(f"other authorities share nothing, idle {idle}", lambda last: last.startswith("000 certificate is not from a trusted authority") and len(seen) == 1, *in_turn, "--idle", idle, page, "--roots", other[0], page)
+        case(f"another proxy shares nothing, idle {idle}", lambda last: last.startswith("200") and opened[0] == fresh and opened[1:].count(fresh) == 2 and len(opened) == 5, *in_turn, "--idle", idle, page, "--proxy", f"127.0.0.1:{proxy}", page, "--proxy", f"127.0.0.1:{serve(tunnel)}", page)
+        case(f"another browser shares nothing, idle {idle}", used(fresh, fresh, *[resumed] * (idle == "0")), *in_turn, "--idle", idle, page, "--safari", page, "--chrome", page)
+        case(f"Safari twice, idle {idle}", used(*[fresh] * (1 + (idle == "0"))), *in_turn, "--idle", idle, "--safari", *[page] * 2)
+    case("a connection closed in silence is replaced", used(fresh, resumed), *in_turn, f"{page}last", page)
+    case("a GET that finds nobody there is sent again", used(fresh, resumed), *in_turn, f"{page}deaf", page)
+    case("a GET cut off in its answer is not sent again", lambda last: last.startswith("000") and opened == [fresh], *in_turn, page, f"{page}cut")
+    case("a connection with bytes left over is not kept", used(fresh, resumed), *in_turn, f"{page}extra", page)
+    for scheme, count in (("Negotiate", 2), ("ntlm", 2), ("Bearer", 1)):
+        case(f"a connection signed in with {scheme} serves {3 - count}", lambda last: last.startswith("200") and len(opened) == count, *in_turn, "-H", f"Authorization: {scheme} YQ==", *[page] * 2)
+    case("cookies stay with their fetch on a shared connection", lambda last: used((web, False))(last) and ["Cookie: s=1" in head for _, head, _ in seen] == [False, True] * 2, *in_turn, *[f"{base}/near"] * 2)
+    case("a redirect to another site and back keeps both", lambda last: last.startswith("200") and len(opened) == 2 and len(seen) == 4, *in_turn, *[f"{base}/away"] * 2)
+    opened.clear()
+    sizes = [f"https://localhost:{good}/size/{size}" for size in range(400)]
+    many = subprocess.run([folder / "host", "--allow-private", *sizes], capture_output=True, text=True, timeout=30, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
+    own_size = sum(f"{url} {url} 200 1 headers {size} bytes" in many.stdout for size, url in enumerate(sizes))
+    verdict(f"{own_size} of 400 got their own answer from 24 threads over {len(opened)} connections", own_size == 400 and len(opened) <= 24)
     case("closed port", "000 connect: refused by the host", "https://127.0.0.1:1/")
     case("through a proxy", lambda last: last.startswith("200") and seen[0] == ("proxy", f"localhost:{good}"), "--proxy", f"127.0.0.1:{proxy}", f"https://localhost:{good}/")
     many = subprocess.run([folder / "host", "--allow-private", *[f"https://localhost:{good}/"] * 200], capture_output=True, text=True, env={**os.environ, "SSL_CERT_FILE": trusted[0]})

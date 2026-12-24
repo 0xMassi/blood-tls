@@ -2,5 +2,5 @@ Package {
     name: "blood_tls"
     version: "0.1.0"
     entry: "blood_tls.main"
-    ffi: Ffi { symbols: ["@indirect", "blood_tls_fetch"] }
+    ffi: Ffi { symbols: ["@indirect", "blood_tls_fetch_2"] }
 }

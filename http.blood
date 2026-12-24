@@ -73,6 +73,8 @@ pub fn Url.authority(u: Url) -> str {
     if u.port == standard_port(u.is_secure) { u.host.clone() } else { "${u.host}:${u.port}" }
 }
 
+pub fn Url.origin(u: Url) -> str { "${if u.is_secure { "https" } else { "http" }}://${u.authority()}" }
+
 priv fn standard_port(is_secure: bool) -> u64 { if is_secure { 443 } else { 80 } }
 
 pub fn split_url(url: str) -> Url fails { blood_tls.Failed } {

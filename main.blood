@@ -111,5 +111,6 @@ priv fn travel(mut trip: blood_tls.trip.Trip) -> Option<blood_tls.http.Response>
     let fd = blood_tls.http.dial(addresses)?
     defer std.sys.Net.close_quiet(move fd)
     steps.push(std.sys.Clock.now())
-    provide { blood_tls.tls.Socket(fd, PATIENCE), Printer } { trip.ride(move target, move steps)? }
+    let line: Option<blood_tls.trip.Line> = .None
+    provide { blood_tls.tls.Socket(fd, PATIENCE), Printer } { trip.ride(move target, move steps, mut line)? }
 }

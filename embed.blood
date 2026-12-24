@@ -1,10 +1,13 @@
 namespace blood_tls
 
 priv const BUFFER: u64 = 17408
+priv const MAX_STATE: u64 = 131072
 
 pub shareable extern service Host {
     @indirect fn open(fp: u64, context: u64, host: [u8], port: u32) -> i64
     @indirect fn close(fp: u64, context: u64, connection: i64)
+    @indirect fn keep(fp: u64, context: u64, connection: i64, key: [u8], state: [u8])
+    @indirect fn take(fp: u64, context: u64, key: [u8], mut state: [u8]) -> i64
     @indirect fn send(fp: u64, context: u64, connection: i64, bytes: [u8]) -> i64
     @indirect fn receive(fp: u64, context: u64, connection: i64, mut into: [u8]) -> i64
     @indirect fn is_ready(fp: u64, context: u64, connection: i64, patience: u64) -> i64
@@ -12,8 +15,19 @@ pub shareable extern service Host {
     @indirect fn failed(fp: u64, context: u64, why: [u8])
 }
 
-@derive(Copy)
-struct Calls { context: u64, close: u64, send: u64, receive: u64, is_ready: u64, arrived: u64 }
+@repr(C) @derive(Copy)
+pub struct Calls {
+    context: u64,
+    open: u64,
+    close: u64,
+    keep: u64,
+    take: u64,
+    send: u64,
+    receive: u64,
+    is_ready: u64,
+    arrived: u64,
+    failed: u64,
+}
 
 layer Through(calls: Calls, connection: i64): blood_tls.tls.Wire needs { Host } {
     fn send(bytes: [u8]) fails { blood_tls.Failed } {
@@ -46,39 +60,81 @@ layer Reporter(calls: Calls): blood_tls.trip.Guide needs { Host, std.sys.Clock }
     }
 }
 
-@export("blood_tls_fetch")
-pub fn blood_tls_fetch(context: u64, open: u64, close: u64, send: u64, receive: u64, is_ready: u64, arrived: u64, failed: u64, browser: u32, limit: u32, url: [u8], headers: [u8], roots: [u8]) -> i32 {
-    let calls = Calls { context, close, send, receive, is_ready, arrived }
+@export("blood_tls_fetch_2")
+pub fn blood_tls_fetch_2(calls: Calls, browser: u32, limit: u32, method: [u8], url: [u8], headers: [u8], body: [u8], roots: [u8]) -> i32 {
     provide { std.Unsafe } { provide { Host, std.sys.Clock.Live, std.sys.Random.Live } {
         try {
-            let trip = prepare(browser, limit.to_u64(), url, headers, roots)?
+            if text(method)? != "GET" || body.len() > 0 { fail Failed { why: "only GET without a body" } }
+            let trip = prepare(browser, limit.to_u64(), url, headers)?
+            let is_pooled = calls.keep != 0 && calls.take != 0 && !trip.signs_connection()
+            let trust = std.crypto.sha256(roots).to_vec()
+            trust.push(browser.to_u8())
+            let state: Vec<u8> = Vec.filled(if is_pooled { MAX_STATE } else { 0 }, 0u8)
+            let may_reuse = is_pooled
             while trip.hops < trip.limit {
                 let target = blood_tls.http.split_url(trip.url)?
+                let (host, port) = (target.host.clone(), target.port)
+                let place = pool_key(target.origin(), trust)
+                let hops = trip.hops
                 let steps: Vec<u64> = [std.sys.Clock.now(), std.sys.Clock.now()]
-                let connection = Host.open(open, context, target.host, target.port.to_u32())
-                if connection < 0 { fail Failed { why: "connect: refused by the host" } }
-                defer Host.close(close, context, connection)
+                let line: Option<blood_tls.trip.Line> = .None
+                let connection: i64 = -1
+                while may_reuse && line is .None {
+                    connection = Host.take(calls.take, calls.context, place, mut state)
+                    if connection < 0 { break }
+                    line = provide { Through(calls, connection) } { trip.wake(state) }
+                    if line is .None { Host.close(calls.close, calls.context, connection) }
+                }
+                if line is .None {
+                    if target.is_secure && trip.trust.roots.is_empty() { trip.trust.roots = blood_tls.roots.read_pem(text(roots)?) }
+                    if is_pooled && target.is_secure && Host.take(calls.take, calls.context, ticket_key(host, port, trust), mut state) >= 0 { trip.add_ticket(state) }
+                    connection = Host.open(calls.open, calls.context, host, port.to_u32())
+                    if connection < 0 { fail Failed { why: "connect: refused by the host" } }
+                }
+                let is_kept = false
+                defer if !is_kept { Host.close(calls.close, calls.context, connection) }
                 steps.push(std.sys.Clock.now())
-                let last = provide { Through(calls, connection), Reporter(calls) } { trip.ride(move target, move steps)? }
-                if last is .Some(_) { return 1 }
+                let last = provide { Through(calls, connection), Reporter(calls) } { trip.ride(move target, move steps, mut line)? }
+                if is_pooled && line is .Some(open) {
+                    let rest = provide { Through(calls, connection) } { trip.rest(move open, host, port) }
+                    if rest is .Some(bytes) && bytes.len() <= MAX_STATE {
+                        is_kept = true
+                        Host.keep(calls.keep, calls.context, connection, place, bytes)
+                    }
+                }
+                if last is .Some(_) {
+                    while is_pooled && trip.tickets.try_remove(0) is .Some(kept) {
+                        Host.keep(calls.keep, calls.context, -1, ticket_key(kept.host, kept.port, trust), kept.pack())
+                    }
+                    return 1
+                }
+                may_reuse = is_pooled && trip.hops > hops
             }
             fail Failed { why: "too many redirects" }
         } catch {
             Failed { why } => {
-                Host.failed(failed, context, why)
+                Host.failed(calls.failed, calls.context, why)
                 0
             }
         }
     } }
 }
 
-priv fn prepare(browser: u32, limit: u64, url: [u8], headers: [u8], roots: [u8]) -> blood_tls.trip.Trip needs { std.sys.Clock } fails { Failed } {
+priv fn pool_key(origin: str, trust: [u8]) -> Vec<u8> {
+    let out = trust.to_vec()
+    out.push_str(origin)
+    out
+}
+
+priv fn ticket_key(host: str, port: u16, trust: [u8]) -> Vec<u8> { pool_key("ticket ${host}:${port}", trust) }
+
+priv fn prepare(browser: u32, limit: u64, url: [u8], headers: [u8]) -> blood_tls.trip.Trip needs { std.sys.Clock } fails { Failed } {
     let kind: blood_tls.hello.Browser = match browser {
         0 => .Chrome
         1 => .Safari
         _ => fail Failed { why: "unknown browser" }
     }
-    let trust = blood_tls.x509.Trust { roots: blood_tls.roots.read_pem(text(roots)?), now: blood_tls.roots.now() }
+    let trust = blood_tls.x509.Trust { roots: [], now: blood_tls.roots.now() }
     blood_tls.trip.Trip.new(kind, move trust, text(url)?, limit, read_headers(text(headers)?)?)?
 }
 

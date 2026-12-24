@@ -10,24 +10,38 @@ const CONNECT: Duration = Duration::from_secs(5);
 const READ: Duration = Duration::from_secs(20);
 const MAX_RECEIVED: usize = 64 << 20;
 const THREADS: usize = 24;
+const IDLE: Duration = Duration::from_secs(300);
+const MAX_SAME: usize = 6;
+const MAX_KEPT: usize = 256;
+
+#[repr(C)]
+struct Calls {
+    context: *mut c_void,
+    open: extern "C" fn(*mut c_void, *const u8, usize, u32) -> i64,
+    close: extern "C" fn(*mut c_void, i64),
+    keep: Option<extern "C" fn(*mut c_void, i64, *const u8, usize, *const u8, usize)>,
+    take: Option<extern "C" fn(*mut c_void, *const u8, usize, *mut u8, usize) -> i64>,
+    send: extern "C" fn(*mut c_void, i64, *const u8, usize) -> i64,
+    receive: extern "C" fn(*mut c_void, i64, *mut u8, usize) -> i64,
+    is_ready: extern "C" fn(*mut c_void, i64, u64) -> i64,
+    arrived: extern "C" fn(*mut c_void, u32, *const u8, usize, *const u8, usize, *const u8, usize),
+    failed: extern "C" fn(*mut c_void, *const u8, usize),
+}
 
 #[link(name = "blood_tls")]
 unsafe extern "C" {
-    fn blood_tls_fetch(
-        context: *mut c_void,
-        open: usize,
-        close: usize,
-        send: usize,
-        receive: usize,
-        is_ready: usize,
-        arrived: usize,
-        failed: usize,
+    fn blood_tls_fetch_2(
+        calls: *const Calls,
         browser: u32,
         limit: u32,
+        method: *const u8,
+        method_length: usize,
         url: *const u8,
         url_length: usize,
         headers: *const u8,
         headers_length: usize,
+        body: *const u8,
+        body_length: usize,
         roots: *const u8,
         roots_length: usize,
     ) -> i32;
@@ -37,15 +51,20 @@ unsafe extern "C" {
     fn blood_last_trap_msg() -> *const c_char;
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Options {
     browser: u32,
     limit: u32,
     total: Duration,
     cancel: Option<Duration>,
+    method: String,
     headers: String,
+    body: Vec<u8>,
     proxy: Option<String>,
     allow_private: bool,
+    is_fresh: bool,
+    idle: Duration,
+    roots: Arc<Vec<u8>>,
 }
 
 struct Hop {
@@ -83,7 +102,39 @@ impl Cancel {
     }
 }
 
+struct Kept {
+    key: Vec<u8>,
+    stream: Option<Arc<TcpStream>>,
+    state: Vec<u8>,
+    since: Instant,
+}
+
+#[derive(Default)]
+struct Pool(Mutex<Vec<Kept>>);
+
+impl Pool {
+    fn keep(&self, new: Kept) {
+        let mut all = self.0.lock().unwrap();
+        if all.iter().filter(|kept| kept.key == new.key).count() == MAX_SAME {
+            let oldest = all.iter().position(|kept| kept.key == new.key).unwrap();
+            all.remove(oldest);
+        }
+        if all.len() == MAX_KEPT {
+            all.remove(0);
+        }
+        all.push(new);
+    }
+
+    fn take(&self, key: &[u8], idle: Duration) -> Option<Kept> {
+        let mut all = self.0.lock().unwrap();
+        all.retain(|kept| kept.stream.is_none() || kept.since.elapsed() < idle);
+        let newest = all.iter().rposition(|kept| kept.key == key)?;
+        Some(all.remove(newest))
+    }
+}
+
 struct Host<'a> {
+    pool: &'a Pool,
     options: &'a Options,
     cancel: &'a Cancel,
     start: Instant,
@@ -205,6 +256,27 @@ extern "C" fn close(context: *mut c_void, id: i64) {
     }
 }
 
+fn full_key(host: &Host, key: &[u8]) -> Vec<u8> {
+    [host.options.proxy.as_deref().unwrap_or("").as_bytes(), b" ", key].concat()
+}
+
+extern "C" fn keep(context: *mut c_void, id: i64, key: *const u8, key_length: usize, state: *const u8, state_length: usize) {
+    let (host, key, state) = unsafe { (host(context), bytes(key, key_length), bytes(state, state_length)) };
+    let stream = usize::try_from(id).ok().and_then(|id| host.streams[id].take());
+    host.pool.keep(Kept { key: full_key(host, key), stream, state: state.to_vec(), since: Instant::now() });
+}
+
+extern "C" fn take(context: *mut c_void, key: *const u8, key_length: usize, into: *mut u8, into_length: usize) -> i64 {
+    let (host, key) = unsafe { (host(context), bytes(key, key_length)) };
+    let into = unsafe { std::slice::from_raw_parts_mut(into, into_length) };
+    let Some(kept) = host.pool.take(&full_key(host, key), host.options.idle) else { return -1 };
+    into[..kept.state.len()].copy_from_slice(&kept.state);
+    let Some(stream) = kept.stream else { return 0 };
+    host.cancel.watch(&stream);
+    host.streams.push(Some(stream));
+    host.streams.len() as i64 - 1
+}
+
 extern "C" fn send(context: *mut c_void, id: i64, start: *const u8, length: usize) -> i64 {
     let (host, data) = unsafe { (host(context), bytes(start, length)) };
     let Some(wait) = host.left(READ) else { return host.refuse("out of time") };
@@ -263,26 +335,25 @@ extern "C" fn failed(context: *mut c_void, start: *const u8, length: usize) {
     host.why = if host.why.is_empty() { why.into_owned() } else { format!("{why}: {}", host.why) };
 }
 
-fn fetch(url: &str, options: &Options, roots: &[u8], cancel: &Cancel) -> (Vec<Hop>, Option<String>) {
-    let mut host = Host { options, cancel, start: Instant::now(), streams: Vec::new(), received: 0, hops: Vec::new(), why: String::new() };
+fn fetch(url: &str, options: &Options, pool: &Pool, cancel: &Cancel) -> (Vec<Hop>, Option<String>) {
+    let mut host = Host { pool, options, cancel, start: Instant::now(), streams: Vec::new(), received: 0, hops: Vec::new(), why: String::new() };
+    let (keep, take) = if options.is_fresh { (None, None) } else { (Some(keep as _), Some(take as _)) };
+    let calls = Calls { context: (&raw mut host).cast(), open, close, keep, take, send, receive, is_ready, arrived, failed };
     let is_done = unsafe {
-        blood_tls_fetch(
-            (&raw mut host).cast(),
-            open as *const () as usize,
-            close as *const () as usize,
-            send as *const () as usize,
-            receive as *const () as usize,
-            is_ready as *const () as usize,
-            arrived as *const () as usize,
-            failed as *const () as usize,
+        blood_tls_fetch_2(
+            &calls,
             options.browser,
             options.limit,
+            options.method.as_ptr(),
+            options.method.len(),
             url.as_ptr(),
             url.len(),
             options.headers.as_ptr(),
             options.headers.len(),
-            roots.as_ptr(),
-            roots.len(),
+            options.body.as_ptr(),
+            options.body.len(),
+            options.roots.as_ptr(),
+            options.roots.len(),
         )
     };
     if is_done == 1 {
@@ -295,9 +366,9 @@ fn fetch(url: &str, options: &Options, roots: &[u8], cancel: &Cancel) -> (Vec<Ho
     (host.hops, Some(host.why))
 }
 
-fn fetch_or_cancel(url: &str, options: &Options, roots: &[u8]) -> (Vec<Hop>, Option<String>) {
+fn fetch_or_cancel(url: &str, options: &Options, pool: &Pool) -> (Vec<Hop>, Option<String>) {
     let cancel = Cancel::default();
-    let Some(wait) = options.cancel else { return fetch(url, options, roots, &cancel) };
+    let Some(wait) = options.cancel else { return fetch(url, options, pool, &cancel) };
     std::thread::scope(|scope| {
         let (done, is_done) = channel::<()>();
         let watcher = scope.spawn(|| {
@@ -305,7 +376,7 @@ fn fetch_or_cancel(url: &str, options: &Options, roots: &[u8]) -> (Vec<Hop>, Opt
             let is_late = is_done.recv_timeout(wait) == Err(RecvTimeoutError::Timeout);
             is_late.then(|| (cancel.cancel(), Instant::now()).1)
         });
-        let (hops, why) = fetch(url, options, roots, &cancel);
+        let (hops, why) = fetch(url, options, pool, &cancel);
         let end = Instant::now();
         drop(done);
         let since = watcher.join().unwrap().map(|start| end.saturating_duration_since(start));
@@ -313,35 +384,48 @@ fn fetch_or_cancel(url: &str, options: &Options, roots: &[u8]) -> (Vec<Hop>, Opt
     })
 }
 
+fn read_roots(path: &str) -> Arc<Vec<u8>> {
+    Arc::new(std::fs::read(path).expect("a file of trusted authorities"))
+}
+
 fn main() {
-    let mut options = Options { limit: 20, total: Duration::from_secs(40), ..Options::default() };
+    let roots = read_roots(&std::env::var("SSL_CERT_FILE").unwrap_or("/etc/ssl/cert.pem".into()));
+    let mut options = Options { limit: 20, method: "GET".into(), total: Duration::from_secs(40), idle: IDLE, roots, ..Options::default() };
+    let mut threads = THREADS;
     let mut urls = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| panic!("{arg} needs a value"));
         match arg.as_str() {
             "--safari" => options.browser = 1,
+            "--chrome" => options.browser = 0,
+            "--fresh" => options.is_fresh = true,
+            "--idle" => options.idle = Duration::from_millis(value().parse().expect("a number")),
+            "--roots" => options.roots = read_roots(&value()),
+            "--threads" => threads = value().parse().expect("a number"),
             "--allow-private" => options.allow_private = true,
             "--limit" => options.limit = value().parse().expect("a number"),
             "--total" => options.total = Duration::from_secs(value().parse().expect("a number")),
             "--cancel" => options.cancel = Some(Duration::from_millis(value().parse().expect("a number"))),
             "--proxy" => options.proxy = Some(value()),
+            "-X" => options.method = value(),
+            "-d" => options.body = value().into_bytes(),
+            "--file" => options.body = std::fs::read(value()).expect("a file to send"),
             "-H" => options.headers += &format!("{}\r\n", value()),
-            _ => urls.push(arg),
+            _ => urls.push((arg, options.clone())),
         }
     }
-    let roots = std::env::var("SSL_CERT_FILE").unwrap_or("/etc/ssl/cert.pem".into());
-    let roots = std::fs::read(&roots).expect("a file of trusted authorities");
+    let pool = Pool::default();
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for _ in 0..THREADS.min(urls.len()) {
+        for _ in 0..threads.min(urls.len()) {
             scope.spawn(|| {
                 unsafe { blood_thread_enter() };
-                while let Some(url) = urls.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let (hops, why) = fetch_or_cancel(url, &options, &roots);
+                while let Some((url, options)) = urls.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let (hops, why) = fetch_or_cancel(url, options, &pool);
                     let mut out = String::new();
                     for hop in &hops {
-                        out += &format!("{url} {} {} {} headers {} bytes {:.0} ms\n", hop.url, hop.status, hop.headers, hop.body.len(), hop.at.as_secs_f64() * 1000.0);
+                        out += &format!("{url} {} {} {} headers {} bytes {:.1} ms\n", hop.url, hop.status, hop.headers, hop.body.len(), hop.at.as_secs_f64() * 1000.0);
                     }
                     if let Some(why) = why {
                         out += &format!("{url} - 000 {why}\n");
