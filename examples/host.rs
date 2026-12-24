@@ -456,6 +456,7 @@ fn main() {
     let roots = read_roots(&std::env::var("SSL_CERT_FILE").unwrap_or(system.into()));
     let mut options = Options { limit: 20, method: "GET".into(), total: Duration::from_secs(40), idle: Duration::MAX, hurry: 1, roots, ..Options::default() };
     let mut threads = THREADS;
+    let mut is_counted = false;
     let mut urls = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -464,6 +465,7 @@ fn main() {
             "--safari" => options.browser = 1,
             "--chrome" => options.browser = 0,
             "--logs" => options.wants_proofs = true,
+            "--count" => is_counted = true,
             "--fresh" => options.is_fresh = true,
             "--hurry" => options.hurry = value().parse().expect("a number"),
             "--idle" => options.idle = Duration::from_millis(value().parse().expect("a number")),
@@ -485,6 +487,7 @@ fn main() {
     }
     let pool = Pool::default();
     let next = AtomicUsize::new(0);
+    let answered = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..threads.min(urls.len()) {
             scope.spawn(|| {
@@ -492,6 +495,10 @@ fn main() {
                 while let Some((url, options)) = urls.get(next.fetch_add(1, Ordering::Relaxed)) {
                     std::thread::sleep(options.wait);
                     let (hops, why) = fetch_or_cancel(url, options, &pool);
+                    if is_counted && why.is_none() && hops.last().is_some_and(|hop| hop.status == 200) {
+                        answered.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
                     let mut out = String::new();
                     for hop in &hops {
                         out += &format!("{url} {} {} {} headers {} bytes {:.1} ms\n", hop.url, hop.status, hop.headers, hop.body.len(), hop.at.as_secs_f64() * 1000.0);
@@ -505,4 +512,7 @@ fn main() {
             });
         }
     });
+    if is_counted {
+        println!("{} answered 200", answered.into_inner());
+    }
 }
