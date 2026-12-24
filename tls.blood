@@ -143,7 +143,7 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
         if hello.is_retry || hello.suite != suite || hello.group != group {
             fail blood_tls.Failed { why: "server changed its mind" }
         }
-    } else if hello.group != blood_tls.hello.X25519 && (hello.group != blood_tls.hello.HYBRID || browser != .Chrome) {
+    } else if hello.group != blood_tls.hello.X25519 && hello.group != blood_tls.hello.HYBRID {
         fail blood_tls.Failed { why: "server took a key we did not send" }
     }
     transcript.push_bytes(answer)

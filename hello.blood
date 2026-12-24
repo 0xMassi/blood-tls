@@ -4,9 +4,8 @@ pub const X25519: u64 = 29
 pub const P256: u64 = 23
 pub const P384: u64 = 24
 pub const HYBRID: u64 = 0x11ec
-priv const PADDED_HELLO: u64 = 512
 priv const SAFARI_CIPHERS: [u8; 40] = [
-    0x13, 0x01, 0x13, 0x02, 0x13, 0x03, 0xc0, 0x2c, 0xc0, 0x2b, 0xcc, 0xa9, 0xc0, 0x30, 0xc0, 0x2f,
+    0x13, 0x02, 0x13, 0x03, 0x13, 0x01, 0xc0, 0x2c, 0xc0, 0x2b, 0xcc, 0xa9, 0xc0, 0x30, 0xc0, 0x2f,
     0xcc, 0xa8, 0xc0, 0x0a, 0xc0, 0x09, 0xc0, 0x14, 0xc0, 0x13, 0x00, 0x9d, 0x00, 0x9c, 0x00, 0x35,
     0x00, 0x2f, 0xc0, 0x08, 0xc0, 0x12, 0x00, 0x0a,
 ]
@@ -136,20 +135,7 @@ priv fn chrome_hello(host: str, entropy: Entropy, retry: Option<Retry>, offer: O
     let schemes: Vec<u8> = [grease[3], grease[3]]
     schemes.push_bytes(CHROME_SCHEMES)
     let versions: Vec<u8> = [grease[5], grease[5], 3, 4, 3, 3]
-    let share: Vec<u8> = Vec.new()
-    let cookie: Vec<u8> = Vec.new()
-    if retry is .Some(wanted) {
-        cookie = wanted.cookie.clone()
-        share.push_u16_be(wanted.group.to_u16())
-        share.push_bytes(blood_tls.prefixed(2, public_key(wanted.group, entropy.late_secret) ?? []))
-    } else {
-        let hybrid = blood_tls.mlkem.Secret.new(entropy.kem, entropy.kem_reject).public.clone()
-        hybrid.push_bytes(blood_tls.x25519.public_key(entropy.kem_point))
-        share.push_bytes([grease[4], grease[4], 0, 1, 0, 0x11, 0xec])
-        share.push_bytes(blood_tls.prefixed(2, hybrid))
-        share.push_bytes([0, 29])
-        share.push_bytes(blood_tls.prefixed(2, blood_tls.x25519.public_key(entropy.secret)))
-    }
+    let (share, cookie) = key_share(grease[4], entropy, retry)
     let hidden: Vec<u8> = [0, 0, 1, 0, 1]
     hidden.push_bytes(roll(mut dice, 1))
     let point = roll(mut dice, 33)
@@ -197,6 +183,24 @@ priv fn chrome_hello(host: str, entropy: Entropy, retry: Option<Retry>, offer: O
     whole_hello(entropy, ciphers, extensions)
 }
 
+priv fn key_share(grease: u8, entropy: Entropy, retry: Option<Retry>) -> (Vec<u8>, Vec<u8>) {
+    let share: Vec<u8> = Vec.new()
+    let cookie: Vec<u8> = Vec.new()
+    if retry is .Some(wanted) {
+        cookie = wanted.cookie.clone()
+        share.push_u16_be(wanted.group.to_u16())
+        share.push_bytes(blood_tls.prefixed(2, public_key(wanted.group, entropy.late_secret) ?? []))
+    } else {
+        let hybrid = blood_tls.mlkem.Secret.new(entropy.kem, entropy.kem_reject).public.clone()
+        hybrid.push_bytes(blood_tls.x25519.public_key(entropy.kem_point))
+        share.push_bytes([grease, grease, 0, 1, 0, 0x11, 0xec])
+        share.push_bytes(blood_tls.prefixed(2, hybrid))
+        share.push_bytes([0, 29])
+        share.push_bytes(blood_tls.prefixed(2, blood_tls.x25519.public_key(entropy.secret)))
+    }
+    (share, cookie)
+}
+
 priv fn safari_hello(host: str, entropy: Entropy, retry: Option<Retry>) -> Vec<u8> {
     let grease = entropy.grease.clone()
     for i in 0..5 { grease[i] = (grease[i] & 0xf0) | 0x0a }
@@ -205,18 +209,9 @@ priv fn safari_hello(host: str, entropy: Entropy, retry: Option<Retry>) -> Vec<u
 
     let name: Vec<u8> = [0]
     name.push_bytes(blood_tls.prefixed(2, host))
-    let groups: Vec<u8> = [grease[1], grease[1], 0, 29, 0, 23, 0, 24, 0, 25]
-    let versions: Vec<u8> = [grease[4], grease[4], 3, 4, 3, 3, 3, 2, 3, 1]
-    let share: Vec<u8> = Vec.new()
-    let cookie: Vec<u8> = Vec.new()
-    if retry is .Some(wanted) {
-        cookie = wanted.cookie.clone()
-        share.push_u16_be(wanted.group.to_u16())
-        share.push_bytes(blood_tls.prefixed(2, public_key(wanted.group, entropy.late_secret) ?? []))
-    } else {
-        share.push_bytes([grease[1], grease[1], 0, 1, 0, 0, 29])
-        share.push_bytes(blood_tls.prefixed(2, blood_tls.x25519.public_key(entropy.secret)))
-    }
+    let groups: Vec<u8> = [grease[1], grease[1], 0x11, 0xec, 0, 29, 0, 23, 0, 24, 0, 25]
+    let versions: Vec<u8> = [grease[4], grease[4], 3, 4, 3, 3]
+    let (share, cookie) = key_share(grease[1], entropy, retry)
 
     let list: Vec<Extension> = Vec.new()
     list.push(Extension { kind: 0, body: blood_tls.prefixed(2, name) })
@@ -239,12 +234,6 @@ priv fn safari_hello(host: str, entropy: Entropy, retry: Option<Retry>) -> Vec<u
 
     let ciphers: Vec<u8> = [grease[0], grease[0]]
     ciphers.push_bytes(SAFARI_CIPHERS)
-    let length = whole_hello(entropy, ciphers, extensions).len()
-    if retry is .None && length > 255 && length < PADDED_HELLO {
-        let padding: u64 = if length + 4 < PADDED_HELLO { PADDED_HELLO - length - 4 } else { 1 }
-        extensions.push_bytes([0, 21])
-        extensions.push_bytes(blood_tls.prefixed(2, Vec.filled(padding, 0u8)))
-    }
     whole_hello(entropy, ciphers, extensions)
 }
 

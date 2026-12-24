@@ -72,7 +72,7 @@ priv fn shape(hello: [u8]) -> Shape fails { blood_tls.Failed } {
         let kind = extensions.number(2)?
         let body = extensions.list(2)?
         let text = blood_tls.hex(body)
-        if kind == 10 || kind == 13 {
+        if kind == 10 || kind == 13 && is_grease(blood_tls.number(body[2..4])) {
             text = "${blood_tls.hex(body[0..2])} ${blood_tls.hex(body[4..body.len()])}"
         } else if kind == 43 {
             text = "${blood_tls.hex(body[0..1])} ${blood_tls.hex(body[3..body.len()])}"
@@ -178,31 +178,25 @@ test "hello server answers are read or refused" {
 
 test "hello is safaris" {
     let entropy = fixed()
-    let first = blood_tls.testing.unhex("010001fc030310c231fdc6bcf5dde5c9d9e0a1c4b70e33ad9fd10772ad2722ab0dfdc1a6571520d9ae9091f62c5ff20edd9c2eae0d648eb2e7a99f083deaf52cfdb67599d8b25c002a9a9a130113021303c02cc02bcca9c030c02fcca8c00ac009c014c013009d009c0035002fc008c012000a01000189dada000000000010000e00000b6578616d706c652e636f6d00170000ff01000100000a000c000a8a8a001d001700180019000b000201000010000e000c02683208687474702f312e31000500050100000000000d001600140403080404010503080508050501080606010201001200000033002b00298a8a000100001d0020a42a9bfdcee8ef484dd0d23fa48460cbb955f3675ac3365af1bf54da1d5f8529002d00020101002b000b0a9a9a0304030303020301001b00030200011a1a000100001500c5")
-    entropy.random = first[6..38].to_vec()
-    entropy.session = first[39..71].to_vec()
-    let public = blood_tls.x25519.public_key(entropy.secret)
-    while first.len() < PADDED_HELLO { first.push(0) }
-    let at = first.len() - 266
-    for i in 0..32 { first[at + i] = public[i] }
-    assert blood_tls.hex(client_hello(.Safari, "example.com", entropy, .None)) == blood_tls.hex(first)
-
-    let second = blood_tls.testing.unhex("0100014f0303d0cd51fc60b04e3a9bb95ccd3b39e46567b7de91dc5a5b5ec0f3e7352fd6b1c9200b7171aadc2a1ebe127a03740e9c9dbbc5bfe47d1e24d4ad1fa243bf375917b5002acaca130113021303c02cc02bcca9c030c02fcca8c00ac009c014c013009d009c0035002fc008c012000a010000dc7a7a000000000010000e00000b6578616d706c652e636f6d00170000ff01000100000a000c000adada001d001700180019000b000201000010000e000c02683208687474702f312e31000500050100000000000d001600140403080404010503080508050501080606010201001200000033004700450017004104d2d46da3b442d55cd4d10e718992e4d42359c05de449b55a220beb85c9bbcec11676d477454e4ba5ad6038b81f933a7cc25cff4aa9414c81e42b62165a6f667a002d00020101002b000b0aaaaa0304030303020301001b0003020001baba000100")
-    entropy.random = second[6..38].to_vec()
-    entropy.session = second[39..71].to_vec()
-    for (i, byte) in [(0u64, 0xc0u8), (1u64, 0xdfu8), (2u64, 0x71u8), (3u64, 0xb2u8), (4u64, 0xa3u8)] { entropy.grease[i] = byte }
-    at = second.len() - 98
-    let point = blood_tls.p256.public_key(entropy.late_secret[0..32])
-    for i in 0..65 { second[at + i] = point[i] }
-    assert blood_tls.hex(client_hello(.Safari, "example.com", entropy, again_with(P256, ""))) == blood_tls.hex(second)
+    let middle = [
+        "0 000c0000096c6f63616c686f7374", "23 ", "65281 00", "10 000c 11ec001d001700180019", "11 0100",
+        "16 000c02683208687474702f312e31", "5 0100000000", "13 00140403080404010503080508050501080606010201", "18 ",
+        "51 0:1 4588:1216 29:32 ", "45 0101", "43 06 03040303", "27 020001",
+    ]
+    for (wanted, key) in [(Option<Retry>.None, "51 0:1 4588:1216 29:32 "), (again_with(P256, ""), "51 23:65 ")] {
+        let ours = shape(client_hello(.Safari, "localhost", entropy, wanted))?
+        assert blood_tls.hex(ours.ciphers) == "130213031301c02cc02bcca9c030c02fcca8c00ac009c014c013009d009c0035002fc008c012000a"
+        assert ours.order.len() == middle.len() + 2
+        for i in 0..middle.len() {
+            let expected = if i == 9 { key } else { middle[i] }
+            assert ours.order[i + 1] == std.text.parse_u64(std.text.split(expected, " ")[0])?
+            assert ours.list.contains(expected)
+        }
+    }
 }
 
-test "hello of safari is padded and never repeats grease" {
+test "hello of safari never repeats grease" {
     let entropy = fixed()
-    for (length, wanted) in [(1u64, 512u64), (207u64, 512u64), (208u64, 513u64), (211u64, 516u64), (212u64, 512u64), (213u64, 513u64)] {
-        let host = std.text.from_utf8_lossy(blood_tls.testing.repeated(97, length))
-        assert client_hello(.Safari, host, entropy, .None).len() == wanted
-    }
     entropy.grease = blood_tls.testing.repeated(0x55, 32)
     let hello = client_hello(.Safari, "a", entropy, again_with(P256, "crumbs"))
     assert hello[hello.len() - 5..hello.len()] == [0x4a, 0x4a, 0, 1, 0]
