@@ -17,7 +17,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 99 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 105 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
@@ -62,7 +62,7 @@ As a library it checks revocation only when the server staples the answer. The c
 - As Chrome, one connection for all redirects on the same site: from my connection a hop on httpbin.org takes 107 ms, against 360 ms on a new connection
 - The ClientHello, HTTP/2 settings and headers of Chrome 158, tested against recordings of the real browser (see below), or of Safari 18.4, tested against recordings of another client that replays it
 
-Sockets, DNS, gzip, deflate and zstd come from Blood's standard library. The rest is in this repo, with no third-party dependency.
+Sockets, DNS, gzip, deflate, zstd, and since 2026-12-24 the ciphers and hashes (AES-GCM, ChaCha20-Poly1305, SHA) come from Blood's standard library. The rest is in this repo, with no third-party dependency.
 
 ## What it leaves out
 
@@ -77,7 +77,24 @@ Sockets, DNS, gzip, deflate and zstd come from Blood's standard library. The res
 
 I have not checked the cryptography for timing leaks. The P-384 key exchange certainly takes a time that depends on its secret, which lasts for one connection.
 
+## Faster downloads (2026-12-24, Apple M4 Pro, Blood 0.0.22)
+
+The ciphers and hashes were plain portable code in this repo. They now come from Blood's standard library, which uses the CPU's AES and SHA instructions, and records are decrypted straight into the page. A 64 MB download from a server on the same machine, 9 runs each, alternating:
+
+| MB/s | before | after |
+|---|---|---|
+| AES-128-GCM | 123 | 1791 |
+| ChaCha20-Poly1305 | 247 | 1076 |
+
+The binary grew from 1251 to 1365 KB. Handshakes did not change.
+
+A page sent in HTTP/1.1 chunks used to be read again from the start after every record, so any server could stall the client: 16 MB in 16 KB chunks took 7.24 s and 51 MB of memory. It now takes 0.05 s and 21 MB.
+
+The standard library checks an AES tag before it decrypts. For ChaCha20 it decrypts while it checks, and wipes the result if the tag is wrong. The caller never sees it either way.
+
 ## Benchmark against Rust (2026-12-23, Apple M4 Pro, Blood 0.0.20, rustc 1.94.0)
+
+These numbers are from before the change above, when both clients used their own portable ciphers.
 
     bench/compare.py PATH_TO_RATTLE_TLS
 
@@ -118,7 +135,7 @@ Each client checks two ECDSA signatures in that handshake. With timers around ea
 | ECDSA P-256 verify | 366.5 | 371.8 | 280.7 | 0.76 |
 | ECDSA P-384 verify | 696.1 | 715.2 | 638.5 | 0.89 |
 
-Both sides are plain portable code. Neither uses the CPU's AES or SHA instructions, which production TLS libraries do.
+On that day both sides were plain portable code, without the CPU's AES and SHA instructions.
 
 One known difference in the source: Rust multiplies big numbers through `u128`. Blood has no `u128`, so it multiplies with `std.u64.mul_wide` and adds the carries itself. I suspect that and Blood's allocator explain its lead on RSA and ECDSA, but I have not tested either guess. I have not found out why Rust is slower on the two hashes. Building Rust with one codegen unit or for the native CPU did not close the gap.
 
