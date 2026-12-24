@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 client=$(realpath "${1:?usage: test_servers.sh CLIENT}")
+here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 servers=()
 options=()
@@ -50,6 +51,7 @@ try() {
   local title=$1 wanted=$2 leaf=$3 chain=$4 staple=${5:-} output at=127.0.0.1 extra=()
   port=$((port + 1))
   [ "${host-}" != "[::1]" ] || at=::1
+  "$here/free_ports.sh" "$port"
   if [ -n "$chain" ]; then
     cat $chain > "$port.chain"
     extra+=(-cert_chain "$port.chain")
@@ -213,6 +215,7 @@ try "authority that forbids equal policies" ,200 from_unmapped unmapped.pem
 try "authority that demands a policy" "$untrusted" from_demanding demanding.pem
 
 web=$((port + 100))
+"$here/free_ports.sh" "$web" $((web + 1)) $((web + 2))
 python3 -m http.server --bind 127.0.0.1 "$web" > web.log 2>&1 &
 servers+=($!)
 disown

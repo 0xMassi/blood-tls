@@ -189,6 +189,8 @@ def tunnel(connection, _):
 def serve(handle, context=None, is_long=False, log=None):
     log = opened if log is None else log
     for port in ports:
+        if subprocess.run([HERE / "free_ports.sh", str(port)]).returncode:
+            sys.exit(1)
         try:
             listener = socket.create_server(("127.0.0.1", port), backlog=128)
             if is_long:
