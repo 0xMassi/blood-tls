@@ -176,7 +176,15 @@ On a CPU without AES instructions the standard library falls back to portable co
 
     bench/scoreboard.py
 
-builds a small client on each library, takes turns between them against the same local server, and checks in the server's own log that every run used the cipher and key exchange it claims. It needs Rust, Go, CMake and Homebrew's OpenSSL 3. One part, such as `bench/scoreboard.py handshake`, takes about 90 seconds.
+builds a small client on each library, takes turns between them against the same local server, and checks in the server's own log that every run used the cipher and key exchange it claims.
+
+To repeat it you need a Mac with Apple silicon, Blood 0.0.22, Rust, Go 1.27, CMake, Xcode's command line tools and Homebrew's `openssl@3`. The script does not run on Linux.
+
+    git clone https://github.com/0xMassi/blood-tls && cd blood-tls
+    bench/scoreboard.py handshake
+    bench/scoreboard.py
+
+The second command measures the handshakes, the third all five parts. The first run also downloads BoringSSL at a pinned commit and builds the rivals, which it keeps in `~/.cache/blood-tls/rivals`. After that a part takes about 90 seconds. Close other programs first: a busy machine widens the intervals. If Homebrew is not in `/opt/homebrew`, set `OPENSSL3` to the folder of its `openssl@3`. `bench/scoreboard.py show` prints the last results again, with a note under each row on how it was measured.
 
 Counted over all 85 rows, Blood wins 47, loses 24, and 14 are level. It wins a row only when it beats every rival there, and loses it when any rival beats it, so the many small variants of one loss each count. `bench/scoreboard.csv` has all of them with their intervals. They come from one afternoon on a machine with other work on it, at load 5 to 9 on 12 cores. Runs at load 13 to 25 gave the same handshake winners, with shares of the time within 0.03. "Level" means that the 99% interval includes 1.00.
 
@@ -356,4 +364,4 @@ tls.peet.ws reports the same JA4, peetprint and HTTP/2 fingerprint for the Rust 
 
 ## License
 
-MIT
+MIT. Two files hold data from others: `suffixes.blood` is made from the Public Suffix List, under the MPL 2.0 as its header says, and `dictionary.blood` is the dictionary of [brotli](https://github.com/google/brotli/blob/master/LICENSE), copyright the Brotli Authors, also MIT.
