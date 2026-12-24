@@ -31,7 +31,7 @@ pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64, is_secure
                 while dots < value.len() && value.byte(dots) == 46 { dots += 1 }
                 let domain = std.text.ascii_lower_str(std.text.from_utf8_lossy(value[dots..value.len()]))
                 let is_suffix = is_shared_suffix(domain)
-                if !is_within(host, domain) || domain != host && is_suffix { return }
+                if !is_within(host, domain) || domain != host && !is_same_site(host, domain) { return }
                 has_domain = true
                 cookie.domain = domain
                 cookie.is_shared = !is_suffix
