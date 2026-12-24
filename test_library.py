@@ -398,6 +398,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     case("one connection for three fetches", lambda last: used(fresh)(last) and len(seen) == 3, *in_turn, *[page] * 3)
     case("one connection for three fetches over HTTP/2", lambda last: used((two, False))(last) and [stream for stream, *_ in seen] == [1, 3, 5], *in_turn, *[page_two] * 3)
+    case("a kept state longer than the first room for it", used((two, False)), *in_turn, "-H", f"X-Long: {'a' * 3500}", *[page_two] * 3)
     case("one plain connection for POST and GET", lambda last: used((web, False))(last) and [body for *_, body in seen] == [b"a=1", b""], *in_turn, *form, f"{base}/", "-X", "GET", "-d", "", f"{base}/")
     case("none kept when the host does not want it", used(fresh, fresh), *in_turn, "--fresh", *[page] * 2)
     case("an idle connection is closed, its ticket used", used(fresh, resumed, resumed), *in_turn, "--idle", "0", *[page] * 3)

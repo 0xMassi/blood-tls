@@ -137,7 +137,11 @@ static int64_t on_take(void *context, const char *key, size_t key_size, char *in
     for (int i = 0; i < pool_size; i++) {
         int at = (first + i) % pool_size;
         struct kept *kept = &pool[at];
-        if (kept->key_size != key_size || memcmp(kept->key, key, key_size) != 0 || kept->size > size) continue;
+        if (kept->key_size != key_size || memcmp(kept->key, key, key_size) != 0) continue;
+        if (kept->size > size) {
+            fd = -(int64_t)kept->size;
+            break;
+        }
         memcpy(into, kept->state, kept->size);
         if (rand_r(&dice) % 50 == 0) {
             into[(size_t)rand_r(&dice) % kept->size] ^= (char)(1 << rand_r(&dice) % 8);

@@ -3,6 +3,7 @@ namespace blood_tls
 priv const BUFFER: u64 = 17408
 priv const FIRST: u64 = 4096
 priv const MAX_STATE: u64 = 131072
+priv const FIRST_STATE: u64 = 4096
 priv const DIGEST: u64 = 32
 
 pub shareable extern service Host {
@@ -100,7 +101,7 @@ pub fn blood_tls_fetch(calls: Calls, browser: u32, wants_proofs: u32, limit: u32
             let start = std.num.min(DIGEST, roots.len())
             let trust = roots[0..start].to_vec()
             trust.push_bytes([browser.to_u8(), if wants_proofs != 0 { 1 } else { 0 }])
-            let state: Vec<u8> = Vec.filled(if is_pooled { MAX_STATE } else { 0 }, 0u8)
+            let state: Vec<u8> = Vec.filled(if is_pooled { FIRST_STATE } else { 0 }, 0u8)
             let may_reuse = is_pooled
             while trip.hops < trip.limit {
                 let target = blood_tls.http.split_url(trip.url)?
@@ -111,14 +112,14 @@ pub fn blood_tls_fetch(calls: Calls, browser: u32, wants_proofs: u32, limit: u32
                 let line: Option<blood_tls.trip.Line> = .None
                 let connection: i64 = -1
                 while may_reuse && line is .None {
-                    connection = Host.take(calls.take, calls.context, place, mut state)
+                    connection = calls.taken(place, mut state)
                     if connection < 0 { break }
                     line = provide { Through(calls, connection) } { trip.wake(state) }
                     if line is .None { Host.close(calls.close, calls.context, connection) }
                 }
                 if line is .None {
                     if target.is_secure { check_roots(roots)? }
-                    if is_pooled && target.is_secure && Host.take(calls.take, calls.context, ticket_key(host, port, trust), mut state) >= 0 { trip.add_ticket(state) }
+                    if is_pooled && target.is_secure && calls.taken(ticket_key(host, port, trust), mut state) >= 0 { trip.add_ticket(state) }
                     connection = Host.open(calls.open, calls.context, host, port.to_u32())
                     if connection < 0 { fail Failed { why: "connect: refused by the host" } }
                 }
@@ -150,6 +151,16 @@ pub fn blood_tls_fetch(calls: Calls, browser: u32, wants_proofs: u32, limit: u32
             }
         }
     } }
+}
+
+priv fn Calls.taken(c: Calls, key: [u8], mut state: Vec<u8>) -> i64 needs { Host } {
+    loop {
+        let found = Host.take(c.take, c.context, key, mut state)
+        if found >= -1 { return found }
+        let size = (-found).to_u64()
+        if size <= state.len() || size > MAX_STATE { return -1 }
+        state = Vec.filled(size, 0)
+    }
 }
 
 priv fn pool_key(origin: str, trust: [u8]) -> Vec<u8> {

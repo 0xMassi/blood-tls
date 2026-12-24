@@ -148,11 +148,12 @@ impl Pool {
         all.push(new);
     }
 
-    fn take(&self, key: &[u8], idle: Duration) -> Option<Kept> {
+    fn take(&self, key: &[u8], idle: Duration, room: usize) -> Result<Kept, i64> {
         let mut all = self.0.lock().unwrap();
         all.retain(|kept| kept.stream.is_none() || kept.since.elapsed() < idle.min(kept.most));
-        let newest = all.iter().rposition(|kept| kept.key == key)?;
-        Some(all.remove(newest))
+        let newest = all.iter().rposition(|kept| kept.key == key).ok_or(-1)?;
+        let size = all[newest].state.len();
+        if size > room { Err(-(size as i64)) } else { Ok(all.remove(newest)) }
     }
 }
 
@@ -314,7 +315,10 @@ extern "C" fn keep(context: *mut c_void, id: i64, key: *const u8, key_length: us
 extern "C" fn take(context: *mut c_void, key: *const u8, key_length: usize, into: *mut u8, into_length: usize) -> i64 {
     let (host, key) = unsafe { (host(context), bytes(key, key_length)) };
     let into = unsafe { std::slice::from_raw_parts_mut(into, into_length) };
-    let Some(kept) = host.pool.take(&full_key(host, key), host.options.idle) else { return -1 };
+    let kept = match host.pool.take(&full_key(host, key), host.options.idle, into.len()) {
+        Ok(kept) => kept,
+        Err(missing) => return missing,
+    };
     into[..kept.state.len()].copy_from_slice(&kept.state);
     let Some(stream) = kept.stream else { return 0 };
     host.cancel.watch(&stream);
