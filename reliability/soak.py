@@ -36,7 +36,9 @@ def main():
                 urls += [f"ehttps://localhost:{port}"] * 3
             urls += [f"phttps://localhost:{port}" for port in (new, old)] * 3
             urls += [f"mhttps://localhost:{port}" for port in (new_dying, old_dying)] * 3
-            done = subprocess.run([f"{folder}/soak", seconds, rate, f"{folder}/root.pem", *urls], stdout=subprocess.PIPE, text=True, env={**os.environ})
+            done = subprocess.run([f"{folder}/soak", seconds, rate, f"{folder}/root.pem", *urls], stdout=subprocess.PIPE, text=True, env={"ASAN_OPTIONS": "symbolize=0", "TSAN_OPTIONS": "symbolize=0", **os.environ}, timeout=float(seconds) + 60)
+        except subprocess.TimeoutExpired:
+            sys.exit("PROBLEM: hangs")
         finally:
             server.kill()
             server.wait()

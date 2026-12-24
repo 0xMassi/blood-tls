@@ -64,6 +64,8 @@ SOAKED = [
     ("wrong answers", [], "embed.blood", "    out.push_str(origin)\n", ""),
     ("wrong answers", [], "trip.blood", "exchange: packed.exchange, until", "exchange: blood_tls.http2.Exchange.new(t.browser), until"),
     ("memory", [], "reliability/soak.c", "    fetch->pages++;", "    fetch->pages++;\n    static char *volatile kept;\n    kept = malloc(65536);\n    if (kept) memset(kept, 1, 65536);"),
+    ("heap-use-after-free", ["--asan"], "reliability/soak.c", ".state = malloc(size)}", ".state = (char *)(uintptr_t)state}"),
+    ("data race", ["--tsan"], "reliability/soak.c", "    if (count > 0) atomic", "    static volatile long plain;\n    plain = plain + count;\n    if (count > 0) atomic"),
 ]
 
 
@@ -130,7 +132,7 @@ def main():
             if problem:
                 return f"soak {problem_wanted} {edit[0]}", problem
             done = subprocess.run([package / "reliability" / "soak.py", "12", "300", *flags], capture_output=True, text=True)
-            said = [line for line in (done.stdout + done.stderr).splitlines() if "PROBLEM: " in line or "WARNING: " in line]
+            said = [line for line in (done.stdout + done.stderr).splitlines() if "PROBLEM: " in line or "WARNING: " in line or "ERROR: " in line]
             found = [line for line in said if problem_wanted in line]
             return f"soak {problem_wanted} {edit[0]}", "caught: " + found[0] if done.returncode and found else f"NOT CAUGHT: {(done.stdout + done.stderr)[-300:]}"
 
