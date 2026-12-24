@@ -1,0 +1,56 @@
+namespace blood_tls.extra
+
+priv const NAMES: [str; 4] = ["AES-256-GCM seal 16 KB", "X25519 make key", "P-384 make key", "P-384 shared secret"]
+
+struct Inputs { data: Vec<u8>, key: Vec<u8>, nonce: [u8; 12], aes: blood_tls.cipher.Cipher, out: Vec<u8>, secret: Vec<u8>, peer: Vec<u8> }
+
+@inline(never)
+priv fn run(which: u64, mut s: Inputs, i: u64) -> bool {
+    let salt = (i & 255).to_u8()
+    match which {
+        0 => {
+            s.nonce[0] = salt
+            s.out.clear()
+            s.aes.seal(s.nonce, [], s.data, [], mut s.out)
+            s.out[0].black_box() == s.out[0]
+        }
+        1 => {
+            s.key[1] = salt
+            let out = blood_tls.x25519.public_key(s.key)
+            out[0].black_box() == out[0]
+        }
+        2 => {
+            s.secret[1] = salt
+            blood_tls.ecdsa.public_key(.P384, s.secret) is .Some(_)
+        }
+        _ => {
+            s.secret[1] = salt
+            blood_tls.ecdsa.shared_secret(.P384, s.secret, s.peer) is .Some(_)
+        }
+    }
+}
+
+priv fn time(which: u64, mut s: Inputs, count: u64) -> u64 {
+    let start = std.perf.now_ns()
+    for i in 0..count { assert run(which, mut s, i) }
+    std.perf.now_ns() - start
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, NotFound } {
+    let s = Inputs {
+        data: blood_tls.testing.counting(0, 16384),
+        key: blood_tls.testing.counting(1, 32),
+        nonce: [9; 12],
+        aes: blood_tls.cipher.Cipher.aes_gcm(blood_tls.testing.counting(1, 32)),
+        out: [],
+        secret: blood_tls.testing.counting(1, 48),
+        peer: blood_tls.ecdsa.public_key(.P384, blood_tls.testing.repeated(7, 48)).get()?,
+    }
+    for which in 0..NAMES.len() {
+        let count: u64 = 1
+        while time(which, mut s, count) < 5000000 { count *= 2 }
+        let best: u64 = 0xffffffffffffffff
+        for _ in 0..7 { best = std.num.min(best, time(which, mut s, count)) }
+        std.sys.Stdio.write_out("${NAMES[which]},${best / count}\n")?
+    }
+}

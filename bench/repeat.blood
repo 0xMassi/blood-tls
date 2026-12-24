@@ -1,0 +1,44 @@
+namespace blood_tls.repeat
+
+priv const PATIENCE: u64 = 20000000000
+
+priv layer Printer: blood_tls.trip.Guide needs { std.sys.Stdio, std.sys.Clock } {
+    fn check(links: Vec<blood_tls.x509.Link>, staple: Option<Vec<u8>>) fails { blood_tls.Failed } {
+        blood_tls.revocation.check_staple(links, staple, blood_tls.roots.now())?
+    }
+
+    fn arrived(url: str, steps: Vec<u64>, response: blood_tls.http.Response) fails { blood_tls.Failed } {
+        let line = url.clone()
+        for (from, to) in [(0u64, 1u64), (1u64, 2u64), (2u64, 3u64), (3u64, 4u64), (4u64, 5u64), (0u64, 6u64)] {
+            line.push(",")
+            line.push_f64_trimmed((steps[to] - steps[from]).to_f64() / 1000000.0, 3)
+        }
+        try { std.sys.Stdio.write_out("${line},${response.status}\n")? } catch { _ => fail blood_tls.Failed { why: "cannot print" } }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let args = std.os.args()
+    let browser: blood_tls.hello.Browser = if args.len() > 2 { .Safari } else { .Chrome }
+    try {
+        for _ in 0..std.num.parse_u64(args[0])? {
+            let trip = blood_tls.trip.Trip.new(browser, blood_tls.roots.load()?, args[1], 1, [])?
+            let target = blood_tls.http.split_url(trip.url)?
+            let steps: Vec<u64> = [std.sys.Clock.now()]
+            let addresses = blood_tls.http.resolve(target)?
+            steps.push(std.sys.Clock.now())
+            let fd = blood_tls.http.dial(addresses)?
+            defer std.sys.Net.close_quiet(move fd)
+            steps.push(std.sys.Clock.now())
+            let _ = provide { blood_tls.tls.Socket(fd, PATIENCE), Printer } { trip.ride(move target, move steps)? }
+        }
+        std.sys.Stdio.eprintln("allocations ${std.perf.heap_allocs()} ${std.perf.heap_bytes()}")
+        0
+    } catch {
+        blood_tls.Failed { why } => {
+            std.sys.Stdio.eprintln(why)
+            1
+        }
+        _ => ?
+    }
+}
