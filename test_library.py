@@ -39,6 +39,8 @@ def answer_one(connection, port):
         connection.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n".encode() + b"x" * size)
     elif path == "/extra":
         connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
+    elif method == "HEAD":
+        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Encoding: br\r\n\r\n")
     elif path == "/slow":
         connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n")
         for _ in range(60):
@@ -195,8 +197,34 @@ with tempfile.TemporaryDirectory() as folder:
     case("own headers", lambda last: last.startswith("200") and all(line in seen[0][1] for line in ("Authorization: secret", "Cookie: mine=1", "Accept-Language: it\r\n")) and seen[0][1].count("Accept-Language") == 1, *own, f"{base}/")
     case("redirect on the same site keeps them", lambda last: last.startswith("200") and "Authorization: secret" in seen[1][1] and "mine=1; s=1" in seen[1][1], *own, f"{base}/near")
     case("redirect to another site drops secrets", lambda last: last.startswith("200") and "secret" not in seen[1][1] and "Cookie" not in seen[1][1], *own, f"{base}/away")
+    form = ["-X", "POST", "-d", "a=1", "-H", "Content-Type: application/x-www-form-urlencoded", "-H", "Authorization: secret"]
+
+    def sent(at, method, body, *lines):
+        return lambda last: last.startswith("200") and len(seen) == at + 1 and seen[at][1].startswith(f"{method} ") and seen[at][2] == body and all(line in seen[at][1] for line in lines)
+
+    names = "Host Connection Content-Length Cache-Control sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform Upgrade-Insecure-Requests Content-Type User-Agent Origin Accept Sec-Fetch-Site Sec-Fetch-Mode Sec-Fetch-Dest Referer Accept-Encoding Accept-Language".split()
+    case("POST in Chrome's order", lambda last: [line.split(": ")[0] for line in seen[0][1].splitlines()[1:]] == names, *form[:-2], "-H", "Referer: https://localhost/", f"https://localhost:{good}/")
+    for status in (301, 302, 303):
+        case(f"POST becomes GET after {status}", lambda last: sent(1, "GET", b"")(last) and "Content-" not in seen[1][1] and "Origin" not in seen[1][1], *form, f"{base}/{status}")
+        case(f"PUT after {status}", sent(1, "GET" if status == 303 else "PUT", b"" if status == 303 else b"a=1"), "-X", "PUT", "-d", "a=1", f"{base}/{status}")
+    for status in (307, 308):
+        case(f"POST is repeated after {status}", sent(1, "POST", b"a=1", "Content-Length: 3\r\n", "Content-Type: ", "Authorization: ", f"Origin: {base}\r\n"), *form, f"{base}/{status}")
+    case("form to another site keeps the body, not the secret", lambda last: sent(1, "POST", b"a=1", "Origin: null\r\n")(last) and "secret" not in seen[1][1], *form, f"{base}/away307")
+    case("fetch to another site says where it comes from", sent(1, "POST", b"{}", f"Origin: {base}\r\n"), "-X", "POST", "-d", "{}", "-H", "Content-Type: application/json", f"{base}/away307")
+    case("the same site sees the whole Referer", sent(1, "GET", b"", f"Referer: {base}/a?b\r\n"), "-H", f"Referer: {base}/a?b", f"{base}/near")
+    case("another site sees only its origin", sent(1, "GET", b"", f"Referer: {base}/\r\n"), "-H", f"Referer: {base}/a?b", f"{base}/away")
+    case("a plain site sees no Referer from a secure one", lambda last: sent(1, "GET", b"")(last) and "Referer" not in seen[1][1], "-H", "Referer: https://a.b/", f"{base}/away")
+    case("PATCH", sent(0, "PATCH", b"x", "Content-Length: 1\r\n"), "-X", "PATCH", "-d", "x", f"{base}/")
+    case("DELETE", lambda last: sent(0, "DELETE", b"")(last) and "Content-Length" not in seen[0][1], "-X", "DELETE", f"{base}/")
+    case("POST without a body", sent(0, "POST", b"", "Content-Length: 0\r\n"), "-X", "POST", f"{base}/")
+    case("HEAD", lambda last: sent(0, "HEAD", b"")(last) and " 0 bytes " in last, "-X", "HEAD", f"{base}/")
+    case("HEAD after a redirect", sent(1, "HEAD", b""), "-X", "HEAD", f"{base}/303")
     case("GET with a body", lambda last: last.startswith("000") and not seen, "-d", "x", f"{base}/")
     case("unknown method", lambda last: last.startswith("000") and not seen, "-X", "get", f"{base}/")
+    large = os.urandom(300000)
+    (folder / "large").write_bytes(large)
+    case("large POST over HTTP/1.1", sent(0, "POST", large), "-X", "POST", "--file", folder / "large", f"https://localhost:{good}/")
+    case("large POST over HTTP/2 with a small window", lambda last: last.startswith("200") and seen[0][2] == large and b"\x83" in seen[0][1], "-X", "POST", "--file", folder / "large", f"https://localhost:{two}/")
     case("no redirects", lambda last: last.startswith("302") and len(seen) == 1, "--limit", "1", f"{base}/near")
     case("too many redirects", "000 too many redirects", "--limit", "0", f"{base}/near")
     for header in ("X: a\nY: b", "X: a\rY: b", "Host: other", "Content-Length: 5", "nothing", ": x"):
@@ -227,7 +255,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     case("one connection for three fetches", lambda last: used(fresh)(last) and len(seen) == 3, *in_turn, *[page] * 3)
     case("one connection for three fetches over HTTP/2", lambda last: used((two, False))(last) and [stream for stream, *_ in seen] == [1, 3, 5], *in_turn, *[page_two] * 3)
-    case("one plain connection for two fetches", used((web, False)), *in_turn, *[f"{base}/"] * 2)
+    case("one plain connection for POST and GET", lambda last: used((web, False))(last) and [body for *_, body in seen] == [b"a=1", b""], *in_turn, *form, f"{base}/", "-X", "GET", "-d", "", f"{base}/")
     case("none kept when the host does not want it", used(fresh, fresh), *in_turn, "--fresh", *[page] * 2)
     case("an idle connection is closed, its ticket used", used(fresh, resumed, resumed), *in_turn, "--idle", "0", *[page] * 3)
     case("the same over HTTP/2", used((two, False), (two, True)), *in_turn, "--idle", "0", *[page_two] * 2)
@@ -239,8 +267,11 @@ with tempfile.TemporaryDirectory() as folder:
         case(f"another proxy shares nothing, idle {idle}", lambda last: last.startswith("200") and opened[0] == fresh and opened[1:].count(fresh) == 2 and len(opened) == 5, *in_turn, "--idle", idle, page, "--proxy", f"127.0.0.1:{proxy}", page, "--proxy", f"127.0.0.1:{serve(tunnel)}", page)
         case(f"another browser shares nothing, idle {idle}", used(fresh, fresh, *[resumed] * (idle == "0")), *in_turn, "--idle", idle, page, "--safari", page, "--chrome", page)
         case(f"Safari twice, idle {idle}", used(*[fresh] * (1 + (idle == "0"))), *in_turn, "--idle", idle, "--safari", *[page] * 2)
-    case("a connection closed in silence is replaced", used(fresh, resumed), *in_turn, f"{page}last", page)
-    case("a GET that finds nobody there is sent again", used(fresh, resumed), *in_turn, f"{page}deaf", page)
+    case("POST never sent: a connection closed in silence is replaced first", used(fresh, resumed), *in_turn, f"{page}last", *form, page)
+    for method in ("GET", "HEAD", "PUT", "DELETE"):
+        case(f"{method} may run twice: sent again when nobody answers", used(fresh, resumed), *in_turn, f"{page}deaf", "-X", method, page)
+    for method in ("POST", "PATCH"):
+        case(f"{method} may have run: not sent again when nobody answers", lambda last: last.startswith("000 receive: UnexpectedEof") and opened == [fresh], *in_turn, f"{page}deaf", "-X", method, page)
     case("a GET cut off in its answer is not sent again", lambda last: last.startswith("000") and opened == [fresh], *in_turn, page, f"{page}cut")
     case("a connection with bytes left over is not kept", used(fresh, resumed), *in_turn, f"{page}extra", page)
     for scheme, count in (("Negotiate", 2), ("ntlm", 2), ("Bearer", 1)):

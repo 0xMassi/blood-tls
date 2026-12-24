@@ -64,8 +64,7 @@ layer Reporter(calls: Calls): blood_tls.trip.Guide needs { Host, std.sys.Clock }
 pub fn blood_tls_fetch_2(calls: Calls, browser: u32, limit: u32, method: [u8], url: [u8], headers: [u8], body: [u8], roots: [u8]) -> i32 {
     provide { std.Unsafe } { provide { Host, std.sys.Clock.Live, std.sys.Random.Live } {
         try {
-            if text(method)? != "GET" || body.len() > 0 { fail Failed { why: "only GET without a body" } }
-            let trip = prepare(browser, limit.to_u64(), url, headers)?
+            let trip = prepare(browser, limit.to_u64(), method, url, headers, body)?
             let is_pooled = calls.keep != 0 && calls.take != 0 && !trip.signs_connection()
             let trust = std.crypto.sha256(roots).to_vec()
             trust.push(browser.to_u8())
@@ -128,14 +127,14 @@ priv fn pool_key(origin: str, trust: [u8]) -> Vec<u8> {
 
 priv fn ticket_key(host: str, port: u16, trust: [u8]) -> Vec<u8> { pool_key("ticket ${host}:${port}", trust) }
 
-priv fn prepare(browser: u32, limit: u64, url: [u8], headers: [u8]) -> blood_tls.trip.Trip needs { std.sys.Clock } fails { Failed } {
+priv fn prepare(browser: u32, limit: u64, method: [u8], url: [u8], headers: [u8], body: [u8]) -> blood_tls.trip.Trip needs { std.sys.Clock } fails { Failed } {
     let kind: blood_tls.hello.Browser = match browser {
         0 => .Chrome
         1 => .Safari
         _ => fail Failed { why: "unknown browser" }
     }
     let trust = blood_tls.x509.Trust { roots: [], now: blood_tls.roots.now() }
-    blood_tls.trip.Trip.new(kind, move trust, text(url)?, limit, read_headers(text(headers)?)?)?
+    blood_tls.trip.Trip.new(kind, move trust, text(url)?, limit, read_headers(text(headers)?)?, text(method)?, body.to_vec())?
 }
 
 priv fn text(bytes: [u8]) -> str fails { Failed } {
