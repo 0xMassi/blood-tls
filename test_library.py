@@ -307,6 +307,8 @@ with tempfile.TemporaryDirectory() as folder:
     case("IPv6 address", lambda last: last.startswith("200") and f"Host: {six[7:-1]}\r\n" in seen[0][1], six)
     alone = subprocess.run([folder / "blood-tls", six], capture_output=True, text=True, timeout=30, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
     verdict("IPv6 address, command line", alone.stdout.strip().endswith(",200"), alone.stdout + alone.stderr)
+    saved = [subprocess.run([folder / "blood-tls", six, target], capture_output=True, text=True, timeout=30, env={**os.environ, "SSL_CERT_FILE": trusted[0]}) for target in ("/dev/null", "/dev/stdout")]
+    verdict("body into a device and a pipe", [(one.returncode, one.stdout.partition(",200\n")[2]) for one in saved] == [(0, ""), (0, "ok")], [one.stderr for one in saved])
     case("trusted certificate", "200", f"https://localhost:{good}/")
     case("trusted certificate, TLS 1.2", "200", f"https://localhost:{old}/")
     case("Safari", "200", "--safari", f"https://localhost:{good}/")
