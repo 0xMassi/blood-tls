@@ -14,6 +14,7 @@ priv fn split(url: str) -> Option<Url> {
 
 test "http urls split" {
     assert split("https://a.b") == .Some(Url { host: "a.b", port: 443, path: "/" })
+    assert split("https://a.b:/x") == .Some(Url { host: "a.b", port: 443, path: "/x" })
     assert split("https://a.b:8443/x?y") == .Some(Url { host: "a.b", port: 8443, path: "/x?y" })
     assert split("http://A.b") == .Some(Url { is_secure: false, host: "a.b", port: 80, path: "/" })
     assert split("http://a.b:443").get()?.authority() == "a.b:443"
@@ -200,6 +201,17 @@ test "http redirects lead somewhere" {
         ("https://a.b/c", "/...", "https://a.b/..."),
         ("https://a.b/c/d?e", "#top", "https://a.b/c/d?e"),
         ("https://[::1]:9/a", "b", "https://[::1]:9/b"),
+        ("https://a.b/c/d?e", "\\\\x.y\\z?u=\\", "https://x.y/z?u=\\"),
+        ("https://a.b/c/d?e", "/\\x.y", "https://x.y/"),
+        ("https://a.b/c/d?e", "..\\z", "https://a.b/z"),
+        ("https://a.b/c/d?e", "///x.y/z", "https://x.y/z"),
+        ("https://a.b/c/d?e", "https:/z", "https://a.b/z"),
+        ("https://a.b/c/d?e", "https:z", "https://a.b/c/z"),
+        ("https://a.b/c/d?e", "http:/x.y/z", "http://x.y/z"),
+        ("https://a.b/c/d?e", "./y:z", "https://a.b/c/y:z"),
+        ("https://a.b/c/d?e", "y/x:z", "https://a.b/c/y/x:z"),
+        ("https://a.b/c/d?e", "mailto:y", "mailto:y"),
+        ("https://a.b/c/d?e", "App-1://y/z", "App-1://y/z"),
     ] {
         assert follow(from, location) == to
     }

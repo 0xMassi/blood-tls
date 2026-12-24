@@ -275,14 +275,19 @@ priv fn packed(mut t: std.Tape) {
 }
 
 priv fn addresses(mut t: std.Tape) {
-    let pieces = ["http://", "https://", "//", "/", "a.b", "?", "#", ":", "@", "%", "..", " ", "\r\n", "é", "\\", "[", "x", "443", "."]
+    let pieces = ["http://", "https://", "//", "/", "a.b", "?", "#", ":", "@", "%", "..", " ", "\r\n", "é", "\\", "[", "x", "443", ".", "%2e", "..", "[::1]", "mailto:", "HTTPS://"]
     let location = ""
     for _ in 0..t.pick(8) { location.push(pieces[t.pick(pieces.len())]) }
     let next = blood_tls.http.follow("https://a.b/c/d?e", location)
     for i in 0..next.len() { assert next.byte(i) > 32 && next.byte(i) < 127 }
     let target = try { blood_tls.http.split_url(next)? } catch { blood_tls.Failed { .. } => return }
     assert target.path.starts_with("/")
-    for bad in ["/", "?", "@", ":", "#"] { assert !target.host.contains(bad) }
+    for bad in ["/", "?", "@", "#", "\\"] { assert !target.host.contains(bad) }
+    assert !target.host.contains(":") || target.host.starts_with("[")
+    if !location.contains("//") && !location.contains("\\") && !location.contains(":/") { assert target.host == "a.b" && target.port == 443 }
+    let path = std.text.split(target.path, "?")[0].replace("%2e", ".")
+    for part in std.text.split(path, "/") { assert part != "." && part != ".." }
+    assert blood_tls.http.follow(next, "") == next
 }
 
 priv fn jar(mut t: std.Tape) {

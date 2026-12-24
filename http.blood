@@ -161,7 +161,7 @@ pub fn split_url(url: str) -> Url fails { blood_tls.Failed } {
     if end < site.len() {
         host = std.text.from_utf8_lossy(site[0..end])
         if site.byte(end) != 58 { fail bad }
-        port = try { std.text.parse_u64(site[end + 1..site.len()])? } catch { _ => fail bad }
+        if end + 1 < site.len() { port = try { std.text.parse_u64(site[end + 1..site.len()])? } catch { _ => fail bad } }
     }
     if host.starts_with("[") && !is_long_address(host) { fail bad }
     if host == "" || host.contains("@") || port > 65535 { fail bad }
@@ -234,9 +234,11 @@ pub fn download(url: str, question: Option<Vec<u8>>) -> Vec<u8> needs { std.sys.
 pub fn follow(url: str, location: str) -> str {
     let digits = "0123456789ABCDEF"
     let target = ""
+    let in_path = true
     for byte in std.bytes.of_str(before(location, "#").trim()) {
+        if byte == 63 { in_path = false }
         if byte > 32 && byte < 127 {
-            target.push_byte(byte)
+            target.push_byte(if byte == 92 && in_path { 47 } else { byte })
         } else {
             target.push_byte(37)
             target.push_byte(digits.byte((byte >> 4).to_u64()))
@@ -245,11 +247,17 @@ pub fn follow(url: str, location: str) -> str {
     }
     let scheme = std.text.ascii_lower_str(before(url, "://"))
     let (site, path, query) = pieces(url)
-    let own = before(target, "://")
-    let has_scheme = own != target && !own.contains("/") && !own.contains("?")
-    if has_scheme || target.starts_with("//") {
-        if has_scheme { scheme = std.text.ascii_lower_str(own) }
-        let there = pieces(if has_scheme { target.clone() } else { "${scheme}:${target}" })
+    let own = std.text.ascii_lower_str(before(target, ":"))
+    if own != std.text.ascii_lower_str(target) && is_scheme(own) {
+        if own != "http" && own != "https" { return target }
+        target = after(target, ":")
+        if own != scheme { target = "//${target}" }
+        scheme = own
+    }
+    if target.starts_with("//") {
+        let start: u64 = 2
+        while start < target.len() && target.byte(start) == 47 { start += 1 }
+        let there = pieces("${scheme}://${std.text.from_utf8_lossy(target[start..target.len()])}")
         site = there.0.clone()
         path = there.1.clone()
         query = there.2.clone()
@@ -265,6 +273,15 @@ pub fn follow(url: str, location: str) -> str {
         }
     }
     "${scheme}://${site}${without_dots(path)}${query}"
+}
+
+priv fn is_scheme(name: str) -> bool {
+    for i in 0..name.len() {
+        let byte = name.byte(i)
+        let is_letter = byte >= 97 && byte <= 122
+        if !is_letter && (i == 0 || (byte < 48 || byte > 57) && byte != 43 && byte != 45 && byte != 46) { return false }
+    }
+    name.len() > 0
 }
 
 priv fn without_dots(path: str) -> str {
