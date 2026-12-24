@@ -288,7 +288,7 @@ priv fn ask(trip: Trip, mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http
         let incoming = blood_tls.http.Incoming.new(trip.asked.method != "HEAD")
         loop {
             let is_open = tls.read(mut incoming.received)?
-            if steps.len() == 5 { steps.push(std.sys.Clock.now()) }
+            if steps.len() == 5 && incoming.received.len() > 0 { steps.push(std.sys.Clock.now()) }
             if incoming.take(!is_open)? is .Some(response) { return response }
         }
     }

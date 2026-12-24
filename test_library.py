@@ -31,9 +31,11 @@ def answer_one(connection, port):
     if path in moves:
         status, target = moves[path]
         connection.sendall(f"HTTP/1.1 {status} Moved\r\nLocation: {target}\r\nSet-Cookie: s=1\r\nContent-Length: 0\r\n\r\n".encode())
-    elif path == "/deaf":
+    elif path in ("/deaf", "/polite"):
         connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
         connection.recv(65536)
+        if path == "/polite" and isinstance(connection, ssl.SSLSocket):
+            connection.unwrap()
     elif path == "/cut":
         connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nx")
     elif path.startswith("/size/"):
@@ -50,7 +52,7 @@ def answer_one(connection, port):
             time.sleep(0.2)
     else:
         connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-    return path not in ("/slow", "/last", "/deaf", "/cut")
+    return path not in ("/slow", "/last", "/deaf", "/polite", "/cut")
 
 
 def frame(kind, flags, stream, body):
@@ -287,6 +289,10 @@ with tempfile.TemporaryDirectory() as folder:
         case(f"{method} may run twice: sent again when nobody answers", used(fresh, resumed), *in_turn, f"{page}deaf", "-X", method, page)
     for method in ("POST", "PATCH"):
         case(f"{method} may have run: not sent again when nobody answers", lambda last: last.startswith("000 receive: UnexpectedEof") and opened == [fresh], *in_turn, f"{page}deaf", "-X", method, page)
+    for scheme, port in (("http", web), ("https", good)):
+        polite = f"{scheme}://localhost:{port}/"
+        case(f"GET is sent again when the server says goodbye instead, {scheme}", lambda last: last.startswith("200") and len(opened) == 2, *in_turn, f"{polite}polite", polite)
+        case(f"POST is not, {scheme}", lambda last: last.startswith("000") and len(opened) == 1, *in_turn, f"{polite}polite", *form, polite)
     case("a GET cut off in its answer is not sent again", lambda last: last.startswith("000") and opened == [fresh], *in_turn, page, f"{page}cut")
     case("a connection with bytes left over is not kept", used(fresh, resumed), *in_turn, f"{page}extra", page)
     for scheme, count in (("Negotiate", 2), ("ntlm", 2), ("Bearer", 1)):
