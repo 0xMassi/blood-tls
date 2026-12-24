@@ -93,7 +93,7 @@ test "http repeated framing headers that agree are fine" {
 }
 
 test "http control characters in headers become spaces" {
-    let .Some(response) = parse("HTTP/1.1 200 OK\r\nX-A: b\nc: d\re\u{0}\r\r\nContent-Length: 0\r\n\r\n", false)? else { return }
+    let .Some(response) = parse("HTTP/1.1 200 OK\r\nX-A: b\rc: d\re\u{0}\r\r\nContent-Length: 0\r\n\r\n", false)? else { return }
     assert response.headers == [("x-a", "b c: d e"), ("content-length", "0")]
 }
 
@@ -292,5 +292,28 @@ test "http redirected requests are in the order browsers sent" {
         let names: Vec<str> = Vec.new()
         for (name, _) in headers(browser, true, extra, asked) { names.push(name.clone()) }
         assert std.text.join(names, " ") == wanted
+    }
+}
+
+test "http heads may end their lines with a bare line feed" {
+    for text in [
+        "HTTP/1.1 200 OK\nX-A: b\nContent-Length: 2\n\nhi",
+        "HTTP/1.1 200 OK\r\nX-A: b\nContent-Length: 2\n\r\nhi",
+        "HTTP/1.1 100 Continue\n\nHTTP/1.1 200 OK\nX-A: b\r\nContent-Length: 2\r\n\nhi",
+    ] {
+        let bytes = std.bytes.of_str(text)
+        for cut in 0..bytes.len() { assert attempt(bytes[0..cut], false) == .Some(.None) }
+        for step in [1u64, bytes.len()] {
+            let incoming = Incoming.new()
+            let at: u64 = 0
+            while at < bytes.len() {
+                assert incoming.take(false)? == .None
+                incoming.received.push_bytes(bytes[at..at + step])
+                at += step
+            }
+            let .Some(response) = incoming.take(false)? else { fail blood_tls.Failed { why: "no response" } }
+            assert response.headers == [("x-a", "b"), ("content-length", "2")]
+            assert response.body == b"hi"
+        }
     }
 }
