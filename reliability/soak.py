@@ -24,7 +24,7 @@ def main():
         extra = [word for flag in flags for word in sanitize[flag]]
         subprocess.run(
             ["clang", "-O2", "-Wall", "-Wextra", "-Werror", *extra, here / "reliability" / "soak.c", f"-L{folder}", "-lblood_tls", f"-Wl,-rpath,{folder}", "-lpthread", "-o", f"{folder}/soak"], check=True)
-        server = subprocess.Popen([f"{folder}/hostile", "serve", folder], stdout=subprocess.PIPE, text=True)
+        server = subprocess.Popen([f"{folder}/hostile", "serve", folder], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         try:
             new, old, new_sleepy, old_sleepy, new_dying, old_dying, bad = server.stdout.readline().strip("[]\n").split()
             urls = []
@@ -36,7 +36,7 @@ def main():
                 urls += [f"ehttps://localhost:{port}"] * 3
             urls += [f"phttps://localhost:{port}" for port in (new, old)] * 3
             urls += [f"mhttps://localhost:{port}" for port in (new_dying, old_dying)] * 3
-            done = subprocess.run([f"{folder}/soak", seconds, rate, f"{folder}/root.pem", *urls], stdout=subprocess.PIPE, text=True, env={"ASAN_OPTIONS": "symbolize=0", "TSAN_OPTIONS": "symbolize=0", **os.environ}, timeout=float(seconds) + 60)
+            done = subprocess.run([f"{folder}/soak", seconds, rate, f"{folder}/root.pem", *urls], stdout=subprocess.PIPE, text=True, env={"ASAN_OPTIONS": "symbolize=0", "TSAN_OPTIONS": "symbolize=0", **os.environ}, timeout=float(seconds) + 30)
         except subprocess.TimeoutExpired:
             sys.exit("PROBLEM: hangs")
         finally:

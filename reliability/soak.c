@@ -275,6 +275,7 @@ int main(int count, char **args) {
         page->kind = word[0] == 'w' ? WHOLE : word[0] == 'r' ? REFUSED : word[0] == 'e' ? ECHO : word[0] == 'p' ? POSTED : MORTAL;
         sscanf(word + 1, "%127[^=]=%zu", page->url, &page->size);
     }
+    alarm((unsigned)seconds + 45);
     int files_before = files();
     clock_gettime(CLOCK_MONOTONIC, &began);
     pthread_t threads[THREADS];

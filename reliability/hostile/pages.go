@@ -148,7 +148,7 @@ func pages(dir string) error {
 	ports := make([]int, 0, 6)
 	for i := range 6 {
 		protocols := []string{"h2", "http/1.1"}[i%2:]
-		listener, port, err := listen(12100 + 100*i)
+		listener, port, err := listen(10100 + 100*i)
 		if err != nil {
 			return err
 		}
@@ -166,11 +166,15 @@ func pages(dir string) error {
 		go server.ServeTLS(listener, "", "")
 	}
 	bad := slices.DeleteFunc(plays(), func(p *play) bool { return p.wish != refuse || p.turns > 1 })
-	listener, port, err := listen(12900)
+	listener, port, err := listen(10900)
 	if err != nil {
 		return err
 	}
 	fmt.Println(append(ports, port))
+	go func() {
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}()
 	var turn atomic.Uint64
 	for {
 		conn, err := listener.Accept()

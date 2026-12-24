@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 import concurrent.futures
+import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -65,6 +67,7 @@ SOAKED = [
     ("wrong answers", [], "trip.blood", "exchange: packed.exchange, until", "exchange: blood_tls.http2.Exchange.new(t.browser), until"),
     ("memory", [], "reliability/soak.c", "    fetch->pages++;", "    fetch->pages++;\n    static char *volatile kept;\n    kept = malloc(65536);\n    if (kept) memset(kept, 1, 65536);"),
     ("heap-use-after-free", ["--asan"], "reliability/soak.c", ".state = malloc(size)}", ".state = (char *)(uintptr_t)state}"),
+    ("hangs", [], "reliability/soak.c", "    free(body);\n    blood_thread_leave();", "    for (;;) pause();\n    free(body);\n    blood_thread_leave();"),
     ("data race", ["--tsan"], "reliability/soak.c", "    if (count > 0) atomic", "    static volatile long plain;\n    plain = plain + count;\n    if (count > 0) atomic"),
 ]
 
@@ -80,6 +83,17 @@ def broken(work, name, file, before, after):
     return package, None
 
 
+def run(command, seconds, **options):
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, **options) as child:
+        try:
+            out, err = child.communicate(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            os.killpg(child.pid, signal.SIGKILL)
+            out, err = child.communicate()
+            err += f"\nPROBLEM: hangs, stopped after {seconds} seconds"
+    return subprocess.CompletedProcess(command, child.returncode, out, err)
+
+
 def main():
     count = sys.argv[1] if len(sys.argv) > 1 else "500"
     wanted = re.compile(sys.argv[2] if len(sys.argv) > 2 else "")
@@ -92,8 +106,7 @@ def main():
             package, problem = broken(work, name, *edit)
             if problem:
                 return f"fuzz {name}", problem
-            done = subprocess.run(
-                ["blood", "test", "-k", "natively", "--seeds", f"0:{count}", "--release"], cwd=package, capture_output=True, text=True)
+            done = run(["blood", "test", "-k", "natively", "--seeds", f"0:{count}", "--release"], 300, cwd=package)
             report = done.stdout + done.stderr
             found = re.search(r"\n  fail (.*)", report)
             if name == "nothing":
@@ -107,12 +120,14 @@ def main():
             package, problem = broken(work, f"served{number}", *edit)
             if problem:
                 return f"server {case}", problem
-            built = subprocess.run(["blood", "build", "--release", "-o", package / "client"], cwd=package, capture_output=True, text=True)
+            built = run(["blood", "build", "--release", "-o", package / "client"], 300, cwd=package)
             if built.returncode:
                 return f"server {case}", f"DID NOT RUN: {built.stderr[-400:]}"
-            done = subprocess.run(
-                [judge, "-port", str(12700 + 10 * number), "-only", case, f"broken={package / 'client'}"], capture_output=True, text=True)
-            row = done.stdout.splitlines()[2]
+            done = run([judge, "-port", str(10700 + 10 * number), "-only", case, f"broken={package / 'client'}"], 120)
+            lines = done.stdout.splitlines()
+            if len(lines) < 3:
+                return f"server {case}", f"DID NOT RUN: {done.stderr[-400:]}"
+            row = lines[2]
             return f"server {case}", f"caught: {verdict}" if row.split("|")[4].strip().startswith(verdict) else f"NOT CAUGHT: {row}"
 
         def count_on(numbered):
@@ -120,7 +135,7 @@ def main():
             package, problem = broken(work, f"counted{number}", *edit)
             if problem:
                 return f"arithmetic {name}", problem
-            done = subprocess.run([package / "reliability" / "arithmetic.py", "3", "1", "2"], capture_output=True, text=True)
+            done = run([package / "reliability" / "arithmetic.py", "3", "1", "2"], 300)
             lines = done.stdout.splitlines()
             if lines and lines[-1] == "DISAGREE":
                 return f"arithmetic {name}", "caught: " + lines[1][:60]
@@ -131,7 +146,7 @@ def main():
             package, problem = broken(work, f"soaked{number}", *edit)
             if problem:
                 return f"soak {problem_wanted} {edit[0]}", problem
-            done = subprocess.run([package / "reliability" / "soak.py", "12", "300", *flags], capture_output=True, text=True)
+            done = run([package / "reliability" / "soak.py", "12", "300", *flags], 300)
             said = [line for line in (done.stdout + done.stderr).splitlines() if "PROBLEM: " in line or "WARNING: " in line or "ERROR: " in line]
             found = [line for line in said if problem_wanted in line]
             return f"soak {problem_wanted} {edit[0]}", "caught: " + found[0] if done.returncode and found else f"NOT CAUGHT: {(done.stdout + done.stderr)[-300:]}"
