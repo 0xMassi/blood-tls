@@ -114,48 +114,68 @@ priv fn dot(a: [[u16; 256]; 3], b: [[u16; 256]; 3]) -> [u16; 256] {
     out
 }
 
-priv fn uniform(seed: [u8], column: u8, row: u8) -> [u16; 256] {
-    let input = seed.to_vec()
-    input.push(column)
-    input.push(row)
-    let sponge = std.crypto.Shake128.new()
-    sponge.update(input)
-    let out: [u16; 256] = [0; 256]
-    let count: u64 = 0
-    while count < 256 {
-        let bytes: [u8; 168] = [0; 168]
-        sponge.squeeze(mut bytes)
-        for i in 0..56 {
-            let first = bytes[3 * i].to_u16() | ((bytes[3 * i + 1].to_u16() & 15) << 8)
-            let second = (bytes[3 * i + 1] >> 4).to_u16() | (bytes[3 * i + 2].to_u16() << 4)
-            if first < Q && count < 256 {
-                out[count] = first
-                count += 1
-            }
-            if second < Q && count < 256 {
-                out[count] = second
-                count += 1
-            }
+priv fn matrix(seed: [u8], mut a: [[u16; 256]; 9]) {
+    for pair in 0..5 {
+        let places = [2 * pair, std.num.min(2 * pair + 1, 8)]
+        let inputs: [[u8; 34]; 2] = [[0; 34]; 2]
+        for side in 0..2 {
+            let _ = std.slice.copy_bytes(mut inputs[side][0..32], seed)
+            inputs[side][32] = (places[side] / 3).to_u8()
+            inputs[side][33] = (places[side] % 3).to_u8()
+        }
+        let sponge = blood_tls.keccak.Pair.new(blood_tls.keccak.SHAKE128, inputs[0], blood_tls.keccak.SHAKE, inputs[1], blood_tls.keccak.SHAKE)
+        let found: [[u16; 512]; 2] = [[0; 512]; 2]
+        let counts: [u64; 2] = [0; 2]
+        while counts[0] < 256 || counts[1] < 256 {
+            let (left, right) = ([0u8; 168], [0u8; 168])
+            sponge.squeeze(mut left, mut right)
+            counts[0] = keep(left, mut found[0], counts[0])
+            counts[1] = keep(right, mut found[1], counts[1])
+        }
+        for side in 0..2 {
+            for i in 0..256 { a[places[side]][i] = found[side][i] }
         }
     }
-    out
 }
 
-priv fn noise(seed: [u8], counter: u8) -> [u16; 256] {
-    let input = seed.to_vec()
-    input.push(counter)
-    let bytes: [u8; 128] = [0; 128]
-    let sponge = std.crypto.Shake256.new()
-    sponge.update(input)
-    sponge.squeeze(mut bytes)
-    let out: [u16; 256] = [0; 256]
+@overflow(wrap)
+priv fn keep(bytes: [u8; 168], mut found: [u16; 512], start: u64) -> u64 {
+    let count = start
+    for i in 0..56 {
+        let first = bytes[3 * i].to_u16() | ((bytes[3 * i + 1].to_u16() & 15) << 8)
+        let second = (bytes[3 * i + 1] >> 4).to_u16() | (bytes[3 * i + 2].to_u16() << 4)
+        found[count & 511] = first
+        count += ((first - Q) >> 15).to_u64()
+        found[count & 511] = second
+        count += ((second - Q) >> 15).to_u64()
+    }
+    std.num.min(count, 256)
+}
+
+priv fn noise(seed: [u8], mut out: [[u16; 256]]) {
+    for pair in 0..(out.len() + 1) / 2 {
+        let places = [2 * pair, std.num.min(2 * pair + 1, out.len() - 1)]
+        let inputs: [[u8; 33]; 2] = [[0; 33]; 2]
+        for side in 0..2 {
+            let _ = std.slice.copy_bytes(mut inputs[side][0..32], seed)
+            inputs[side][32] = places[side].to_u8()
+        }
+        let sponge = blood_tls.keccak.Pair.new(blood_tls.keccak.SHAKE256, inputs[0], blood_tls.keccak.SHAKE, inputs[1], blood_tls.keccak.SHAKE)
+        let (left, right) = ([0u8; 128], [0u8; 128])
+        sponge.squeeze(mut left, mut right)
+        spread(left, mut out[places[0]])
+        spread(right, mut out[places[1]])
+    }
+}
+
+@overflow(wrap)
+priv fn spread(bytes: [u8; 128], mut out: [u16; 256]) {
     for i in 0..128 {
         let bits = bytes[i].to_u16()
         let pairs = (bits & 0x55) + ((bits >> 1) & 0x55)
         out[2 * i] = settle(Q + (pairs & 3) - ((pairs >> 2) & 3))
         out[2 * i + 1] = settle(Q + ((pairs >> 4) & 3) - (pairs >> 6))
     }
-    out
 }
 
 @inline(always)
@@ -188,41 +208,37 @@ priv fn squeeze(value: u16, bits: u32) -> u16 {
 priv fn stretch(value: u16, bits: u32) -> u16 { ((value.to_u32() * 3329 + (1u32 << (bits - 1))) >> bits).to_u16() }
 
 pub struct Secret {
-    a: [[[u16; 256]; 3]; 3],
+    a: [[u16; 256]; 9],
     s: [[u16; 256]; 3],
     t: [[u16; 256]; 3],
     public: Vec<u8>,
-    digest: [u8; 32],
     reject: [u8; 32],
 }
 
+@overflow(wrap)
 pub fn Secret.new(seed: [u8], reject: [u8]) -> Secret {
     let input = seed.to_vec()
     input.push(3)
     let seeds = std.crypto.sha3_512(input)
-    let a: [[[u16; 256]; 3]; 3] = [[[0; 256]; 3]; 3]
-    let s: [[u16; 256]; 3] = [[0; 256]; 3]
-    let t: [[u16; 256]; 3] = [[0; 256]; 3]
-    let public: Vec<u8> = Vec.filled(1184, 0)
+    let k = Secret { a: [[0; 256]; 9], s: [[0; 256]; 3], t: [[0; 256]; 3], public: Vec.filled(1184, 0), reject: [0; 32] }
+    matrix(seeds[0..32], mut k.a)
+    let small: [[u16; 256]; 6] = [[0; 256]; 6]
+    noise(seeds[32..64], mut small)
+    for i in 0..6 { forward(mut small[i]) }
+    for i in 0..3 { k.s[i] = small[i] }
     for row in 0..3 {
-        for column in 0..3 { a[column][row] = uniform(seeds[0..32], column.to_u8(), row.to_u8()) }
-        s[row] = noise(seeds[32..64], row.to_u8())
-        forward(mut s[row])
+        let sum = dot([k.a[row], k.a[3 + row], k.a[6 + row]], k.s)
+        for i in 0..256 { k.t[row][i] = settle(scale(sum[i], RADIX, 44983) + small[3 + row][i]) }
+        pack(k.t[row], 12, mut k.public[384 * row..384 * row + 384])
     }
-    for row in 0..3 {
-        let error = noise(seeds[32..64], 3 + row.to_u8())
-        forward(mut error)
-        let sum = dot([a[0][row], a[1][row], a[2][row]], s)
-        for i in 0..256 { t[row][i] = settle(scale(sum[i], RADIX, 44983) + error[i]) }
-        pack(t[row], 12, mut public[384 * row..384 * row + 384])
+    for i in 0..32 {
+        k.public[1152 + i] = seeds[i]
+        k.reject[i] = reject[i]
     }
-    for i in 0..32 { public[1152 + i] = seeds[i] }
-    let digest = std.crypto.sha3_256(public)
-    let kept: [u8; 32] = [0; 32]
-    for i in 0..32 { kept[i] = reject[i] }
-    Secret { a, s, t, public, digest, reject: kept }
+    k
 }
 
+@overflow(wrap)
 pub fn Secret.open(k: Secret, sealed: [u8]) -> Option<[u8; 32]> {
     if sealed.len() != CIPHERTEXT { return .None }
     let u: [[u16; 256]; 3] = [[0; 256]; 3]
@@ -239,19 +255,17 @@ pub fn Secret.open(k: Secret, sealed: [u8]) -> Option<[u8; 32]> {
         let bit = squeeze(settle(stretch(v[i], 4) + Q - w[i]), 1)
         message[i / 8] |= bit.to_u8() << (i % 8).to_u8()
     }
-    let input = std.bytes.Bytes.new()
-    input.push_bytes(message)
-    input.push_bytes(k.digest)
-    let derived = std.crypto.sha3_512(input.view_of())
+
+    let refused = k.reject.to_vec()
+    refused.push_bytes(sealed)
+    let sponge = blood_tls.keccak.Pair.new(blood_tls.keccak.SHAKE256, k.public, blood_tls.keccak.SHA3, refused, blood_tls.keccak.SHAKE)
+    let (digest, fallback) = ([0u8; 32], [0u8; 32])
+    sponge.squeeze(mut digest, mut fallback)
+    let input = message.to_vec()
+    input.push_bytes(digest)
+    let derived = std.crypto.sha3_512(input)
     let again = k.seal(message, derived[32..64])
 
-    input.clear()
-    input.push_bytes(k.reject)
-    input.push_bytes(sealed)
-    let fallback: [u8; 32] = [0; 32]
-    let sponge = std.crypto.Shake256.new()
-    sponge.update(input.view_of())
-    sponge.squeeze(mut fallback)
     let gap: u8 = 0
     for i in 0..CIPHERTEXT { gap |= again[i] ^ sealed[i] }
     let mask = std.crypto.ct_mask_u64(std.crypto.ct_is_zero_u64(gap.to_u64())).to_u8()
@@ -260,26 +274,24 @@ pub fn Secret.open(k: Secret, sealed: [u8]) -> Option<[u8; 32]> {
     .Some(key)
 }
 
+@overflow(wrap)
 fn Secret.seal(k: Secret, message: [u8], coins: [u8]) -> [u8; 1088] {
-    let y: [[u16; 256]; 3] = [[0; 256]; 3]
-    for i in 0..3 {
-        y[i] = noise(coins, i.to_u8())
-        forward(mut y[i])
-    }
+    let small: [[u16; 256]; 7] = [[0; 256]; 7]
+    noise(coins, mut small)
+    for i in 0..3 { forward(mut small[i]) }
+    let y = [small[0], small[1], small[2]]
     let out: [u8; 1088] = [0; 1088]
     for column in 0..3 {
-        let u = dot(k.a[column], y)
+        let u = dot([k.a[3 * column], k.a[3 * column + 1], k.a[3 * column + 2]], y)
         inverse(mut u)
-        let error = noise(coins, 3 + column.to_u8())
-        for i in 0..256 { u[i] = squeeze(settle(u[i] + error[i]), 10) }
+        for i in 0..256 { u[i] = squeeze(settle(u[i] + small[3 + column][i]), 10) }
         pack(u, 10, mut out[320 * column..320 * column + 320])
     }
     let v = dot(k.t, y)
     inverse(mut v)
-    let error = noise(coins, 6)
     for i in 0..256 {
         let bit = (message[i / 8] >> (i % 8).to_u8()).to_u16() & 1
-        v[i] = squeeze(settle(v[i] + error[i] + 1665 * bit), 4)
+        v[i] = squeeze(settle(v[i] + small[6][i] + 1665 * bit), 4)
     }
     pack(v, 4, mut out[960..1088])
     out

@@ -1,0 +1,41 @@
+namespace blood_tls.keccak
+
+test "keccak pairs agree with the standard library" {
+    for length in [0u64, 1, 7, 8, 33, 34, 135, 136, 137, 167, 168, 271, 272, 1120, 1184] {
+        let left = blood_tls.testing.counting(1, length)
+        let right = blood_tls.testing.counting(77, length)
+        let (one, two) = ([0u8; 32], [0u8; 32])
+        let pair = Pair.new(SHAKE256, left, SHA3, right, SHAKE)
+        pair.squeeze(mut one, mut two)
+        assert one == std.crypto.sha3_256(left)
+        let sponge = std.crypto.Shake256.new()
+        sponge.update(right)
+        let expected: [u8; 32] = [0; 32]
+        sponge.squeeze(mut expected)
+        assert two == expected
+    }
+}
+
+test "keccak pairs of different lengths" {
+    let (left, right) = (blood_tls.testing.counting(1, 1184), blood_tls.testing.counting(9, 1120))
+    let (one, two) = ([0u8; 32], [0u8; 32])
+    let pair = Pair.new(SHAKE256, left, SHA3, right, SHA3)
+    pair.squeeze(mut one, mut two)
+    assert one == std.crypto.sha3_256(left)
+    assert two == std.crypto.sha3_256(right)
+}
+
+test "keccak pairs squeeze block after block" {
+    let (left, right) = (blood_tls.testing.counting(1, 34), blood_tls.testing.counting(2, 34))
+    let pair = Pair.new(SHAKE128, left, SHAKE, right, SHAKE)
+    let (first, second) = (std.crypto.Shake128.new(), std.crypto.Shake128.new())
+    first.update(left)
+    second.update(right)
+    for _ in 0..4 {
+        let (one, two, three, four) = ([0u8; 168], [0u8; 168], [0u8; 168], [0u8; 168])
+        pair.squeeze(mut one, mut two)
+        first.squeeze(mut three)
+        second.squeeze(mut four)
+        assert one == three && two == four
+    }
+}

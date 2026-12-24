@@ -103,7 +103,7 @@ priv fn evidence(mut t: std.Tape, is_known: bool) {
 }
 
 priv fn messages(mut t: std.Tape) {
-    let entropy = blood_tls.hello.fixed()
+    let entropy = blood_tls.hello.holding(blood_tls.mlkem.idle())
     let share = blood_tls.testing.repeated(4, 32)
     let hello = if t.pick(2) == 0 { blood_tls.hello.answer(3, 29, share) } else { blood_tls.hello.retry(23, "cookie") }
     let first = damage(mut t, hello)

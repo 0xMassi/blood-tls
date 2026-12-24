@@ -73,7 +73,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Random } fails { std.sys.IoEr
     let kem = blood_tls.mlkem.Secret.new(blood_tls.testing.repeated(1, 32), blood_tls.testing.repeated(2, 32))
     let message = blood_tls.testing.repeated(3, 32)
     let bound = message.clone()
-    bound.push_bytes(kem.digest)
+    bound.push_bytes(std.crypto.sha3_256(kem.public))
     let sealed = kem.seal(message, std.crypto.sha3_512(bound)[32..64])
     let s = Inputs {
         secret: blood_tls.testing.repeated(0, 48),

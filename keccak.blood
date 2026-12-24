@@ -1,0 +1,92 @@
+namespace blood_tls.keccak
+
+pub const SHAKE128: u64 = 168
+pub const SHAKE256: u64 = 136
+pub const SHA3: u8 = 6
+pub const SHAKE: u8 = 31
+
+priv const ROUNDS: [u64; 24] = [
+    0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000, 0x000000000000808b, 0x0000000080000001,
+    0x8000000080008081, 0x8000000000008009, 0x000000000000008a, 0x0000000000000088, 0x0000000080008009, 0x000000008000000a,
+    0x000000008000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003, 0x8000000000008002, 0x8000000000000080,
+    0x000000000000800a, 0x800000008000000a, 0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+]
+
+@repr(C, union)
+priv struct Lanes { words: [u64; 2], both: simd<u64, 2> }
+
+pub struct Pair { state: [simd<u64, 2>; 25], rate: u64 }
+
+@inline(always)
+priv fn join(left: u64, right: u64) -> simd<u64, 2> { Lanes { words: [left, right] }.both }
+
+@inline(always)
+priv fn split(both: simd<u64, 2>) -> [u64; 2] { Lanes { both }.words }
+
+@inline(always)
+@overflow(wrap)
+priv fn turn(a: simd<u64, 2>, by: u64) -> simd<u64, 2> { (a << join(by, by)) | (a >> join(64 - by, 64 - by)) }
+
+@inline(always)
+priv fn row(mut s: [simd<u64, 2>; 25], at: u64, a: simd<u64, 2>, b: simd<u64, 2>, c: simd<u64, 2>, d: simd<u64, 2>, e: simd<u64, 2>) {
+    s[at] = a ^ (~b & c)
+    s[at + 1] = b ^ (~c & d)
+    s[at + 2] = c ^ (~d & e)
+    s[at + 3] = d ^ (~e & a)
+    s[at + 4] = e ^ (~a & b)
+}
+
+priv fn permute(mut state: [simd<u64, 2>; 25]) {
+    let s = state
+    for constant in ROUNDS {
+        let a = s[0] ^ s[5] ^ s[10] ^ s[15] ^ s[20]
+        let b = s[1] ^ s[6] ^ s[11] ^ s[16] ^ s[21]
+        let c = s[2] ^ s[7] ^ s[12] ^ s[17] ^ s[22]
+        let d = s[3] ^ s[8] ^ s[13] ^ s[18] ^ s[23]
+        let e = s[4] ^ s[9] ^ s[14] ^ s[19] ^ s[24]
+        let (v, w, x, y, z) = (e ^ turn(b, 1), a ^ turn(c, 1), b ^ turn(d, 1), c ^ turn(e, 1), d ^ turn(a, 1))
+        let t = s
+        row(mut s, 0, t[0] ^ v, turn(t[6] ^ w, 44), turn(t[12] ^ x, 43), turn(t[18] ^ y, 21), turn(t[24] ^ z, 14))
+        row(mut s, 5, turn(t[3] ^ y, 28), turn(t[9] ^ z, 20), turn(t[10] ^ v, 3), turn(t[16] ^ w, 45), turn(t[22] ^ x, 61))
+        row(mut s, 10, turn(t[1] ^ w, 1), turn(t[7] ^ x, 6), turn(t[13] ^ y, 25), turn(t[19] ^ z, 8), turn(t[20] ^ v, 18))
+        row(mut s, 15, turn(t[4] ^ z, 27), turn(t[5] ^ v, 36), turn(t[11] ^ w, 10), turn(t[17] ^ x, 15), turn(t[23] ^ y, 56))
+        row(mut s, 20, turn(t[2] ^ x, 62), turn(t[8] ^ y, 55), turn(t[14] ^ z, 39), turn(t[15] ^ v, 41), turn(t[21] ^ w, 2))
+        s[0] = s[0] ^ join(constant, constant)
+    }
+    state = s
+}
+
+@inline(always)
+priv fn lane(message: [u8], at: u64, domain: u8) -> u64 {
+    if at + 8 <= message.len() { return std.bytes.load_u64_le(message, at) }
+    let word: u64 = 0
+    if at <= message.len() {
+        word = domain.to_u64() << (8 * (message.len() - at))
+        for i in at..message.len() { word |= message[i].to_u64() << (8 * (i - at)) }
+    }
+    word
+}
+
+pub fn Pair.new(rate: u64, left: [u8], left_domain: u8, right: [u8], right_domain: u8) -> Pair
+    requires left.len() / rate == right.len() / rate {
+    let state: [simd<u64, 2>; 25] = [join(0, 0); 25]
+    let last = rate / 8 - 1
+    for block in 0..left.len() / rate + 1 {
+        if block > 0 { permute(mut state) }
+        for i in 0..last + 1 {
+            let at = rate * block + 8 * i
+            state[i] = state[i] ^ join(lane(left, at, left_domain), lane(right, at, right_domain))
+        }
+    }
+    state[last] = state[last] ^ join(1u64 << 63, 1u64 << 63)
+    Pair { state, rate }
+}
+
+pub fn Pair.squeeze(mut p: Pair, mut left: [u8], mut right: [u8]) requires left.len() == right.len() && left.len() <= p.rate {
+    permute(mut p.state)
+    for i in 0..left.len() / 8 {
+        let words = split(p.state[i])
+        std.bytes.store_u64_le_slice(mut left, 8 * i, words[0])
+        std.bytes.store_u64_le_slice(mut right, 8 * i, words[1])
+    }
+}
