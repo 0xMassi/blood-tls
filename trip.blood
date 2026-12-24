@@ -288,13 +288,7 @@ priv fn ask(trip: Trip, mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http
             parts.push(head)
             parts.push(trip.asked.body.clone())
         }
-        let is_sent = true
-        try { tls.write(parts)? } catch {
-            blood_tls.Failed { why } => {
-                if !tls.is_waiting(0)? { fail blood_tls.Failed { why } }
-                is_sent = false
-            }
-        }
+        let is_sent = send(mut tls, parts)?
         let incoming = blood_tls.http.Incoming.new(trip.asked.method != "HEAD")
         loop {
             let is_open = tls.read(mut incoming.received)?
@@ -305,7 +299,7 @@ priv fn ask(trip: Trip, mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http
             }
         }
     }
-    tls.write(exchange.request(target.authority(), target.path, cookies, is_redirected, std.sys.Clock.now(), trip.extra, trip.asked)?)?
+    let is_sent = send(mut tls, exchange.request(target.authority(), target.path, cookies, is_redirected, std.sys.Clock.now(), trip.extra, trip.asked)?)?
     let part: Vec<u8> = Vec.new()
     loop {
         part.clear()
@@ -318,8 +312,28 @@ priv fn ask(trip: Trip, mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http
             if exchange.is_holding() && tls.is_quiet(PAUSE)? { exchange.idle(std.sys.Clock.now(), mut reply) }
         }
         if exchange.status != 0 && steps.len() == 5 { steps.push(now) }
-        if reply.len() > 0 { tls.write([reply])? }
+        if reply.len() > 0 && is_sent {
+            is_sent = try { send(mut tls, [reply])? } catch {
+                blood_tls.Failed { why } => {
+                    if response is .None { fail blood_tls.Failed { why } }
+                    false
+                }
+            }
+        }
+        if !is_sent { exchange.is_closing = true }
         if response is .Some(done) { return done }
+    }
+}
+
+priv fn send(mut tls: blood_tls.tls.Tls, parts: Vec<Vec<u8>>) -> bool needs { blood_tls.tls.Wire } fails { blood_tls.Failed } {
+    try {
+        tls.write(parts)?
+        true
+    } catch {
+        blood_tls.Failed { why } => {
+            if !tls.is_waiting(0)? { fail blood_tls.Failed { why } }
+            false
+        }
     }
 }
 

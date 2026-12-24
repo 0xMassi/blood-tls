@@ -104,6 +104,15 @@ def refuse(kind, stream, body):
     return lambda connection, port: answer_two(connection, port, frame(kind, 0, stream, body))
 
 
+def refuse_early(connection, _):
+    connection.recv(65536)
+    room = (30_000_000).to_bytes(4, "big")
+    connection.sendall(frame(4, 0, 0, b"\0\x04" + room) + frame(8, 0, 0, room))
+    time.sleep(0.2)
+    connection.sendall(frame(1, 4, 1, b"\x08\x03413") + frame(0, 1, 1, b"no"))
+    time.sleep(0.2)
+
+
 def pour(connection, _):
     connection.recv(65536)
     connection.sendall(frame(4, 0, 0, b""))
@@ -297,6 +306,7 @@ with tempfile.TemporaryDirectory() as folder:
     upload = ["-X", "POST", "--file", str(folder / "upload")]
     for scheme, port in (("http", web), ("https", good)):
         case(f"an answer that comes before a large upload ends, {scheme}", lambda last: last.startswith("413"), *upload, f"{scheme}://localhost:{port}/early")
+    case("an answer that comes before a large upload ends, HTTP/2", "413 0 headers 2 bytes", *upload, f"https://localhost:{serve(refuse_early, contexts[3])}/")
     pouring = serve(pour, contexts[3])
     for name, *args in (
         ("a server that reads slowly", folder / "host", "--allow-private", *upload, f"http://localhost:{serve(sip)}/"),
