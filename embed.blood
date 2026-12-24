@@ -21,10 +21,11 @@ layer Through(calls: Calls, connection: i64): blood_tls.tls.Wire needs { Host } 
     }
 
     fn receive(_from: u64, mut into: std.bytes.Bytes) -> u64 fails { blood_tls.Failed } {
-        let part: Vec<u8> = Vec.filled(BUFFER, 0)
-        let count = Host.receive(calls.receive, calls.context, connection, mut part)
+        let start = into.len()
+        into.resize(start + BUFFER, 0)
+        let count = Host.receive(calls.receive, calls.context, connection, mut into.slice_mut(start, start + BUFFER))
+        into.truncate(start + if count < 0 { 0 } else { std.num.min(count.to_u64(), BUFFER) })
         if count < 0 || count.to_u64() > BUFFER { fail blood_tls.Failed { why: "receive: refused by the host" } }
-        into.push_bytes(part[0..count.to_u64()])
         count.to_u64()
     }
 
