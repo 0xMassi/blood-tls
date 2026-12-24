@@ -85,6 +85,8 @@ make below_fitting fitting P-256 "$ca" -days 5
 make excluding root P-256 "${ca}nameConstraints=excluded;DNS:localhost\n" -days 5
 make below_excluding excluding P-256 "$ca" -days 5
 make organised root P-256 "${ca}nameConstraints=critical,permitted;dirName:who\n[who]\nO=nobody\n" -days 5
+make unmapped root P-256 "${ca}policyConstraints=critical,inhibitPolicyMapping:0\n" -days 5
+make demanding root P-256 "${ca}policyConstraints=requireExplicitPolicy:0\n" -days 5
 make p256 middle P-256 "$site" -days 5
 make p384 middle_rsa P-384 "$site" -days 5
 make rsa middle_rsa rsa "$site" -days 5 -sha512
@@ -109,7 +111,7 @@ subject=/CN=fitting make renewed fitting P-256 "${ca}subjectAltName=DNS:example.
 for name in misnamed named renewed; do make "from_$name" $name P-256 "$site" -days 5; done
 subject=/ make from_somebody somebody P-256 "$site" -days 5
 subject=/ make unnamed organised P-256 "$site" -days 5
-for name in constrained below_fitting below_excluding organised; do make "from_$name" $name P-256 "$site" -days 5; done
+for name in constrained below_fitting below_excluding organised unmapped demanding; do make "from_$name" $name P-256 "$site" -days 5; done
 
 try "P-256 site" ,200 p256 middle.pem
 try "P-384 site" ,200 p384 middle_rsa.pem
@@ -191,6 +193,8 @@ try "authority limited by organisation, two steps up" "$untrusted" from_somebody
 try "authority with a name outside its limits" "$untrusted" from_misnamed "misnamed.pem fitting.pem"
 try "authority with a name inside its limits" ,200 from_named "named.pem fitting.pem"
 try "renewed authority with a name outside its limits" ,200 from_renewed "renewed.pem fitting.pem"
+try "authority that forbids equal policies" ,200 from_unmapped unmapped.pem
+try "authority that demands a policy" "$untrusted" from_demanding demanding.pem
 
 web=$((port + 100))
 python3 -m http.server --bind 127.0.0.1 "$web" > web.log 2>&1 &

@@ -470,6 +470,16 @@ priv fn apply(mut out: Extensions, src: [u8], extension: Extension) fails { bloo
         }
         30 => { out.limits = .Some(der.expect(src, blood_tls.der.SEQUENCE)?) }
         32 => return
+        36 => {
+            let limits = der.inside(src, blood_tls.der.SEQUENCE)?
+            if limits.is_empty() { fail blood_tls.der.Malformed {} }
+            if limits.has(src, 0x80) {
+                out.has_unsupported = true
+                let _ = limits.next(src)?
+            }
+            if limits.has(src, 0x81) { let _ = limits.next(src)? }
+            limits.finish()?
+        }
         _ => {
             if name != AUTHORITY_ACCESS {
                 if extension.is_critical { out.has_unsupported = true }
