@@ -68,6 +68,7 @@ pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64, is_secure
 }
 
 pub fn Jar.header(j: Jar, host: str, path: str, is_secure: bool = true) -> str {
+    if j.cookies.len() == 0 { return "" }
     let host = std.text.ascii_lower_str(host)
     let path = std.text.split(path, "?")[0].clone()
     let chosen: Vec<(u64, str)> = Vec.new()

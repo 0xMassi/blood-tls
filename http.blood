@@ -127,8 +127,11 @@ priv fn Asked.value(a: Asked, browser: blood_tls.hello.Browser, name: str) -> st
             _ => {}
         }
     }
-    let known: Vec<(str, str)> = if browser == .Chrome { CHROME.to_vec() } else { SAFARI.to_vec() }
-    for (key, value) in known { if key == name { return value.clone() } }
+    if browser == .Chrome { find(CHROME, name) } else { find(SAFARI, name) }
+}
+
+priv fn find(known: [(str, str)], name: str) -> str {
+    for i in 0..known.len() { if known[i].0 == name { return known[i].1.clone() } }
     ""
 }
 
@@ -151,13 +154,15 @@ pub fn split_url(url: str) -> Url fails { blood_tls.Failed } {
     for i in 0..url.len() {
         if url.byte(i) <= 32 || url.byte(i) >= 127 { fail bad }
     }
-    let scheme = std.text.ascii_lower_str(before(url, "://"))
+    let (start, stop, end_of_path, last) = pieces(url)
+    if start < 3 || !url[0..start].ends_with("://") { fail bad }
+    let scheme = std.text.ascii_lower_str(url[0..start - 3].clone())
     let is_secure = scheme == "https"
-    if !is_secure && scheme != "http" || !url.contains("://") { fail bad }
-    let (site, path, query) = pieces(url)
+    if !is_secure && scheme != "http" { fail bad }
+    let site = url[start..stop]
     let host = site.clone()
     let port: u64 = standard_port(is_secure)
-    let end = if site.starts_with("[") { before(site, "]").len() + 1 } else { before(site, ":").len() }
+    let end = if site.starts_with("[") { std.bytes.find_byte(site, 0, site.len(), 93) + 1 } else { std.bytes.find_byte(site, 0, site.len(), 58) }
     if end < site.len() {
         host = std.text.from_utf8_lossy(site[0..end])
         if site.byte(end) != 58 { fail bad }
@@ -165,15 +170,14 @@ pub fn split_url(url: str) -> Url fails { blood_tls.Failed } {
     }
     if host.starts_with("[") && !is_long_address(host) { fail bad }
     if host == "" || host.contains("@") || port > 65535 { fail bad }
-    Url { is_secure, host: std.text.ascii_lower_str(host), port: port.to_u16(), path: "${if path == "" { "/" } else { path }}${query}" }
+    Url { is_secure, host: std.text.ascii_lower_str(host), port: port.to_u16(), path: "${if end_of_path == stop { "/" } else { "" }}${url[stop..last]}" }
 }
 
-priv fn pieces(url: str) -> (str, str, str) {
-    let rest = before(after(url, "://"), "#")
-    let end: u64 = 0
-    while end < rest.len() && rest.byte(end) != 47 && rest.byte(end) != 63 { end += 1 }
-    let path = before(std.text.from_utf8_lossy(rest[end..rest.len()]), "?")
-    (std.text.from_utf8_lossy(rest[0..end]), path.clone(), std.text.from_utf8_lossy(rest[end + path.len()..rest.len()]))
+priv fn pieces(url: str) -> (u64, u64, u64, u64) {
+    let start = std.num.min(std.bytes.find(url, 0, url.len(), "://") + 3, url.len())
+    let last = std.bytes.find_byte(url, start, url.len(), 35)
+    let query = std.bytes.find_byte(url, start, last, 63)
+    (start, std.bytes.find_byte(url, start, query, 47), query, last)
 }
 
 priv fn is_long_address(host: str) -> bool {
@@ -246,21 +250,23 @@ pub fn follow(url: str, location: str) -> str {
         }
     }
     let scheme = std.text.ascii_lower_str(before(url, "://"))
-    let (site, path, query) = pieces(url)
+    let (start, stop, end_of_path, last) = pieces(url)
+    let (site, path, query) = (url[start..stop].clone(), url[stop..end_of_path].clone(), url[end_of_path..last].clone())
     let own = std.text.ascii_lower_str(before(target, ":"))
     if own != std.text.ascii_lower_str(target) && is_scheme(own) {
         if own != "http" && own != "https" { return target }
-        target = after(target, ":")
+        target = target[own.len() + 1..target.len()].clone()
         if own != scheme { target = "//${target}" }
         scheme = own
     }
     if target.starts_with("//") {
-        let start: u64 = 2
-        while start < target.len() && target.byte(start) == 47 { start += 1 }
-        let there = pieces("${scheme}://${std.text.from_utf8_lossy(target[start..target.len()])}")
-        site = there.0.clone()
-        path = there.1.clone()
-        query = there.2.clone()
+        let from: u64 = 2
+        while from < target.len() && target.byte(from) == 47 { from += 1 }
+        let whole = "${scheme}://${target[from..target.len()]}"
+        let (start, stop, end_of_path, last) = pieces(whole)
+        site = whole[start..stop].clone()
+        path = whole[stop..end_of_path].clone()
+        query = whole[end_of_path..last].clone()
     } else if target != "" {
         let there = before(target, "?")
         query = std.text.from_utf8_lossy(target[there.len()..target.len()])
@@ -300,17 +306,29 @@ priv fn without_dots(path: str) -> str {
 }
 
 pub fn request(browser: blood_tls.hello.Browser, target: Url, cookies: str, is_redirected: bool, extra: Vec<(str, str)> = [], asked: Asked = Asked {}) -> str {
-    let out = "${asked.method} ${target.path} HTTP/1.1\r\nHost: ${target.authority()}\r\n"
-    if browser == .Chrome { out.push("Connection: keep-alive\r\n") }
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str(asked.method)
+    out.push_str(" ")
+    out.push_str(target.path)
+    out.push_str(" HTTP/1.1\r\n")
+    push_line("Host", target.authority(), mut out)
+    if browser == .Chrome { out.push_str("Connection: keep-alive\r\n") }
     for (name, value) in headers(browser, is_redirected, extra, asked) {
         if !target.is_secure && std.text.ascii_lower_str(name).starts_with("sec-") { continue }
         let value = if name == "Accept-Encoding" && !target.is_secure { "gzip, deflate" } else { value.clone() }
-        out.push("${name}: ${value}\r\n")
+        push_line(name, value, mut out)
     }
-    if cookies != "" { out.push("Cookie: ${cookies}\r\n") }
-    if browser == .Safari { out.push("Connection: keep-alive\r\n") }
-    out.push("\r\n")
-    out
+    if cookies != "" { push_line("Cookie", cookies, mut out) }
+    if browser == .Safari { out.push_str("Connection: keep-alive\r\n") }
+    out.push_str("\r\n")
+    out.into_str_lossy()
+}
+
+pub fn push_line(name: str, value: str, mut out: std.bytes.Bytes) {
+    out.push_str(name)
+    out.push_str(": ")
+    out.push_str(value)
+    out.push_str("\r\n")
 }
 
 struct Head { response: Response, length: Option<u64>, is_chunked: bool, encoding: str }
@@ -384,27 +402,23 @@ pub fn Incoming.take(mut n: Incoming, is_closed: bool) -> Option<Response> fails
 }
 
 priv fn read_head(received: [u8]) -> Head fails { blood_tls.Failed } {
-    let text: Vec<u8> = Vec.new()
-    for i in 0..received.len() {
-        if received[i] == 13 && (i + 1 == received.len() || received[i + 1] == 10) { continue }
-        text.push(if received[i] == 0 || received[i] == 13 { 32 } else { received[i] })
-    }
-    let lines = std.text.split(std.text.from_utf8_lossy(text), "\n")
-    let status = read_status(lines[0])?
-    let stays_open = lines[0].starts_with("HTTP/1.1 ")
+    let at: u64 = 0
+    let line = next_line(received, mut at)
+    let first = plain(line)
+    let status = read_status(first)?
+    let stays_open = first.starts_with("HTTP/1.1 ")
     let length: Option<u64> = .None
     let is_chunked = false
     let encoding = ""
     let location: Option<str> = .None
     let cookies: Vec<str> = Vec.new()
     let headers: Vec<(str, str)> = Vec.new()
-    for i in 1..lines.len() {
-        let .Some(pair) = cut(lines[i], ":") else {
-            fail blood_tls.Failed { why: "malformed header" }
-        }
-        let name = std.text.ascii_lower_str(pair.before)
-        let value = pair.after.trim()
-        headers.push((name.clone(), value.clone()))
+    while at <= received.len() {
+        line = next_line(received, mut at)
+        let colon = std.bytes.find_byte(line, 0, line.len(), 58)
+        if colon == line.len() { fail blood_tls.Failed { why: "malformed header" } }
+        let name = std.text.ascii_lower_str(plain(line[0..colon]))
+        let value = plain(line[colon + 1..line.len()]).trim()
         if name == "content-length" {
             let count = read_length(value)?
             if length is .Some(other) && other != count { fail blood_tls.Failed { why: "two content lengths" } }
@@ -422,12 +436,29 @@ priv fn read_head(received: [u8]) -> Head fails { blood_tls.Failed } {
         } else if name == "connection" {
             for option in std.text.split(std.text.ascii_lower_str(value), ",") { if option.trim() == "close" { stays_open = false } }
         } else if name == "location" && location is .None {
-            location = .Some(value)
+            location = .Some(value.clone())
         } else if name == "set-cookie" {
-            cookies.push(value)
+            cookies.push(value.clone())
         }
+        headers.push((name, value))
     }
     Head { response: Response { status, headers, location, cookies, body: [], stays_open }, length, is_chunked, encoding }
+}
+
+priv fn next_line(text: [u8], mut at: u64) -> [u8] from { text } {
+    let start = at
+    let end = std.bytes.find_byte(text, start, text.len(), 10)
+    at = end + 1
+    if end > start && text[end - 1] == 13 { text[start..end - 1] } else { text[start..end] }
+}
+
+priv fn plain(text: [u8]) -> str {
+    let is_odd = false
+    for byte in text { if byte == 0 || byte == 13 { is_odd = true } }
+    if !is_odd { return std.text.from_utf8_lossy(text) }
+    let out = text.to_vec()
+    for i in 0..out.len() { if out[i] == 0 || out[i] == 13 { out[i] = 32 } }
+    std.text.from_utf8_lossy(out)
 }
 
 pub fn read_length(value: str) -> u64 fails { blood_tls.Failed } {
@@ -445,6 +476,7 @@ pub fn joined(encoding: str, value: str) -> str {
 }
 
 pub fn unpack(encoding: str, move body: Vec<u8>) -> Vec<u8> fails { blood_tls.Failed } {
+    if encoding == "" { return body }
     let layers: Vec<str> = Vec.new()
     for name in std.text.split(encoding, ",") {
         match name.trim() {
@@ -483,10 +515,6 @@ priv fn cut(text: str, at: str) -> Option<std.text.Pair> {
 
 priv fn before(text: str, at: str) -> str {
     if cut(text, at) is .Some(pair) { pair.before } else { text.clone() }
-}
-
-priv fn after(text: str, at: str) -> str {
-    if cut(text, at) is .Some(pair) { pair.after } else { "" }
 }
 
 priv fn read_status(line: str) -> u64 fails { blood_tls.Failed } {

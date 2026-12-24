@@ -58,8 +58,8 @@ layer Reporter(calls: Calls): blood_tls.trip.Guide needs { Host, std.sys.Clock }
     }
 
     fn arrived(url: str, _steps: Vec<u64>, response: blood_tls.http.Response) fails { blood_tls.Failed } {
-        let headers = ""
-        for (name, value) in response.headers { headers.push("${name}: ${value}\r\n") }
+        let headers = std.bytes.Bytes.with_capacity(1024)
+        for (name, value) in response.headers { blood_tls.http.push_line(name, value, mut headers) }
         Host.arrived(calls.arrived, calls.context, response.status.to_u32(), url, headers, response.body)
     }
 }
