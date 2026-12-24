@@ -29,7 +29,6 @@ test "http bodies end where they should" {
     for (text, status, body) in [
         ("HTTP/1.1 200 OK\r\ncontent-LENGTH: 5\r\n\r\nhello", 200u64, "hello"),
         ("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n", 404u64, ""),
-        ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;x=1\r\nhello\r\nA\r\n, 10 bytes\r\n0\r\n", 200u64, "hello, 10 bytes"),
     ] {
         let bytes = std.bytes.of_str(text)
         for cut in 0..bytes.len() {
@@ -44,6 +43,78 @@ test "http bodies end where they should" {
     let open = "HTTP/1.1 200 OK\r\n\r\nhi"
     assert attempt(open, false) == .Some(.None)
     assert attempt(open, true) == .Some(.Some(Response { status: 200, location: .None, body: [104, 105] }))
+}
+
+test "http chunks end at the empty line" {
+    let text = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;x=1\r\nhello\r\nA\r\n, 10 bytes\r\n0\r\nX-Sum: 1\r\n\r\n"
+    let bytes = std.bytes.of_str(text)
+    let expected = Response { status: 200, location: .None, body: std.bytes.of_str("hello, 10 bytes"), stays_open: true }
+    let last = bytes.len() - 12
+    for cut in 0..bytes.len() {
+        assert attempt(bytes[0..cut], false) == .Some(.None)
+        assert attempt(bytes[0..cut], true).is_some() == (cut >= last)
+    }
+    assert attempt(bytes, false) == .Some(.Some(expected.clone()))
+    let incoming = Incoming.new()
+    for i in 0..bytes.len() {
+        incoming.received.push(bytes[i])
+        let response = incoming.take(false)?
+        assert response.is_some() == (i + 1 == bytes.len())
+        if response is .Some(whole) { assert whole.body == expected.body && whole.stays_open }
+    }
+}
+
+test "http bytes after the response end the connection" {
+    for (text, body, has_body) in [
+        ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi!", "hi", true),
+        ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\nHTTP/1.1 200 OK\r\n\r\n", "hi", true),
+        ("HTTP/1.1 204 No\r\n\r\nhi", "", true),
+        ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi", "", false),
+    ] {
+        let .Some(response) = parse(text, false, has_body)? else { fail blood_tls.Failed { why: "no response" } }
+        assert !response.stays_open
+        assert response.body == std.bytes.of_str(body)
+    }
+}
+
+test "http answers to HEAD have no body" {
+    for header in ["Content-Length: 5", "Transfer-Encoding: chunked", "Content-Encoding: br"] {
+        let .Some(response) = parse("HTTP/1.1 200 OK\r\n${header}\r\n\r\n", false, false)? else { fail blood_tls.Failed { why: "no response" } }
+        assert response.stays_open && response.body.len() == 0
+    }
+}
+
+priv fn stream(head: str, piece: str, count: u64) -> Vec<u8> {
+    let out = std.bytes.of_str(head)
+    for _ in 0..count { out.push_str(piece) }
+    out
+}
+
+@budget(max_steps: 60000000)
+priv fn arrive(input: [u8], size: u64) -> u64 fails { blood_tls.Failed } {
+    let incoming = Incoming.new()
+    let at: u64 = 0
+    while at < input.len() {
+        let end = std.num.min(at + size, input.len())
+        incoming.received.push_bytes(input[at..end])
+        if incoming.take(false)? is .Some(response) { return response.body.len() }
+        at = end
+    }
+    0
+}
+
+test "http work grows with the size and no faster" {
+    let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    let chunks = stream(head, "1\r\nx\r\n", 10000)
+    chunks.push_str("0\r\n\r\n")
+    assert arrive(chunks, 16)? == 10000
+    assert arrive(chunks, 16384)? == 10000
+    let lines = stream("HTTP/1.1 200 OK\r\n", "a: b\r\n", 5000)
+    lines.push_str("Content-Length: 1\r\n\r\nx")
+    assert arrive(lines, 1)? == 1
+    let extension = stream("${head}1;", "x", 60000)
+    extension.push_str("\r\nx\r\n0\r\n\r\n")
+    assert arrive(extension, 1)? == 1
 }
 
 test "http request is chromes" {

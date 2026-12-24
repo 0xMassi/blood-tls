@@ -133,9 +133,11 @@ pub fn download(url: str, question: Option<Vec<u8>>) -> Vec<u8> needs { std.sys.
             if received.len() > MAX_DOWNLOAD { fail blood_tls.Failed { why: "download too long" } }
         }
     }
-    let .Some(response) = parse(received.view_of(), true)? else { fail blood_tls.Failed { why: "no response" } }
+    let incoming = Incoming.new()
+    incoming.received = received.into_vec()
+    let .Some(response) = incoming.take(true)? else { fail blood_tls.Failed { why: "no response" } }
     if response.status != 200 { fail blood_tls.Failed { why: "status ${response.status}" } }
-    response.body.clone()
+    std.mem.take(mut response.body)
 }
 
 pub fn follow(url: str, location: str) -> str {
@@ -186,20 +188,79 @@ pub fn request(browser: blood_tls.hello.Browser, target: Url, cookies: str, is_r
     out
 }
 
-pub fn parse(received: [u8], is_closed: bool) -> Option<Response> fails { blood_tls.Failed } {
-    let start: u64 = 0
-    let status: u64 = 0
-    let lines: Vec<str> = []
-    while status < 200 {
-        let .Some(end) = find(received, start, "\r\n\r\n") else {
-            if is_closed || received.len() > 65536 { fail blood_tls.Failed { why: "no complete response head" } }
+struct Head { response: Response, length: Option<u64>, is_chunked: bool, encoding: str }
+
+pub struct Incoming {
+    pub received: Vec<u8>,
+    used: u64,
+    at: u64,
+    searched: u64,
+    head: Option<Head>,
+    body: Vec<u8>,
+    left: u64,
+    is_ending: bool,
+    is_last: bool,
+    has_body: bool,
+}
+
+pub fn Incoming.new(has_body: bool = true) -> Incoming {
+    Incoming { received: [], used: 0, at: 0, searched: 0, head: .None, body: [], left: 0, is_ending: false, is_last: false, has_body }
+}
+
+pub fn parse(received: [u8], is_closed: bool, has_body: bool = true) -> Option<Response> fails { blood_tls.Failed } {
+    let incoming = Incoming.new(has_body)
+    incoming.received.push_bytes(received)
+    incoming.take(is_closed)?
+}
+
+pub fn Incoming.take(mut n: Incoming, is_closed: bool) -> Option<Response> fails { blood_tls.Failed } {
+    while n.head is .None {
+        let .Some(end) = n.find("\r\n\r\n") else {
+            if is_closed || n.received.len() > 65536 { fail blood_tls.Failed { why: "no complete response head" } }
             return .None
         }
-        lines = std.text.split(std.text.from_utf8_lossy(received[start..end]), "\r\n")
-        status = read_status(lines[0])?
-        start = end + 4
+        let head = read_head(n.received[n.at..end])?
+        n.at = end + 4
+        if head.response.status < 200 { continue }
+        if !n.has_body || head.response.status == 204 || head.response.status == 304 {
+            head.length = .Some(0)
+            head.is_chunked = false
+        }
+        n.head = .Some(head)
     }
+    let .Some(head) = std.mem.take(mut n.head) else { return .None }
+    let is_whole = head.is_chunked && (n.unchunk()? || is_closed && n.is_last)
+    n.received.consume(n.at)
+    n.used += n.at
+    n.searched = std.num.max(n.searched, n.at) - n.at
+    n.at = 0
+    if !head.is_chunked {
+        n.body = std.mem.take(mut n.received)
+        is_whole = is_closed
+        if head.length is .Some(count) {
+            is_whole = n.body.len() >= count
+            if n.body.len() > count {
+                head.response.stays_open = false
+                n.body.truncate(count)
+            }
+        }
+    }
+    if is_whole {
+        let response = head.response
+        if is_closed || n.received.len() > 0 || !head.is_chunked && head.length is .None { response.stays_open = false }
+        response.body = unpack(head.encoding, std.mem.take(mut n.body))?
+        return .Some(response)
+    }
+    if is_closed { fail blood_tls.Failed { why: "response cut short" } }
+    if n.used + n.received.len() + n.body.len() > 2 * MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
+    if !head.is_chunked { n.received = std.mem.take(mut n.body) }
+    n.head = .Some(head)
+    .None
+}
 
+priv fn read_head(text: [u8]) -> Head fails { blood_tls.Failed } {
+    let lines = std.text.split(std.text.from_utf8_lossy(text), "\r\n")
+    let status = read_status(lines[0])?
     let stays_open = lines[0].starts_with("HTTP/1.1 ")
     let length: Option<u64> = .None
     let is_chunked = false
@@ -228,29 +289,7 @@ pub fn parse(received: [u8], is_closed: bool) -> Option<Response> fails { blood_
             cookies.push(value)
         }
     }
-    if status == 204 || status == 304 {
-        length = .Some(0)
-        is_chunked = false
-    }
-
-    if is_closed || !is_chunked && length is .None { stays_open = false }
-
-    let end = received.len()
-    let body: Vec<u8> = []
-    let is_whole = is_closed
-    if is_chunked {
-        is_whole = unchunk(received, start, mut body)?
-    } else {
-        if length is .Some(count) {
-            is_whole = end - start >= count
-            end = std.num.min(end, start + count)
-        }
-        if is_whole { body = received[start..end].to_vec() }
-    }
-    if is_whole { return .Some(Response { status, headers, location, cookies, body: unpack(encoding, move body)?, stays_open }) }
-    if is_closed { fail blood_tls.Failed { why: "response cut short" } }
-    if received.len() > 2 * MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
-    .None
+    Head { response: Response { status, headers, location, cookies, body: [], stays_open }, length, is_chunked, encoding }
 }
 
 pub fn read_length(value: str) -> u64 fails { blood_tls.Failed } {
@@ -306,17 +345,29 @@ priv fn read_status(line: str) -> u64 fails { blood_tls.Failed } {
     status
 }
 
-priv fn unchunk(data: [u8], start: u64, mut body: Vec<u8>) -> bool fails { blood_tls.Failed } {
-    let at = start
+priv fn Incoming.unchunk(mut n: Incoming) -> bool fails { blood_tls.Failed } {
     loop {
-        let .Some(end) = find(data, at, "\r\n") else { return false }
-        let size = read_chunk_size(data[at..end])?
-        at = end + 2
-        if size == 0 { return true }
-        if data.len() < at + size + 2 { return false }
-        body.push_bytes(data[at..at + size])
-        if data[at + size] != 13 || data[at + size + 1] != 10 { fail blood_tls.Failed { why: "malformed chunk" } }
-        at += size + 2
+        let count = std.num.min(n.left, n.received.len() - n.at)
+        n.body.push_bytes(n.received[n.at..n.at + count])
+        n.at += count
+        n.left -= count
+        if n.left > 0 { return false }
+        if n.is_ending {
+            if n.received.len() < n.at + 2 { return false }
+            if n.received[n.at..n.at + 2] != b"\r\n" { fail blood_tls.Failed { why: "malformed chunk" } }
+            n.at += 2
+            n.is_ending = false
+        }
+        let .Some(end) = n.find("\r\n") else { return false }
+        let start = n.at
+        n.at = end + 2
+        if n.is_last {
+            if end == start { return true }
+            continue
+        }
+        n.left = read_chunk_size(n.received[start..end])?
+        n.is_ending = n.left > 0
+        n.is_last = n.left == 0
     }
 }
 
@@ -340,11 +391,11 @@ priv fn read_chunk_size(line: [u8]) -> u64 fails { blood_tls.Failed } {
     size
 }
 
-priv fn find(data: [u8], from: u64, wanted: [u8]) -> Option<u64> {
-    let i = from
-    while i + wanted.len() <= data.len() {
-        if data[i] == wanted[0] && data[i..i + wanted.len()] == wanted { return .Some(i) }
-        i += 1
-    }
+priv fn Incoming.find(mut n: Incoming, wanted: [u8]) -> Option<u64> {
+    let size = n.received.len()
+    let from = std.num.max(n.at, n.searched)
+    let end = std.bytes.find(n.received, from, size, wanted)
+    if end < size { return .Some(end) }
+    n.searched = std.num.max(from, size - std.num.min(size, wanted.len() - 1))
     .None
 }

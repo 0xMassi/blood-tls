@@ -26,7 +26,8 @@ priv fn visit(move input: Vec<u8>) -> str {
         try {
             let tls = Tls.connect(.Chrome, "example.com", blood_tls.hello.fixed(), trust)?
             tls.write([std.bytes.of_str("GET /hi HTTP/1.0\r\n\r\n")])?
-            let .Some(part) = tls.read()? else { return "nothing to read" }
+            let part: Vec<u8> = Vec.new()
+            if !tls.read(mut part)? { return "nothing to read" }
             std.text.from_utf8_lossy(part)
         } catch { blood_tls.Failed { why } => why }
     }
@@ -128,8 +129,10 @@ test "tls plain connections carry bytes as they are" {
         let tls = Tls.plain()
         tls.write([[DATA, 1], [2]])?
         assert tls.is_waiting(0)?
-        assert tls.read()? == .Some(std.bytes.of_str("HTTP/1.1 200 OK"))
+        let part: Vec<u8> = Vec.new()
+        assert tls.read(mut part)?
+        assert part == std.bytes.of_str("HTTP/1.1 200 OK")
         assert !tls.is_waiting(0)?
-        assert tls.read()? is .None
+        assert !tls.read(mut part)?
     }
 }
