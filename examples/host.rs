@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 const CONNECT: Duration = Duration::from_secs(5);
 const READ: Duration = Duration::from_secs(20);
+const PAUSE: Duration = Duration::from_millis(1);
 const MAX_RECEIVED: usize = 64 << 20;
 const THREADS: usize = 24;
 const IDLE: Duration = Duration::from_secs(300);
@@ -177,6 +178,24 @@ impl Host<'_> {
         Err(why)
     }
 
+    fn write(&self, mut stream: &TcpStream, mut data: &[u8]) -> Result<(), String> {
+        let mut since = Instant::now();
+        while !data.is_empty() {
+            if since.elapsed() > READ || self.left(READ).is_none() {
+                return Err("out of time".into());
+            }
+            match stream.write(data) {
+                Ok(count) => {
+                    data = &data[count..];
+                    since = Instant::now();
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => std::thread::sleep(PAUSE),
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        Ok(())
+    }
+
     fn open(&self, host: &str, port: u16) -> Result<Arc<TcpStream>, String> {
         let bare = host.trim_start_matches('[').trim_end_matches(']');
         let addresses: Vec<_> = (bare, port).to_socket_addrs().map_err(|e| e.to_string())?.collect();
@@ -189,11 +208,13 @@ impl Host<'_> {
         let hops: Vec<_> = proxy.to_socket_addrs().map_err(|e| e.to_string())?.collect();
         let connection = self.dial(&hops)?;
         let mut stream = &*connection;
-        stream.set_read_timeout(self.left(CONNECT)).map_err(|e| e.to_string())?;
+        let start = Instant::now();
         write!(stream, "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n").map_err(|e| e.to_string())?;
         let mut reply = Vec::new();
         let mut byte = [0];
         while !reply.ends_with(b"\r\n\r\n") {
+            let wait = CONNECT.checked_sub(start.elapsed()).and_then(|most| self.left(most)).filter(|wait| !wait.is_zero()).ok_or("out of time")?;
+            stream.set_read_timeout(Some(wait)).map_err(|e| e.to_string())?;
             if reply.len() > 8192 || stream.read(&mut byte).map_err(|e| e.to_string())? == 0 {
                 return Err("bad answer from the proxy".into());
             }
@@ -283,11 +304,12 @@ extern "C" fn take(context: *mut c_void, key: *const u8, key_length: usize, into
 
 extern "C" fn send(context: *mut c_void, id: i64, start: *const u8, length: usize) -> i64 {
     let (host, data) = unsafe { (host(context), bytes(start, length)) };
-    let Some(wait) = host.left(READ) else { return host.refuse("out of time") };
-    let Some(mut stream) = host.streams[id as usize].as_deref() else { return -1 };
-    match stream.set_write_timeout(Some(wait)).and_then(|()| stream.write_all(data)) {
+    let Some(stream) = host.streams[id as usize].clone() else { return -1 };
+    let written = stream.set_nonblocking(true).map_err(|e| e.to_string()).and_then(|()| host.write(&stream, data));
+    let _ = stream.set_nonblocking(false);
+    match written {
         Ok(()) => 0,
-        Err(error) => host.refuse(&error.to_string()),
+        Err(why) => host.refuse(&why),
     }
 }
 

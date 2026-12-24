@@ -103,6 +103,24 @@ def refuse(kind, stream, body):
     return lambda connection, port: answer_two(connection, port, frame(kind, 0, stream, body))
 
 
+def pour(connection, _):
+    connection.recv(65536)
+    connection.sendall(frame(4, 0, 0, b""))
+    while True:
+        connection.sendall(frame(6, 0, 0, b"12345678") * 900)
+
+
+def sip(connection, _):
+    while connection.recv(20000):
+        time.sleep(0.05)
+
+
+def drip_proxy(connection, _):
+    while True:
+        connection.sendall(b"x")
+        time.sleep(0.2)
+
+
 def copy(source, target):
     try:
         while data := source.recv(65536):
@@ -266,6 +284,15 @@ with tempfile.TemporaryDirectory() as folder:
     upload = ["-X", "POST", "--file", str(folder / "upload")]
     for scheme, port in (("http", web), ("https", good)):
         case(f"an answer that comes before a large upload ends, {scheme}", lambda last: last.startswith("413"), *upload, f"{scheme}://localhost:{port}/early")
+    pouring = serve(pour, contexts[3])
+    for name, *args in (
+        ("a server that reads slowly", folder / "host", "--allow-private", *upload, f"http://localhost:{serve(sip)}/"),
+        ("a server that never reads", folder / "host", "--allow-private", f"https://localhost:{pouring}/"),
+        ("a proxy that drips", folder / "host", "--allow-private", "--proxy", f"127.0.0.1:{serve(drip_proxy)}", f"{base}/"),
+    ):
+        start = time.monotonic()
+        said = subprocess.run([args[0], "--total", "1", *args[1:]], capture_output=True, text=True, timeout=30, env={**os.environ, "SSL_CERT_FILE": trusted[0]}).stdout
+        verdict(f"{name} does not outlast the time limit", "000" in said and time.monotonic() - start < 3, said.strip())
     case("time limit", lambda last: last.startswith("000 receive: refused by the host: "), "--total", "2", f"{base}/slow")
     for name, address in (("body", f"{base}/slow"), ("handshake", f"https://localhost:{dripping}/")):
         start = time.monotonic()
