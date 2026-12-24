@@ -54,7 +54,7 @@ priv fn multiply<F: blood_tls.field.Field + Copy, S: blood_tls.field.Field + Cop
         for _ in 0..4 { out = double(out) }
         let digit = (bytes[i / 2].to_u64() >> (4 * (1 - i % 2))) & 15
         let row = pick(table, digit)
-        let (sum, _, _) = join(out, row, false)
+        let (sum, _, _) = meet(out, row)
         sum = choose(blood_tls.field.zero_mask(row.z), out, sum)
         out = choose(blood_tls.field.zero_mask(out.z), row, sum)
     }
@@ -191,7 +191,7 @@ priv fn double<F: blood_tls.field.Field + Copy>(p: Point<F>) -> Point<F> {
 
 priv fn add<F: blood_tls.field.Field + Copy>(left: Point<F>, right: Point<F>) -> Point<F> {
     if blood_tls.field.is_zero(left.z) { return right }
-    let (sum, h, r) = join(left, right, false)
+    let (sum, h, r) = meet(left, right)
     if blood_tls.field.is_zero(h) && blood_tls.field.is_zero(r) { double(left) } else { sum }
 }
 
@@ -200,6 +200,9 @@ priv fn add_flat<F: blood_tls.field.Field + Copy>(left: Point<F>, right: Point<F
     let (sum, h, r) = join(left, right, true)
     if blood_tls.field.is_zero(h) && blood_tls.field.is_zero(r) { double(left) } else { sum }
 }
+
+@inline(never)
+priv fn meet<F: blood_tls.field.Field + Copy>(left: Point<F>, right: Point<F>) -> (Point<F>, F, F) { join(left, right, false) }
 
 @inline(always)
 priv fn join<F: blood_tls.field.Field + Copy>(left: Point<F>, right: Point<F>, is_flat: bool) -> (Point<F>, F, F) {
