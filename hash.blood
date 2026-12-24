@@ -18,3 +18,53 @@ pub fn Hash.digest(h: Hash, data: [u8]) -> Vec<u8> {
         .Sha512 => std.crypto.sha512(data).to_vec()
     }
 }
+
+@derive(Copy)
+pub enum Transcript { Sha256(std.crypto.Sha256), Sha384(std.crypto.Sha384), Sha512(std.crypto.Sha512) }
+
+pub fn Hash.transcript(h: Hash, start: [u8]) -> Transcript {
+    let transcript: Transcript = match h {
+        .Sha256 => .Sha256(std.crypto.Sha256.new())
+        .Sha384 => .Sha384(std.crypto.Sha384.new())
+        .Sha512 => .Sha512(std.crypto.Sha512.new())
+    }
+    transcript.push_bytes(start)
+    transcript
+}
+
+pub fn Transcript.push_bytes(mut t: Transcript, data: [u8]) {
+    match t {
+        .Sha256(state) => {
+            let next = state
+            next.update(data)
+            t = .Sha256(next)
+        }
+        .Sha384(state) => {
+            let next = state
+            next.update(data)
+            t = .Sha384(next)
+        }
+        .Sha512(state) => {
+            let next = state
+            next.update(data)
+            t = .Sha512(next)
+        }
+    }
+}
+
+pub fn Transcript.digest(t: Transcript) -> Vec<u8> {
+    match t {
+        .Sha256(state) => {
+            let last = state
+            last.finish().to_vec()
+        }
+        .Sha384(state) => {
+            let last = state
+            last.finish().to_vec()
+        }
+        .Sha512(state) => {
+            let last = state
+            last.finish().to_vec()
+        }
+    }
+}

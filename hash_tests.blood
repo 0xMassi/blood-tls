@@ -63,3 +63,16 @@ test "hash sha3 matches hashlib" {
     second.squeeze(mut out[7..400])
     assert blood_tls.hex(std.crypto.sha3_256(out)) == "44d6c1d3d29173ed580989757b081fb2a271f89a1cc9c3b2ba2ad8bf76d025e4"
 }
+
+test "hash transcript agrees with the whole at every cut" {
+    let message = blood_tls.testing.counting(0, 200)
+    for hash in [Hash.Sha256, Hash.Sha384, Hash.Sha512] {
+        for cut in 0..201 {
+            let transcript = hash.transcript(message[0..cut])
+            assert transcript.digest() == hash.digest(message[0..cut])
+            transcript.push_bytes(message[cut..200])
+            assert transcript.digest() == hash.digest(message)
+            assert transcript.digest() == hash.digest(message)
+        }
+    }
+}

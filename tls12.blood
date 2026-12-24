@@ -54,11 +54,12 @@ fn old_hello(message: [u8], session: [u8], offered: u64 = 0) -> OldHello fails {
     hello
 }
 
-fn Tls.finish_old(mut t: Tls, move transcript: Vec<u8>, answer: [u8], entropy: blood_tls.hello.Entropy, host: str, trust: blood_tls.x509.Trust, packed: [u8], offer: Option<blood_tls.hello.Ticket>, may_repeat: bool) needs { Wire } fails { blood_tls.Failed } {
+fn Tls.finish_old(mut t: Tls, sent: [u8], answer: [u8], entropy: blood_tls.hello.Entropy, host: str, trust: blood_tls.x509.Trust, packed: [u8], offer: Option<blood_tls.hello.Ticket>, may_repeat: bool) needs { Wire } fails { blood_tls.Failed } {
     let hello = old_hello(answer, entropy.session, if offer is .Some(ticket) { ticket.cipher } else { 0 })?
     let hash = hello.suite.hash()
     t.version = .Old
     t.speaks_http2 = hello.speaks_http2
+    let transcript = hash.transcript(sent)
     transcript.push_bytes(answer)
     let seed = hello.random.clone()
     seed.push_bytes(entropy.random)
@@ -130,7 +131,7 @@ fn Tls.finish_old(mut t: Tls, move transcript: Vec<u8>, answer: [u8], entropy: b
     transcript.push_bytes(exchange)
     write_record(HANDSHAKE, exchange, mut flight)
     let master = if hello.is_bound {
-        blood_tls.keys.prf(hash, shared, "extended master secret", hash.digest(transcript), 48)
+        blood_tls.keys.prf(hash, shared, "extended master secret", transcript.digest(), 48)
     } else {
         blood_tls.keys.prf(hash, shared, "master secret", randoms, 48)
     }
@@ -141,16 +142,16 @@ fn Tls.finish_old(mut t: Tls, move transcript: Vec<u8>, answer: [u8], entropy: b
     t.hear_finished(mut transcript, hello, master)?
 }
 
-priv fn Tls.say_finished(mut t: Tls, mut transcript: Vec<u8>, hash: blood_tls.hash.Hash, master: [u8], move flight: Vec<u8>) needs { Wire } fails { blood_tls.Failed } {
+priv fn Tls.say_finished(mut t: Tls, mut transcript: blood_tls.hash.Transcript, hash: blood_tls.hash.Hash, master: [u8], move flight: Vec<u8>) needs { Wire } fails { blood_tls.Failed } {
     let finish: Vec<u8> = [20]
-    finish.push_bytes(blood_tls.prefixed(3, blood_tls.keys.prf(hash, master, "client finished", hash.digest(transcript), 12)))
+    finish.push_bytes(blood_tls.prefixed(3, blood_tls.keys.prf(hash, master, "client finished", transcript.digest(), 12)))
     transcript.push_bytes(finish)
     write_record(CHANGE, [1], mut flight)
     t.seal(HANDSHAKE, finish, mut flight)?
     Wire.send(flight)?
 }
 
-fn Tls.hear_finished(mut t: Tls, mut transcript: Vec<u8>, hello: OldHello, master: Vec<u8>) needs { Wire } fails { blood_tls.Failed } {
+fn Tls.hear_finished(mut t: Tls, mut transcript: blood_tls.hash.Transcript, hello: OldHello, master: Vec<u8>) needs { Wire } fails { blood_tls.Failed } {
     let hash = hello.suite.hash()
     let reply = t.message([4, 20])?
     if reply[0] == 4 {
@@ -165,7 +166,7 @@ fn Tls.hear_finished(mut t: Tls, mut transcript: Vec<u8>, hello: OldHello, maste
         transcript.push_bytes(reply)
         reply = t.message([20])?
     }
-    let expected = blood_tls.keys.prf(hash, master, "server finished", hash.digest(transcript), 12)
+    let expected = blood_tls.keys.prf(hash, master, "server finished", transcript.digest(), 12)
     if t.reading is .None || !std.crypto.ct_eq(reply[4..reply.len()], expected) {
         fail blood_tls.Failed { why: "wrong server Finished" }
     }

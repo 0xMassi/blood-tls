@@ -87,7 +87,8 @@ test "sessions a server gives are kept or not natively" (seed: u64) {
     let client = Tls.new()
     client.version = .Old
     client.next = .Some(reading)
-    provide { Recorded(input.clone()) } { client.hear_finished(mut seen, hello, master)? }
+    let heard = blood_tls.hash.Hash.Sha256.transcript(seen)
+    provide { Recorded(input.clone()) } { client.hear_finished(mut heard, hello, master)? }
     let label: Option<(Vec<u8>, bool, u64)> = if client.tickets.try_remove(0) is .Some(kept) { .Some((kept.label.clone(), kept.is_session, kept.life)) } else { .None }
     assert client.tickets.is_empty()
     let life = if hint == 0 { 7200 } else { std.num.min(hint, 7200) }
