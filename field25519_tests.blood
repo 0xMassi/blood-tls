@@ -1,0 +1,25 @@
+namespace blood_tls.field25519
+
+priv fn loose(mut state: u64) -> [u64; 4] {
+    let limbs = blood_tls.field.edge(mut state)
+    [limbs[0], limbs[1], limbs[2], limbs[3]]
+}
+
+test "field25519 arithmetic at the edges matches big integers" {
+    let state: u64 = 1
+    let seen: Vec<u8> = Vec.new()
+    for _ in 0..2000 {
+        let (x, y) = (loose(mut state), loose(mut state))
+        let tight = multiply(y, [1, 0, 0, 0])
+        for value in [multiply(x, y), square(x), add(x, tight), subtract(x, tight), add_small(x, tight), invert(x)] {
+            for limb in canonical(value) { seen.push_u64_be(limb) }
+        }
+    }
+    assert blood_tls.hex(std.crypto.sha256(seen)) == "95cf7b8e08cb6c3b64cf31f64886f2bf17e6fbb134cbb4a9d31cfe45a5786dca"
+}
+
+test "field25519 inverse of zero is zero" {
+    for zero in [[0u64; 4], PRIME, [0xffffffffffffffda, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff]] {
+        assert canonical(invert(zero)) == [0u64, 0, 0, 0]
+    }
+}

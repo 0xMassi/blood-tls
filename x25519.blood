@@ -1,14 +1,148 @@
 namespace blood_tls.x25519
 
-pub fn public_key(secret: [u8]) -> [u8; 32] { std.crypto.x25519_public(copied(secret)) }
+@derive(Copy)
+priv struct Point { x: [u64; 4], y: [u64; 4], z: [u64; 4], t: [u64; 4] }
 
-pub fn shared_secret(secret: [u8], their_public: [u8]) -> Option<[u8; 32]> {
-    let shared = try std.crypto.x25519_shared(copied(secret), copied(their_public))
-    shared.ok()
+@derive(Copy)
+priv struct Flat { sum: [u64; 4], difference: [u64; 4], product: [u64; 4] }
+
+priv const ONE: [u64; 4] = [1, 0, 0, 0]
+priv const ORDER_HALVED: [u64; 4] = [0x2c09318d2e7ae9f6, 0x0a6f7cef517bce6b, 0x0000000000000000, 0x8800000000000000]
+
+pub fn public_key(secret: [u8]) -> [u8; 32] {
+    let point = times_base(clamped(secret))
+    let back = blood_tls.field25519.invert(blood_tls.field25519.subtract(point.z, point.y))
+    written(blood_tls.field25519.multiply(blood_tls.field25519.add(point.z, point.y), back))
 }
 
-priv fn copied(bytes: [u8]) -> [u8; 32] {
-    let out: [u8; 32] = [0; 32]
-    for i in 0..32 { out[i] = bytes[i] }
+pub fn public_keys(first: [u8], second: [u8]) -> [[u8; 32]; 2] {
+    let (a, b) = (times_base(clamped(first)), times_base(clamped(second)))
+    let (over, under) = (blood_tls.field25519.subtract(a.z, a.y), blood_tls.field25519.subtract(b.z, b.y))
+    let both = blood_tls.field25519.invert(blood_tls.field25519.multiply(over, under))
+    [
+        written(blood_tls.field25519.multiply(blood_tls.field25519.add(a.z, a.y), blood_tls.field25519.multiply(both, under))),
+        written(blood_tls.field25519.multiply(blood_tls.field25519.add(b.z, b.y), blood_tls.field25519.multiply(both, over))),
+    ]
+}
+
+@overflow(wrap)
+pub fn shared_secret(secret: [u8], their_public: [u8]) -> Option<[u8; 32]> {
+    let (scalar, u) = (clamped(secret), read(their_public))
+    u[3] &= 0x7fffffffffffffff
+    let (x, z, v, w): ([u64; 4], [u64; 4], [u64; 4], [u64; 4]) = (ONE, [0; 4], u, ONE)
+    let last: u64 = 0
+    for step in 0..255 {
+        let at = 254 - step
+        let bit = (scalar[at / 64] >> (at % 64)) & 1
+        let mask = std.crypto.ct_mask_u64(bit ^ last)
+        last = bit
+        swap(mask, mut x, mut v)
+        swap(mask, mut z, mut w)
+        let (a, b) = (blood_tls.field25519.add(x, z), blood_tls.field25519.subtract(x, z))
+        let (c, d) = (blood_tls.field25519.add(v, w), blood_tls.field25519.subtract(v, w))
+        let aa = blood_tls.field25519.square(a)
+        let bb = blood_tls.field25519.square(b)
+        let right = blood_tls.field25519.multiply(c, b)
+        let e = blood_tls.field25519.subtract(aa, bb)
+        let scaled = blood_tls.field25519.add_small(e, aa)
+        let left = blood_tls.field25519.multiply(d, a)
+        x = blood_tls.field25519.multiply(aa, bb)
+        let gap = blood_tls.field25519.square(blood_tls.field25519.subtract(left, right))
+        z = blood_tls.field25519.multiply(e, scaled)
+        v = blood_tls.field25519.square(blood_tls.field25519.add(left, right))
+        w = blood_tls.field25519.multiply(gap, u)
+    }
+    let mask = std.crypto.ct_mask_u64(last)
+    swap(mask, mut x, mut v)
+    swap(mask, mut z, mut w)
+    let shared = blood_tls.field25519.canonical(blood_tls.field25519.multiply(x, blood_tls.field25519.invert(z)))
+    if std.crypto.ct_is_zero_u64(shared[0] | shared[1] | shared[2] | shared[3]) == 1 { return .None }
+    .Some(written(shared))
+}
+
+@inline(always)
+priv fn swap(mask: u64, mut a: [u64; 4], mut b: [u64; 4]) {
+    for i in 0..4 {
+        let gap = mask & (a[i] ^ b[i])
+        a[i] ^= gap
+        b[i] ^= gap
+    }
+}
+
+@overflow(wrap)
+priv fn times_base(scalar: [u64; 4]) -> Point {
+    let (r0, c) = std.u64.add_carry((scalar[0] >> 1) | (scalar[1] << 63), ORDER_HALVED[0], 0)
+    let (r1, c) = std.u64.add_carry((scalar[1] >> 1) | (scalar[2] << 63), ORDER_HALVED[1], c)
+    let (r2, c) = std.u64.add_carry((scalar[2] >> 1) | (scalar[3] << 63), ORDER_HALVED[2], c)
+    let digits = [r0, r1, r2, (scalar[3] >> 1) + ORDER_HALVED[3] + c]
+    let out = Point { x: [0; 4], y: ONE, z: ONE, t: [0; 4] }
+    for i in 0..32 { out = add(out, chosen(i, digits[i / 8] >> (8 * (i % 8) + 4))) }
+    for _ in 0..4 { out = double(out) }
+    for i in 0..32 { out = add(out, chosen(i, digits[i / 8] >> (8 * (i % 8)))) }
+    out
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn chosen(at: u64, digit: u64) -> Flat {
+    let negative = std.crypto.ct_mask_u64((~digit >> 3) & 1)
+    let wanted = (digit ^ negative) & 7
+    let found: [u64; 12] = [0; 12]
+    for j in 0..8 {
+        let mask = std.crypto.ct_mask_u64(std.crypto.ct_is_zero_u64(wanted ^ j))
+        for i in 0..12 { found[i] |= mask & blood_tls.comb25519.MULTIPLES[8 * at + j][i] }
+    }
+    let out = Flat {
+        sum: [found[0], found[1], found[2], found[3]],
+        difference: [found[4], found[5], found[6], found[7]],
+        product: [found[8], found[9], found[10], found[11]],
+    }
+    swap(negative, mut out.sum, mut out.difference)
+    out.product = blood_tls.field25519.pick(negative, blood_tls.field25519.subtract([0; 4], out.product), out.product)
+    out
+}
+
+priv fn add(p: Point, q: Flat) -> Point {
+    let a = blood_tls.field25519.multiply(blood_tls.field25519.subtract(p.y, p.x), q.difference)
+    let b = blood_tls.field25519.multiply(blood_tls.field25519.add(p.y, p.x), q.sum)
+    let c = blood_tls.field25519.multiply(p.t, q.product)
+    let d = blood_tls.field25519.add(p.z, p.z)
+    joined(blood_tls.field25519.subtract(b, a), blood_tls.field25519.subtract(d, c), blood_tls.field25519.add(d, c), blood_tls.field25519.add(b, a))
+}
+
+priv fn double(p: Point) -> Point {
+    let (a, b, c) = (blood_tls.field25519.square(p.x), blood_tls.field25519.square(p.y), blood_tls.field25519.square(p.z))
+    let e = blood_tls.field25519.subtract(blood_tls.field25519.subtract(blood_tls.field25519.square(blood_tls.field25519.add(p.x, p.y)), a), b)
+    let g = blood_tls.field25519.subtract(b, a)
+    let f = blood_tls.field25519.subtract(blood_tls.field25519.subtract(g, c), c)
+    joined(e, f, g, blood_tls.field25519.subtract(blood_tls.field25519.subtract([0; 4], a), b))
+}
+
+@inline(always)
+priv fn joined(e: [u64; 4], f: [u64; 4], g: [u64; 4], h: [u64; 4]) -> Point {
+    Point {
+        x: blood_tls.field25519.multiply(e, f),
+        y: blood_tls.field25519.multiply(g, h),
+        z: blood_tls.field25519.multiply(f, g),
+        t: blood_tls.field25519.multiply(e, h),
+    }
+}
+
+priv fn clamped(secret: [u8]) -> [u64; 4] {
+    let out = read(secret)
+    out[0] &= 0xfffffffffffffff8
+    out[3] = (out[3] & 0x7fffffffffffffff) | 0x4000000000000000
+    out
+}
+
+priv fn read(bytes: [u8]) -> [u64; 4] {
+    let out: [u64; 4] = [0; 4]
+    for i in 0..4 { out[i] = std.bytes.load_u64_le(bytes, 8 * i) }
+    out
+}
+
+priv fn written(value: [u64; 4]) -> [u8; 32] {
+    let (limbs, out) = (blood_tls.field25519.canonical(value), [0u8; 32])
+    for i in 0..4 { std.bytes.store_u64_le_slice(mut out, 8 * i, limbs[i]) }
     out
 }

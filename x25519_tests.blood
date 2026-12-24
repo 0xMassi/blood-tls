@@ -43,3 +43,23 @@ test "x25519 points past the prime wrap around" {
         assert shared_secret(secret, small).is_some() == (n > 1)
     }
 }
+
+test "x25519 agrees with the standard library" {
+    let secrets = std.crypto.shake256(b"x25519 secrets", 200 * 32)
+    let previous = std.crypto.x25519_public([9; 32])
+    for i in 0..200 {
+        let secret: [u8; 32] = [0; 32]
+        let _ = std.slice.copy_bytes(mut secret, secrets[32 * i..32 * i + 32])
+        let expected = std.crypto.x25519_public(secret)
+        assert public_key(secret) == expected
+        assert shared_secret(secret, previous) == .Some(std.crypto.x25519(secret, previous))
+        previous = expected
+    }
+}
+
+test "x25519 public keys two at a time" {
+    let (first, second) = ([255u8; 32], [0u8; 32])
+    let both = public_keys(first, second)
+    assert both[0] == std.crypto.x25519_public(first)
+    assert both[1] == std.crypto.x25519_public(second)
+}
