@@ -263,6 +263,7 @@ fn full_key(host: &Host, key: &[u8]) -> Vec<u8> {
 extern "C" fn keep(context: *mut c_void, id: i64, key: *const u8, key_length: usize, state: *const u8, state_length: usize) {
     let (host, key, state) = unsafe { (host(context), bytes(key, key_length), bytes(state, state_length)) };
     let stream = usize::try_from(id).ok().and_then(|id| host.streams[id].take());
+    host.cancel.state.lock().unwrap().1 = None;
     host.pool.keep(Kept { key: full_key(host, key), stream, state: state.to_vec(), since: Instant::now() });
 }
 
