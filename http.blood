@@ -402,7 +402,7 @@ priv fn read_head(received: [u8]) -> Head fails { blood_tls.Failed } {
         } else if name == "content-encoding" {
             encoding = std.text.ascii_lower_str(value)
         } else if name == "connection" {
-            if std.text.ascii_lower_str(value) == "close" { stays_open = false }
+            for option in std.text.split(std.text.ascii_lower_str(value), ",") { if option.trim() == "close" { stays_open = false } }
         } else if name == "location" && location is .None {
             location = .Some(value)
         } else if name == "set-cookie" {

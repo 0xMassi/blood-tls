@@ -225,6 +225,8 @@ test "http connections stay open unless told otherwise" {
         ("HTTP/1.1 204 No\r\n\r\n", true),
         ("HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n", false),
         ("HTTP/1.1 200 OK\r\nConnection: Close\r\nContent-Length: 0\r\n\r\n", false),
+        ("HTTP/1.1 200 OK\r\nConnection: TE, Close\r\nContent-Length: 0\r\n\r\n", false),
+        ("HTTP/1.1 200 OK\r\nConnection: keep-alive, closed\r\nContent-Length: 0\r\n\r\n", true),
     ] {
         assert attempt(text, false) is .Some(.Some(response)) && response.stays_open == stays_open
     }
