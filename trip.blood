@@ -284,12 +284,21 @@ priv fn ask(trip: Trip, mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http
             parts.push(head)
             parts.push(trip.asked.body.clone())
         }
-        tls.write(parts)?
+        let is_sent = true
+        try { tls.write(parts)? } catch {
+            blood_tls.Failed { why } => {
+                if !tls.is_waiting(0)? { fail blood_tls.Failed { why } }
+                is_sent = false
+            }
+        }
         let incoming = blood_tls.http.Incoming.new(trip.asked.method != "HEAD")
         loop {
             let is_open = tls.read(mut incoming.received)?
             if steps.len() == 5 && incoming.received.len() > 0 { steps.push(std.sys.Clock.now()) }
-            if incoming.take(!is_open)? is .Some(response) { return response }
+            if incoming.take(!is_open)? is .Some(response) {
+                response.stays_open = response.stays_open && is_sent
+                return response
+            }
         }
     }
     tls.write(exchange.request(target.authority(), target.path, cookies, is_redirected, std.sys.Clock.now(), trip.extra, trip.asked)?)?

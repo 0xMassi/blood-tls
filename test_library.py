@@ -20,6 +20,10 @@ def answer_one(connection, port):
             return False
         request += part
     head, body = request.split(b"\r\n\r\n", 1)
+    if b" /early " in head:
+        connection.sendall(b"HTTP/1.1 413 Too Large\r\nContent-Length: 2\r\n\r\nno")
+        time.sleep(0.2)
+        return False
     length = re.search(rb"(?i)\r\ncontent-length: (\d+)", head)
     while length and len(body) < int(length[1]):
         body += connection.recv(65536)
@@ -254,6 +258,10 @@ with tempfile.TemporaryDirectory() as folder:
     case("line break in the address", lambda last: not seen, f"{base}/a\r\nX: y")
     case("private address", lambda last: last == "000 connect: refused by the host: private address" and not seen, f"{base}/", private=False)
     case("private name", lambda last: last == "000 connect: refused by the host: private address" and not seen, f"https://localhost:{good}/", private=False)
+    (folder / "upload").write_bytes(bytes(20_000_000))
+    upload = ["-X", "POST", "--file", str(folder / "upload")]
+    for scheme, port in (("http", web), ("https", good)):
+        case(f"an answer that comes before a large upload ends, {scheme}", lambda last: last.startswith("413"), *upload, f"{scheme}://localhost:{port}/early")
     case("time limit", lambda last: last.startswith("000 receive: refused by the host: "), "--total", "2", f"{base}/slow")
     for name, address in (("body", f"{base}/slow"), ("handshake", f"https://localhost:{dripping}/")):
         start = time.monotonic()

@@ -299,7 +299,11 @@ extern "C" fn receive(context: *mut c_void, id: i64, start: *mut u8, length: usi
     }
     let Some(wait) = host.left(READ) else { return host.refuse("out of time") };
     let Some(mut stream) = host.streams[id as usize].as_deref() else { return -1 };
-    match stream.set_read_timeout(Some(wait)).and_then(|()| stream.read(into)) {
+    let is_set = match stream.set_read_timeout(Some(wait)) {
+        Err(error) if error.kind() == ErrorKind::InvalidInput => Ok(()),
+        other => other,
+    };
+    match is_set.and_then(|()| stream.read(into)) {
         Ok(0) if host.cancel.is_cancelled() => host.refuse("cancelled"),
         Ok(count) => {
             host.received += count;
