@@ -137,13 +137,14 @@ One known difference in the source: Rust multiplies big numbers through `u128`. 
 
 Treat the gaps as network noise. The widest, GitHub's first byte, went away when I asked GitHub alone, 24 times with each client: 61.4 against 62.7 ms. The revocation step falls outside these three columns. The first visit to a site pays 75 to 310 ms for it on my connection, and later visits 2 to 8 ms.
 
-## Against a real Chrome (2026-12-23)
+## Against a real Chrome (2026-12-24)
 
-    cd PATH_TO_RATTLE_TLS/bench/chrome
-    ./capture.sh seen PATH_TO_BLOOD_TLS/blood-tls
-    python3 compare.py chrome-158 seen
+    FIRST_PORT=18400 bench/chrome/capture.sh SEEN ./blood-tls
+    python3 bench/chrome/compare.py bench/chrome/chrome-158 SEEN
 
-plays the visits rattle-tls recorded from Chrome 158: a plain page, a key retry, redirects to the same site and to another, resumed sessions, changed header tables and a 20 MB download. All 33 checks come out the same. They cover the hello with its extensions sorted (Chrome shuffles them), the number, size and order of the records, the requests after decryption, and the nine reports of what the client has read. How the bytes arrive decides those reports, so on another machine or network they can differ by a few thousand bytes.
+plays visits recorded from Chrome 158 in about 4 seconds: a plain page, a key retry, redirects to the same site and to another, resumed sessions, changed header tables and a 20 MB download. All 33 checks come out the same. They cover the hello with its extensions sorted (Chrome shuffles them), the number, size and order of the records, the requests after decryption, and the reports of what the client has read. Changing one thing in the client, such as the header order or a window size by one byte, makes checks fail.
+
+The recordings come from rattle-tls, except the download. The old one depended on how the bytes happened to arrive, so I recorded it again from Chrome 158.0.8127.108 with a server that pauses between frames. Chrome's own reports still varied: I made three recordings and kept the one where every read was even, which is what this client does every time.
 
 ## A survey of 965 sites (2026-12-23, home connection)
 

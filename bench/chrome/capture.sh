@@ -56,6 +56,7 @@ play() {
 }
 
 visit() {
+  until [[ $next == *[3-9]* && $((next + 2)) == *[3-9]* ]]; do next=$((next + 1)); done
   echo "$1 $next" >> "$out/ports"
   [ -z "$2" ] || echo "$2 $((next + 2))" >> "$out/ports"
   play "$1" "$2" "$next" "${@:3}" &
