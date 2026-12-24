@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, concurrent.futures, csv, ctypes, fcntl, hashlib, math, os, pathlib, random, re, shutil, statistics, subprocess, sys, tempfile, time
+import argparse, collections, concurrent.futures, csv, ctypes, fcntl, hashlib, math, os, pathlib, random, re, shutil, signal, statistics, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -9,16 +9,19 @@ RESULTS = HERE / "scoreboard"
 OPENSSL = pathlib.Path(os.environ.get("OPENSSL3", "/opt/homebrew/opt/openssl@3"))
 BORING_TAG, BORING_COMMIT = "0.20261208.0", "c7106ddc0d6b65b3bfbc82513f521ab7f53dbe94"
 PORT = int(os.environ.get("FIRST_PORT", 14200))
-LARGE = 32 << 20
+MEDIUM, LARGE = 4 << 20, 32 << 20
+FETCHES = 240
 SUITES = ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"]
 SECTIONS = ["handshake", "first", "bulk", "primitives", "weight"]
 EXTRA = ["proof", "show", "save"]
 BLOOD_BUILD = ["blood", "build", "--lto", "thin"]
 RIVAL_NAMES = ["rust-aws", "rust-ring", "go", "openssl", "boringssl"]
 KINDS = ["p256", "rsa", "p384"]
-PLAIN, ONLY_X25519 = 3, 4
+PLAIN, ONLY_X25519, H2 = 3, 4, 7
 DOORS = {"P-256 chain": (0, "p256"), "RSA-2048 chain": (5, "rsa"), "P-384 authority": (6, "p384"), "server without ML-KEM": (ONLY_X25519, "p256")}
 ROUNDS, SECONDS = 25, 54
+PATIENCE, LONGEST = 10, 85
+Usage = collections.namedtuple("Usage", "processor cycles instructions fast footprint")
 FIELDS = ["section", "row", "unit", "client", "runs", "median", "low", "high", "ratio", "from", "to", "verdict", "note"]
 RISING = ("MB/s", "1/s")
 TICK = 125 / 3
@@ -39,13 +42,18 @@ NOTES = {
     "RSA-2048 chain, ms": f"{HYBRID}. Every key and signature in the chain is RSA-2048",
     "P-384 authority, ms": f"{HYBRID}. Root and middle authority on P-384, the site on P-256",
     "server without ML-KEM, ms": "key exchange x25519 for every client, as the server reports it. Blood still makes the ML-KEM key it cannot use here, as the browser does. The rivals run without one.",
-    "first handshake": "a new process each time. aws-lc spends about 20 ms seeding its random generator once per process. ring has no ML-KEM.",
-    "first handshake, server without ML-KEM": "Blood and the twin still make the ML-KEM key they cannot use here, the rivals do not",
+    "resumed handshake, ms": f"{HYBRID}. Every client offers a ticket from its last connection, and the server reports each handshake as resumed. Reading the page that brings the next ticket is not counted.",
+    "first handshake of a process, ms": f"{HYBRID}. A new process each time, by the client's own clock. aws-lc spends about 20 ms seeding its random generator once per process.",
+    "process start to first handshake, ms": "from outside: starting the program, reading one authority, connecting and the handshake",
+    "32 MB without encryption": "what the machine moves without TLS",
+    "AES-128-GCM, cycles per MB": "a 4 MB answer on a new connection, the handshake not counted. The server has encrypted the whole answer before it sends.",
     "whole command": "outside clock, from start to exit, writing the file and Blood's revocation step included (it needs no network: the certificates live 5 days and name no source)",
-    "resumed handshake, second in a process": "Blood and the twin resume after a redirect that closes the connection, the rivals on their second fetch",
     "start-up": "run with no arguments, until it exits",
     "allocations, one fetch": "Blood and Go hand out small blocks from pools of their own, so their runtimes count. For the rest, calls to the system allocator, caught from outside.",
-    "memory, 24 at once": "Blood and the twin run as libraries inside examples/host.rs, the rivals share one configuration between threads",
+    "24 threads, full handshakes: processor time per fetch": f"the cost of each further 1 KB fetch: {4 * FETCHES} fetches less {FETCHES}, so start-up is not in it. Memory is that of {FETCHES} fetches. Every fetch makes a full handshake, as the server confirms. ring has no ML-KEM and is left out. Blood runs as a library inside examples/host.rs, the rivals share one configuration.",
+    "24 threads, tickets kept: processor time per fetch": "a new connection for each fetch, resumed when a ticket is there",
+    "24 threads, connections kept: processor time per fetch": "each rival thread keeps its own connection and asks with one header. Blood's threads share a pool, and Blood sends the twelve headers of a browser.",
+    "24 threads, connections kept, HTTP/2: processor time per fetch": "one request at a time on each connection, with the thirteen headers a browser sends from both. Go's standard library is the only rival here with HTTP/2 of its own.",
     "program, stripped": "with the size of libssl and libcrypto added for openssl, which keeps them outside",
     "P-256 shared secret": "ring keeps no key between calls, so its shared secrets include drawing a fresh one",
 }
@@ -62,6 +70,21 @@ def together(*commands):
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for one in [pool.submit(run, *command, cwd=folder) for folder, *command in commands]:
             one.result()
+
+
+def stop(number, _):
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    late = f"the section ran past {LONGEST} s" if time.monotonic() >= watched.get("end", math.inf) else f"no sign for {PATIENCE} s"
+    sys.exit(f"{watched['client']}: {late}" if number == signal.SIGALRM else "stopped")
+
+
+def watch(client, patience=PATIENCE):
+    watched["client"] = client
+    signal.setitimer(signal.ITIMER_REAL, max(0.001, min(patience, watched["end"] - time.monotonic())))
+
+
+def rest():
+    watch("the benchmark itself", LONGEST)
 
 
 class Lock:
@@ -150,10 +173,10 @@ def build_blood(checkout, name, sections):
         shutil.copytree(checkout, work / f"{name}-source", ignore=shutil.ignore_patterns(".git", ".blood", "__pycache__"))
         checkout = work / f"{name}-source"
         repeat = checkout / "bench/repeat.blood"
-        if not repeat.exists() or "delay" not in repeat.read_text():
+        if not repeat.exists() or "--steps" not in repeat.read_text():
             shutil.copy(HERE / "repeat.blood", repeat)
     run(*BLOOD_BUILD, "-o", work / name, cwd=checkout)
-    if {"handshake", "proof"} & {*sections}:
+    if {"handshake", "first", "bulk", "proof"} & {*sections}:
         run(*BLOOD_BUILD, "blood_tls.repeat.main", "-o", work / f"{name}-repeat", cwd=checkout)
     if "primitives" in sections:
         run(*BLOOD_BUILD, "blood_tls.bench.main", "-o", work / f"{name}-primitives", cwd=checkout)
@@ -163,7 +186,8 @@ def build_blood(checkout, name, sections):
         folder = work / f"{name}-library"
         folder.mkdir()
         run(*BLOOD_BUILD, ".", "--emit", "cdylib", "-o", folder / "libblood_tls.dylib", cwd=checkout)
-        run("rustc", "--edition", "2024", "-O", checkout / "examples/host.rs", "-L", folder, "-C", f"link-arg=-Wl,-rpath,{folder}", "-o", work / f"{name}-host")
+        if "--fresh" in (checkout / "examples/host.rs").read_text():
+            run("rustc", "--edition", "2024", "-O", checkout / "examples/host.rs", "-L", folder, "-C", f"link-arg=-Wl,-rpath,{folder}", "-o", work / f"{name}-host")
     print(f"build {name}: {time.monotonic() - start:.0f} s", file=sys.stderr)
 
 
@@ -199,57 +223,78 @@ class Server:
         self.process.kill()
         sys.exit("the server did not start")
 
+    def handshakes(self):
+        return [line.split()[-1] for line in self.log.read().splitlines()]
+
     def expect(self, client, lines):
+        lines = sorted(lines)
         seen, limit = "", time.monotonic() + 2
         while seen.count("\n") < len(lines) and time.monotonic() < limit:
             seen += self.log.read()
-        if seen.splitlines() != lines:
-            sys.exit(f"{client}: expected {lines[:3]}, the server saw {seen.splitlines()[:3]}")
+        if sorted(seen.splitlines()) != lines:
+            sys.exit(f"{client}: expected {collections.Counter(lines)}, the server saw {collections.Counter(seen.splitlines())}")
 
 
 def surroundings(trust, **more):
     return {**os.environ, "HOME": str(work / "home"), "SSL_CERT_FILE": str(work / trust), "PADDING": "x" * random.randrange(4096), **more}
 
 
+def usage(pid):
+    words = (ctypes.c_uint64 * 64)()
+    if ctypes.CDLL(None).proc_pid_rusage(pid, 6, words) != 0:
+        sys.exit("no processor counters")
+    user, system, footprint, instructions, cycles, fast = (words[2 + at] for at in (0, 1, 28, 29, 30, 38))
+    return Usage((user + system) * TICK / 1e6, cycles / 1e6, instructions / 1e6, fast / 1e6, footprint / 1024)
+
+
 class Waiting:
-    def __init__(self, client, command, trust):
-        self.client = client
+    def __init__(self, client, command, trust, warm=5):
+        self.client, self.is_stepped = client, "--steps" in command
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, env=surroundings(trust))
-        for _ in range(5):
+        children.add(self.process.pid)
+        for _ in range(warm):
             self.shake()
 
-    def usage(self):
-        words = (ctypes.c_uint64 * 64)()
-        if ctypes.CDLL(None).proc_pid_rusage(self.process.pid, 6, words) != 0:
-            sys.exit(f"{self.client}: no processor counters")
-        user, system, instructions, cycles, fast = (words[2 + at] for at in (0, 1, 29, 30, 38))
-        return (user + system) * TICK, cycles, instructions, fast
+    def ask(self):
+        watch(self.client)
+        before = usage(self.process.pid)
+        self.process.stdin.write(b"\n")
+        answer = self.process.stdout.readline()
+        rest()
+        if not answer:
+            sys.exit(f"{self.client}: stopped before its handshake was done")
+        return answer, Usage(*(new - old for new, old in zip(usage(self.process.pid), before)))
 
     def shake(self):
-        before = self.usage()
-        self.process.stdin.write(b"\n")
-        taken = self.process.stdout.readline()
-        if not taken:
-            sys.exit(f"{self.client}: stopped before its handshake was done")
-        spent, cycles, instructions, fast = (new - old for new, old in zip(self.usage(), before))
-        return int(taken) / 1e6, spent / 1e6, cycles / 1e6, instructions / 1e6, fast > 0.5 * instructions
+        spent = [self.ask() for _ in range(1 + self.is_stepped)]
+        return [(int(taken) / 1e6, cost) for taken, (_, cost) in zip(spent[-1][0].split(), spent)]
 
     def close(self):
         self.process.stdin.close()
-        if self.process.wait() != 0:
+        watch(self.client)
+        code = self.process.wait()
+        rest()
+        children.discard(self.process.pid)
+        if code != 0:
             sys.exit(f"{self.client}: failed")
 
 
 class Fetch:
-    def __init__(self, command, trust="p256-root.pem", is_measured=False, **more):
-        command = [str(c) for c in (["/usr/bin/time", "-l"] if is_measured else []) + command]
+    def __init__(self, command, trust="p256-root.pem", **more):
+        command = [str(c) for c in command]
         with open(work / "out", "w+") as out, open(work / "err", "w+") as err:
             start = time.perf_counter()
             pid = os.posix_spawn(command[0], command, surroundings(trust, **more), file_actions=[(os.POSIX_SPAWN_DUP2, out.fileno(), 1), (os.POSIX_SPAWN_DUP2, err.fileno(), 2), (os.POSIX_SPAWN_DUP2, err.fileno(), 9)])
-            _, status, usage = os.wait4(pid, 0)
+            children.add(pid)
+            watch(pathlib.Path(command[0]).name)
+            os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
             self.wall = (time.perf_counter() - start) * 1000
+            self.usage = usage(pid)
+            _, status, waited = os.wait4(pid, 0)
+            rest()
+            children.discard(pid)
+            self.resident = waited.ru_maxrss / 1024
             self.code = os.waitstatus_to_exitcode(status)
-            self.cpu = (usage.ru_utime + usage.ru_stime) * 1000
             out.seek(0)
             err.seek(0)
             self.out, self.err = out.read(), err.read()
@@ -262,9 +307,6 @@ class Fetch:
         if not lines or {cells[-1] for cells in lines} - {"200", "302"}:
             sys.exit(f"answer {self.out[-500:]}")
         return [dict(zip(names, map(float, cells[1:-1]))) for cells in lines]
-
-    def kilobytes(self, name):
-        return int(re.search(rf"(\d+)\s+{name}", self.err)[1]) / 1024
 
 
 def turns(count, clients):
@@ -318,29 +360,46 @@ def is_browser(client):
     return client in own or client == "rust-twin"
 
 
-def race(name, commands, seconds):
-    door, kind = DOORS[name]
-    group = "x25519" if door == ONLY_X25519 else "X25519MLKEM768"
-    order, end = list(commands), time.monotonic() + seconds
-    while time.monotonic() < end or len(rows[f"{name}, ms", "ms"]["blood"]) < 8 * ROUNDS:
-        waiting = {client: Waiting(client, [*commands[client], url("/", door)], f"{kind}-root.pem") for client in random.sample(order, len(order))}
+def record_cost(name, client, wall, cost):
+    is_fast = cost.fast > 0.5 * cost.instructions
+    record(f"{name}, ms", "ms", client, wall, is_fast)
+    record(f"{name}, processor ms", "ms", client, cost.processor, is_fast)
+    record(f"{name}, cycles", "M", client, cost.cycles, is_fast)
+    record(f"{name}, instructions", "M", client, cost.instructions)
+
+
+def race(commands, kind, seconds, keep, expected):
+    order, end, batches = list(commands), time.monotonic() + seconds, 0
+    while time.monotonic() < end or batches < 8:
+        batches += 1
+        waiting = {client: Waiting(client, commands[client], f"{kind}-root.pem") for client in random.sample(order, len(order))}
         for client in turns(ROUNDS, order):
-            *values, is_fast = waiting[client].shake()
-            for unit, value in zip(("ms", "processor ms", "M cycles"), values):
-                record(f"{name}, {'cycles' if 'cycles' in unit else unit}", unit.split()[-1] if "ms" in unit else "M", client, value, is_fast)
-            record(f"{name}, instructions", "M", client, values[3])
+            keep(client, waiting[client].shake())
         for one in waiting.values():
             one.close()
-        server.expect("handshakes", [f"{SUITES[0]} {group} full"] * (ROUNDS + 5) * len(order))
+        server.expect("handshakes", [line for client in order for line in expected(client, ROUNDS + 5)])
+
+
+def able(section_has_ring=True):
+    return [c for c in clients if c != "rust-twin" and (section_has_ring or c != "rust-ring") and (c not in own or pathlib.Path(f"{programs[c]}-repeat").exists())]
+
+
+def stepped(client, address, *flags):
+    return [f"{programs[client]}-repeat", "--steps", address] if client in own else [programs[client], *flags, "--steps", address]
+
+
+def shake_race(name, commands, seconds):
+    door, kind = DOORS[name]
+    line = f"{SUITES[0]} {'x25519' if door == ONLY_X25519 else 'X25519MLKEM768'} full"
+    race({c: [*command, url("/", door)] for c, command in commands.items()}, kind, seconds, lambda client, seen: record_cost(name, client, *seen[0]), lambda _, count: [line] * count)
 
 
 def handshake():
     doors = options.chain or list(DOORS)
     for name in doors:
-        door = DOORS[name][0]
-        is_plain = door == ONLY_X25519
-        able = [c for c in clients if c != "rust-twin" and (is_plain or c != "rust-ring") and (c not in own or pathlib.Path(f"{programs[c]}-repeat").exists())]
-        race(name, {c: [f"{programs[c]}-repeat", "0"] if c in own else [programs[c], "--serve", *(["--x25519"] if is_plain else [])] for c in able}, SECONDS / len(doors))
+        is_plain = DOORS[name][0] == ONLY_X25519
+        commands = {c: [f"{programs[c]}-repeat", "0"] if c in own else [programs[c], "--serve", *(["--x25519"] if is_plain else [])] for c in able(is_plain)}
+        shake_race(name, commands, SECONDS / len(doors))
 
 
 def proof():
@@ -349,10 +408,10 @@ def proof():
         shutil.copy(work / "blood-repeat", copy)
     commands = {name: [copies[name], "0"] for name in ("blood", "same")}
     probe = Waiting("blood", [*commands["blood"], url("/")], "p256-root.pem")
-    delay = round(statistics.quantiles([probe.shake()[0] for _ in range(100)], n=4)[0] * 0.03 * 1e6)
+    delay = round(min(probe.shake()[0][0] for _ in range(300)) * 0.03 * 1e6)
     probe.close()
-    server.expect("blood", [f"{SUITES[0]} X25519MLKEM768 full"] * 105)
-    race("P-256 chain", {**commands, "slowed": [copies["slowed"], str(delay)]}, SECONDS)
+    server.expect("blood", [f"{SUITES[0]} X25519MLKEM768 full"] * 305)
+    shake_race("P-256 chain", {**commands, "slowed": [copies["slowed"], str(delay)]}, SECONDS)
     is_right = True
     for (row, unit), values in rows.items():
         if "instructions" in row:
@@ -366,24 +425,25 @@ def proof():
 
 
 def first():
-    with_hybrid = [c for c in clients if c != "rust-ring"]
-    for client in turns(36, with_hybrid):
+    full, resumed = (f"{SUITES[0]} X25519MLKEM768 {kind}" for kind in ("full", "resumed"))
+    commands = {c: stepped(c, url("/small"), "--resume") for c in able(False)}
+    race(commands, "p256", 24, lambda client, seen: record_cost("resumed handshake", client, *seen[0]), lambda _, count: [full] + [resumed] * (count - 1))
+    end = time.monotonic() + 24
+    while time.monotonic() < end:
+        for client in turns(ROUNDS, list(commands)):
+            start = time.perf_counter()
+            one = Waiting(client, commands[client], "p256-root.pem", 0)
+            one.ask()
+            wall, cost = (time.perf_counter() - start) * 1000, usage(one.process.pid)
+            [(taken, _), _] = [(float(taken) / 1e6, 0) for taken in one.ask()[0].split()]
+            one.close()
+            record("first handshake of a process, ms", "ms", client, taken, cost.fast > 0.5 * cost.instructions)
+            record_cost("process start to first handshake", client, wall, cost)
+        server.expect("first handshakes", [full] * ROUNDS * len(commands))
+    for client in turns(36, [c for c in clients if c != "rust-ring"]):
         done = Fetch([programs[client], url("/small"), work / "body"])
-        server.expect(client, [f"{SUITES[0]} X25519MLKEM768 full"])
-        [steps] = done.steps()
-        record("first handshake", "ms", client, steps["tls"])
-        record("first fetch, request to first byte", "ms", client, steps["first"])
-        record("first fetch, start to first byte", "ms", client, sum(steps[k] for k in ("dns", "connect", "tls", "first")))
+        server.expect(client, [full])
         record("whole command", "ms", client, done.wall)
-    for client in turns(36, clients):
-        done = Fetch([programs[client], *([] if is_browser(client) else ["--x25519"]), url("/small", ONLY_X25519), work / "body"])
-        server.expect(client, [f"{SUITES[0]} x25519 full"])
-        record("first handshake, server without ML-KEM", "ms", client, done.steps()[0]["tls"])
-    for client in turns(36, with_hybrid):
-        words = [url("/again")] if is_browser(client) else ["--resume", "--times", 2, url("/small")]
-        done = Fetch([programs[client], *words, work / "body"])
-        server.expect(client, [f"{SUITES[0]} X25519MLKEM768 {kind}" for kind in ("full", "resumed")])
-        record("resumed handshake, second in a process", "ms", client, done.steps()[-1]["tls"])
 
 
 def speed(done):
@@ -392,15 +452,19 @@ def speed(done):
 
 
 def bulk():
-    for client in turns(20, [c for c in clients if c in own or c == "openssl"]):
+    for client in turns(24, [c for c in clients if c in own or c == "openssl"]):
         record("32 MB without encryption", "MB/s", client, speed(Fetch([programs[client], f"http://localhost:{PORT + PLAIN}/large", work / "body"])))
     for door, suite in enumerate(SUITES):
         name = suite[4:].rsplit("_", 1)[0].replace("_", "-")
-        for client in turns(20, clients):
-            done = Fetch([programs[client], url("/large", door), work / "body"])
-            server.expect(client, [f"{suite} {hybrid(client)} full"])
-            record(f"32 MB {name}", "MB/s", client, speed(done))
-            record(f"32 MB {name}, processor time", "ms", client, done.cpu)
+
+        def keep(client, seen):
+            wall, cost = seen[1]
+            is_fast, size = cost.fast > 0.5 * cost.instructions, MEDIUM / 1e6
+            record(f"{name}, cycles per MB", "K", client, cost.cycles * 1000 / size, is_fast)
+            record(f"{name}, processor time per MB", "us", client, cost.processor * 1000 / size, is_fast)
+            record(f"{name}, speed", "MB/s", client, size / wall * 1000, is_fast)
+
+        race({c: stepped(c, url("/medium", door)) for c in able()}, "p256", 17, keep, lambda client, count: [f"{suite} {hybrid(client)} {'resumed' if client in own and i else 'full'}" for i in range(count)])
 
 
 def primitives():
@@ -420,32 +484,46 @@ def primitives():
     rows.update(kept)
 
 
+def crowd(client, host, address, flag, count):
+    server.handshakes()
+    if host:
+        done = Fetch([host, "--allow-private", *([] if flag else ["--fresh"]), *[address] * count])
+    else:
+        done = Fetch([programs[client], *([flag] if flag else []), "--threads", 24, "--times", count // 24, address])
+    if host and done.out.count(" 200 ") != count:
+        sys.exit(f"{client}: {done.out[-500:]}")
+    done.made = collections.Counter(server.handshakes())
+    if (done.made.total() > count // 4 if flag in ("--keep", "--h2") else done.made.total() != count) or (not flag and done.made["resumed"]):
+        sys.exit(f"{client}: {address} {flag}, the server saw {done.made}")
+    return done
+
+
 def weight():
     for client in turns(30, clients):
         record("start-up", "ms", client, Fetch([programs[client]]).wall)
     for name, trust, count in (("one authority", "p256-root.pem", 30), ("all public authorities", "public.pem", 15)):
-        for client in turns(count, clients):
+        for client in turns(count, [c for c in clients if c != "rust-ring"]):
             done = Fetch([programs[client], url("/small"), work / "body"], trust)
-            record(f"processor time, one fetch, {name}", "ms", client, done.cpu)
+            record(f"processor time, one fetch, {name}", "ms", client, done.usage.processor)
     for name, path in (("one fetch", "/small"), ("32 MB", "/large")):
         for client in turns(5, clients):
-            done = Fetch([programs[client], url(path), work / "body"], is_measured=True)
-            record(f"memory, {name}", "KB", client, done.kilobytes("maximum resident set size"))
-            record(f"own memory, {name}", "KB", client, done.kilobytes("peak memory footprint"))
-    hosts = {c: pathlib.Path(f"{programs[c]}-host") for c in clients if is_browser(c)}
-    able = [c for c in clients if c not in hosts or hosts[c].exists()]
-    for fetches in (24, 240):
-        for client in turns(5, able):
-            many = [hosts[client], "--allow-private", *[url("/small")] * fetches] if client in hosts else [programs[client], "--threads", 24, "--times", fetches // 24, url("/small")]
-            done = Fetch(many, is_measured=fetches == 24)
-            if done.out.count(" 000 ") or (client in hosts and done.out.count(" 200 ") != fetches):
-                sys.exit(f"{client}: {done.out[-500:]}")
-            if fetches == 24:
-                record("memory, 24 at once", "KB", client, done.kilobytes("maximum resident set size"))
-                record("own memory, 24 at once", "KB", client, done.kilobytes("peak memory footprint"))
-            else:
-                record("processor time per fetch, 240 on 24 threads", "ms", client, done.cpu / fetches)
-                record("fetches per second, 24 threads", "1/s", client, fetches / done.wall * 1000)
+            done = Fetch([programs[client], url(path), work / "body"])
+            record(f"memory, {name}", "KB", client, done.resident)
+            record(f"own memory, {name}", "KB", client, done.usage.footprint)
+    server.handshakes()
+    hosts = {c: pathlib.Path(f"{programs[c]}-host") for c in clients if c in own}
+    for mode, path, flag in (("full handshakes", "/small", None), ("tickets kept", "/small", "--resume"), ("connections kept", "/kept", "--keep"), ("connections kept, HTTP/2", "/", "--h2")):
+        name = f"24 threads, {mode}"
+        for client in turns(10, [c for c in clients if (hosts[c].exists() if c in hosts else c == "go" if flag == "--h2" else c not in ("rust-ring", "rust-twin"))]):
+            few, many = (crowd(client, hosts.get(client), url(path, H2 if flag == "--h2" else 0), flag, count) for count in (FETCHES, 4 * FETCHES))
+            more = 3 * FETCHES
+            record(f"{name}: processor time per fetch", "us", client, (many.usage.processor - few.usage.processor) * 1000 / more)
+            record(f"{name}: cycles per fetch", "K", client, (many.usage.cycles - few.usage.cycles) * 1000 / more)
+            record(f"{name}: instructions per fetch", "K", client, (many.usage.instructions - few.usage.instructions) * 1000 / more)
+            record(f"{name}: memory", "KB", client, few.resident)
+            record(f"{name}: own memory", "KB", client, few.usage.footprint)
+            if flag:
+                record(f"{name}: full handshakes in {4 * FETCHES} fetches", "", client, many.made["full"])
     for client in turns(5, clients):
         counted = work / "counted"
         counted.unlink(missing_ok=True)
@@ -463,7 +541,6 @@ def weight():
 
 
 def save(section):
-    ceiling = max((medians(v) for (row, _), all in rows.items() if row == "32 MB without encryption" for v in all.values()), default=None)
     with open(RESULTS / f"{section}.csv", "w") as file:
         out = csv.DictWriter(file, FIELDS, lineterminator="\n")
         out.writeheader()
@@ -477,10 +554,9 @@ def save(section):
                 if client == "blood" and rivalry:
                     said = {verdict for *_, verdict in rivalry.values()}
                     found = (*max(rivalry.values(), key=lambda one: one[0])[:3], "loses" if "loses" in said else "wins" if said == {"wins"} else "no difference")
-                is_capped = unit == "MB/s" and "encryption" not in row and middle > 0.7 * ceiling
                 numbers = [f"{x:.4g}" if x < 1000 else f"{x:.0f}" for x in (middle, ordered[quarter], ordered[-1 - quarter])]
                 ratios = [f"{x:.4f}" if x != "" else "" for x in found[:3]]
-                out.writerow(dict(zip(FIELDS, [section, row, unit, client, len(ordered), *numbers, *ratios, found[3], "near the machine's limit" if is_capped else ""])))
+                out.writerow(dict(zip(FIELDS, [section, row, unit, client, len(ordered), *numbers, *ratios, found[3], ""])))
 
 
 def versions():
@@ -526,7 +602,7 @@ def show(chosen):
             if mine.get("ratio"):
                 tally[mine["verdict"]] += 1
                 verdict = f"   {mine['verdict']}, {float(mine['ratio']):.2f}"
-            print(f"{row:50}{unit:>6}{fill(lambda c: short(c['median']) + ('^' if c['note'] else ''))}{verdict}")
+            print(f"{row:50}{unit:>6}{fill(lambda c: short(c['median']))}{verdict}")
             if any(line["low"] != line["high"] for line in cells.values()):
                 print(" " * 56 + fill(lambda c: short(c["low"]) + "-" + short(c["high"])))
                 print(" " * 56 + fill(lambda c: f"{float(c['from']):.3f}-{float(c['to']):.3f}" if c["ratio"] and c["client"] != "blood" else ""))
@@ -535,8 +611,6 @@ def show(chosen):
                 print(f"    {NOTES[row]}")
         if section == "handshake":
             print(WORK)
-        if section == "bulk":
-            print("  ^ above 70% of the unencrypted speed: the machine limits this number, compare processor time instead")
     print(f"\nBlood wins {tally['wins']} rows, loses {tally['loses']}, and {tally['no difference']} show no difference. It wins a row when the interval is below 1 against every rival, and loses it when it is above 1 against any.")
 
 
@@ -555,7 +629,9 @@ RESULTS.mkdir(exist_ok=True)
 sections = [s for s in [*SECTIONS, "proof"] if s in wanted]
 if sections:
     work = pathlib.Path(tempfile.mkdtemp())
-    server = None
+    server, children, watched = None, set(), {}
+    for number in (signal.SIGALRM, signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, stop)
     try:
         (work / "home").mkdir()
         rivals = build_rivals()
@@ -579,14 +655,21 @@ if sections:
             start = time.monotonic()
             with Lock("bench"):
                 waited = time.monotonic() - start
+                watched["end"] = time.monotonic() + LONGEST
+                rest()
                 server = Server()
                 answer = globals()[section]()
                 server.process.kill()
+                server.process.wait()
+                signal.setitimer(signal.ITIMER_REAL, 0)
                 print(f"{section}: {time.monotonic() - start - waited:.0f} s, after {waited:.0f} s waiting for the lock, load {os.getloadavg()[0]:.0f} on {os.cpu_count()} cores", file=sys.stderr)
             if section == "proof":
                 sys.exit(0 if answer else 1)
             save(section)
     finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        for pid in children:
+            os.kill(pid, signal.SIGKILL)
         if server:
             server.process.kill()
             server.process.wait()
