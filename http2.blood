@@ -57,7 +57,6 @@ pub struct Exchange {
     pub parting: Vec<u8>,
     buffer: Vec<u8>,
     open: u64,
-    rest: Vec<u8>,
     received: u64,
     is_greeted: bool,
     decoder: blood_tls.hpack.Decoder,
@@ -107,7 +106,6 @@ pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
         parting: [],
         buffer: [],
         open: 0,
-        rest: [],
         received: 0,
         is_greeted: false,
         decoder: blood_tls.hpack.Decoder.new(),
@@ -142,6 +140,10 @@ pub fn Exchange.new(browser: blood_tls.hello.Browser) -> Exchange {
 }
 
 pub fn Exchange.request(mut e: Exchange, authority: str, path: str, cookies: str, is_redirected: bool, now: u64, extra: Vec<(str, str)> = [], asked: blood_tls.http.Asked = blood_tls.http.Asked {}) -> Vec<Vec<u8>> fails { blood_tls.Failed } {
+    if e.buffer.len() > 0 && (e.buffer.len() < 9 || stream_of(e.buffer) > e.stream) {
+        e.is_refused = true
+        fail blood_tls.Failed { why: "an answer came before its question" }
+    }
     let is_chrome = e.browser == .Chrome
     let start = std.mem.take(mut e.parting)
     if e.stream == 0 {
@@ -349,14 +351,6 @@ priv fn Exchange.consumed(mut e: Exchange, size: u64, is_live: bool, now: u64, m
 priv fn Exchange.read(mut e: Exchange, part: [u8], mut reply: Vec<u8>) -> Option<blood_tls.http.Response> fails { blood_tls.Failed } {
     e.received += part.len()
     if e.received > 2 * blood_tls.http.MAX_BODY { fail blood_tls.Failed { why: "response too long" } }
-    if e.rest.len() > 0 {
-        let held = std.mem.take(mut e.rest)
-        let response = e.scan(held, mut reply)?
-        if response is .Some(_) {
-            e.rest.push_bytes(part)
-            return response
-        }
-    }
     e.scan(part, mut reply)?
 }
 
@@ -376,7 +370,7 @@ priv fn Exchange.scan(mut e: Exchange, part: [u8], mut reply: Vec<u8>) -> Option
             if e.open > 0 || e.buffer.len() < 9 + length { continue }
         }
         let head = std.mem.take(mut e.buffer)
-        let stream = blood_tls.number(head[5..9]) & 0x7fffffff
+        let stream = stream_of(head)
         let is_done = false
         if e.open > 0 {
             let end = std.num.min(part.len(), at + e.open)
@@ -393,15 +387,18 @@ priv fn Exchange.scan(mut e: Exchange, part: [u8], mut reply: Vec<u8>) -> Option
         head.clear()
         e.buffer = head
         if is_done {
-            e.rest.push_bytes(part[at..part.len()])
             e.is_done = true
             if e.outbox.len() > 0 && !e.is_dropped { write_frame(RESET, 0, e.stream, [0, 0, 0, 8], mut e.parting) }
             e.outbox = []
-            return .Some(e.finish()?)
+            let response = e.finish()?
+            try { let _ = e.scan(part[at..part.len()], mut reply)? } catch { blood_tls.Failed { .. } => e.is_closing = true }
+            return .Some(response)
         }
     }
     .None
 }
+
+priv fn stream_of(head: [u8]) -> u64 { blood_tls.number(head[5..9]) & 0x7fffffff }
 
 priv fn malformed() -> blood_tls.Failed { blood_tls.Failed { why: "malformed frame" } }
 

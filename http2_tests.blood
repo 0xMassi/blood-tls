@@ -326,8 +326,6 @@ test "http2 closing servers are left after the response" {
     input.push_bytes(frame(1, 5, 1, [0x88]))
     input.push_bytes(frame(7, 0, 0, [0, 0, 0, 1, 0, 0, 0, 0]))
     assert attempt(mut exchange, input, mut reply) == page("")
-    assert !exchange.is_closing
-    assert attempt(mut exchange, [], mut reply) == .Some(.None)
     assert exchange.is_closing
     let third = exchange.request("a.b", "/", "", false, 0)?
     assert blood_tls.hex(third[0][9..18]) == "80000000ff3fe1ff03"
@@ -500,6 +498,20 @@ test "http2 posts are what browsers sent" {
         if size == 0 { assert sent.len() == 1 } else { assert uploaded(sent[1]) == (split, true) }
     }
 }
+
+test "http2 an answer before its question is refused" {
+    let early = frame(1, 5, 3, [0x88])
+    for size in [early.len(), 9, 4] {
+        let exchange = asked(.Chrome)
+        let reply: Vec<u8> = Vec.new()
+        let input = frames([frame(1, 5, 1, [0x88])])
+        input.push_bytes(early[0..size])
+        assert attempt(mut exchange, input, mut reply) == page("")
+        let is_asked = (try exchange.request("a.b", "/", "", false, 0)).ok().is_some()
+        assert exchange.is_closing || !is_asked && exchange.is_refused
+    }
+}
+
 test "http2 only a request the server never read is refused" {
     let answered = ok("", "")
     for (item, is_refused) in [
