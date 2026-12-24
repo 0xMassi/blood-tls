@@ -56,18 +56,17 @@ priv fn is_text(value: str) -> bool {
 }
 
 pub fn Trip.ride(mut trip: Trip, move target: blood_tls.http.Url, move steps: Vec<u64>) -> Option<blood_tls.http.Response> needs { Guide, blood_tls.tls.Wire, std.sys.Clock, std.sys.Random } fails { blood_tls.Failed } {
-    let entropy = blood_tls.hello.Entropy {
-        random: random(32)?,
-        session: random(32)?,
-        secret: random(32)?,
-        late_secret: random(48)?,
-        grease: random(32)?,
-        kem: random(32)?,
-        kem_reject: random(32)?,
-        kem_point: random(32)?,
-    }
     let offer = trip.take_ticket(target, std.sys.Clock.now())
     let tls = if target.is_secure {
+        let entropy = blood_tls.hello.Entropy {
+            random: random(32)?,
+            session: random(32)?,
+            secret: random(32)?,
+            late_secret: random(48)?,
+            grease: random(32)?,
+            kem: blood_tls.mlkem.Secret.new(random(32)?, random(32)?),
+            kem_point: random(32)?,
+        }
         blood_tls.tls.Tls.connect(trip.browser, target.host, entropy, trip.trust, offer)?
     } else {
         blood_tls.tls.Tls.plain()

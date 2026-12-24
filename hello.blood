@@ -47,8 +47,7 @@ pub struct Entropy {
     pub secret: Vec<u8>,
     pub late_secret: Vec<u8>,
     pub grease: Vec<u8>,
-    pub kem: Vec<u8>,
-    pub kem_reject: Vec<u8>,
+    pub kem: blood_tls.mlkem.Secret,
     pub kem_point: Vec<u8>,
 }
 
@@ -191,7 +190,7 @@ priv fn key_share(grease: u8, entropy: Entropy, retry: Option<Retry>) -> (Vec<u8
         share.push_u16_be(wanted.group.to_u16())
         share.push_bytes(blood_tls.prefixed(2, public_key(wanted.group, entropy.late_secret) ?? []))
     } else {
-        let hybrid = blood_tls.mlkem.Secret.new(entropy.kem, entropy.kem_reject).public.clone()
+        let hybrid = entropy.kem.public.clone()
         hybrid.push_bytes(blood_tls.x25519.public_key(entropy.kem_point))
         share.push_bytes([grease, grease, 0, 1, 0, 0x11, 0xec])
         share.push_bytes(blood_tls.prefixed(2, hybrid))
@@ -277,8 +276,7 @@ pub fn ServerHello.agree(h: ServerHello, entropy: Entropy) -> Vec<u8> fails { bl
     let out: Vec<u8> = Vec.new()
     let shared: Option<Vec<u8>> = .None
     if h.group == HYBRID && h.share.len() == blood_tls.mlkem.CIPHERTEXT + 32 {
-        let secret = blood_tls.mlkem.Secret.new(entropy.kem, entropy.kem_reject)
-        let .Some(first) = secret.open(h.share[0..blood_tls.mlkem.CIPHERTEXT]) else {
+        let .Some(first) = entropy.kem.open(h.share[0..blood_tls.mlkem.CIPHERTEXT]) else {
             fail blood_tls.Failed { why: "wrong key share" }
         }
         out.push_bytes(first)

@@ -14,8 +14,7 @@ pub fn fixed() -> Entropy {
         secret: blood_tls.testing.repeated(3, 32),
         late_secret: blood_tls.testing.repeated(6, 48),
         grease,
-        kem: blood_tls.testing.counting(1, 32),
-        kem_reject: blood_tls.testing.counting(101, 32),
+        kem: blood_tls.mlkem.Secret.new(blood_tls.testing.counting(1, 32), blood_tls.testing.counting(101, 32)),
         kem_point: blood_tls.testing.repeated(5, 32),
     }
 }
