@@ -190,17 +190,19 @@ priv fn key_share(grease: u8, entropy: Entropy, retry: Option<Retry>) -> (Vec<u8
     let cookie: Vec<u8> = Vec.new()
     if retry is .Some(wanted) {
         cookie = wanted.cookie.clone()
-        share.push_u16_be(wanted.group.to_u16())
-        share.push_bytes(blood_tls.prefixed(2, public_key(wanted.group, entropy.late_secret) ?? []))
-    } else {
-        let points = blood_tls.x25519.public_keys(entropy.kem_point, entropy.secret)
-        let hybrid = entropy.kem.public.clone()
-        hybrid.push_bytes(points[0])
-        share.push_bytes([grease, grease, 0, 1, 0, 0x11, 0xec])
-        share.push_bytes(blood_tls.prefixed(2, hybrid))
-        share.push_bytes([0, 29])
-        share.push_bytes(blood_tls.prefixed(2, points[1]))
+        if wanted.group != 0 {
+            share.push_u16_be(wanted.group.to_u16())
+            share.push_bytes(blood_tls.prefixed(2, public_key(wanted.group, entropy.late_secret) ?? []))
+            return (share, cookie)
+        }
     }
+    let points = blood_tls.x25519.public_keys(entropy.kem_point, entropy.secret)
+    let hybrid = entropy.kem.public.clone()
+    hybrid.push_bytes(points[0])
+    share.push_bytes([grease, grease, 0, 1, 0, 0x11, 0xec])
+    share.push_bytes(blood_tls.prefixed(2, hybrid))
+    share.push_bytes([0, 29])
+    share.push_bytes(blood_tls.prefixed(2, points[1]))
     (share, cookie)
 }
 
@@ -332,16 +334,19 @@ pub fn server_hello(message: [u8], entropy: Entropy) -> ServerHello fails { bloo
             is_tls13 = content == [3, 4]
         } else if kind == 51 {
             group = body.number(2)?
+            if is_retry && group != P256 && group != P384 { fail blood_tls.Failed { why: "server wants a key we cannot make" } }
             if !is_retry { share = body.list(2)? }
             if body.left() > 0 { fail blood_tls.Failed { why: "wrong key share" } }
         } else if kind == 44 {
             cookie = body.list(2)?
+            if cookie.is_empty() || body.left() > 0 { fail blood_tls.Failed { why: "malformed cookie" } }
         } else if kind == 41 {
             if is_retry || content != [0, 0] { fail blood_tls.Failed { why: "wrong session resumed" } }
             is_resumed = true
         }
     }
     if !is_tls13 { fail blood_tls.Failed { why: "server speaks no TLS 1.3" } }
+    if is_retry && group == 0 && cookie.is_empty() { fail blood_tls.Failed { why: "server asks again for nothing" } }
     if !is_our_session { fail blood_tls.Failed { why: "wrong session id" } }
     let chosen: blood_tls.keys.Suite = match suite {
         0x1301 => .Aes128Gcm

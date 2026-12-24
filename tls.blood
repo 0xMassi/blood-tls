@@ -183,9 +183,8 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
     let suite = hello.suite
     let hash = suite.hash()
     let is_retry = hello.is_retry
+    let group: u64 = if is_retry { hello.group } else { 0 }
     if is_retry {
-        let group = hello.group
-        if group != blood_tls.hello.P256 && group != blood_tls.hello.P384 { fail blood_tls.Failed { why: "server wants a key we cannot make" } }
         let first = hash.digest(transcript)
         transcript = [254]
         transcript.push_bytes(blood_tls.prefixed(3, first))
@@ -199,10 +198,11 @@ pub fn Tls.connect(browser: blood_tls.hello.Browser, host: str, entropy: blood_t
         answer = tls.message([2])?
         hello = blood_tls.hello.server_hello(answer, entropy)?
         tls.at_record_boundary()?
-        if hello.is_retry || hello.suite != suite || hello.group != group {
+        if hello.is_retry || hello.suite != suite || group != 0 && hello.group != group {
             fail blood_tls.Failed { why: "server changed its mind" }
         }
-    } else if hello.group != blood_tls.hello.X25519 && hello.group != blood_tls.hello.HYBRID {
+    }
+    if group == 0 && hello.group != blood_tls.hello.X25519 && hello.group != blood_tls.hello.HYBRID {
         fail blood_tls.Failed { why: "server took a key we did not send" }
     }
     transcript.push_bytes(answer)

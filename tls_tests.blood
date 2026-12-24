@@ -81,6 +81,11 @@ test "tls retries happen once and as agreed" {
     assert failure(records([retry.clone(), retry.clone()])) == "server changed its mind"
     assert failure(records([retry.clone(), plain.clone()])) == "server changed its mind"
     assert failure(records([retry.clone(), other.clone()])) == "server changed its mind"
+    let cookie = blood_tls.hello.retry_for_cookie("x")
+    assert failure(records([cookie.clone(), plain.clone()])) == went_on
+    assert failure(records([cookie.clone(), p256.clone()])) == "server took a key we did not send"
+    assert failure(records([cookie.clone(), cookie.clone()])) == "server changed its mind"
+    assert failure(records([blood_tls.hello.retry_for_cookie("")])) == "malformed cookie"
     let point = blood_tls.hello.public_key(24, blood_tls.testing.repeated(7, 48)).get()?
     let wide = blood_tls.hello.answer(3, 24, point)
     assert failure(records([blood_tls.hello.retry(24, "x"), wide.clone()])) == went_on

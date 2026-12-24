@@ -33,9 +33,21 @@ pub fn answer(suite: u8, group: u64, share: [u8]) -> Vec<u8> {
 }
 
 pub fn retry(group: u8, cookie: [u8]) -> Vec<u8> {
-    let extensions: Vec<u8> = [0, 43, 0, 2, 3, 4, 0, 51, 0, 2, 0, group, 0, 44]
-    extensions.push_bytes(blood_tls.prefixed(2, blood_tls.prefixed(2, cookie)))
+    let extensions: Vec<u8> = [0, 43, 0, 2, 3, 4, 0, 51, 0, 2, 0, group]
+    extensions.push_bytes(crumbs(cookie))
     server_message(RETRY_RANDOM, 3, extensions)
+}
+
+pub fn retry_for_cookie(cookie: [u8]) -> Vec<u8> {
+    let extensions: Vec<u8> = [0, 43, 0, 2, 3, 4]
+    extensions.push_bytes(crumbs(cookie))
+    server_message(RETRY_RANDOM, 3, extensions)
+}
+
+priv fn crumbs(cookie: [u8]) -> Vec<u8> {
+    let extension: Vec<u8> = [0, 44]
+    extension.push_bytes(blood_tls.prefixed(2, blood_tls.prefixed(2, cookie)))
+    extension
 }
 
 fn server_message(random: [u8], suite: u8, extensions: [u8]) -> Vec<u8> {
@@ -196,6 +208,21 @@ test "hello is safaris" {
     }
 }
 
+test "hello after a retry for a cookie keeps its keys" {
+    let entropy = fixed()
+    for browser in [Browser.Chrome, .Safari] {
+        let first = shape(client_hello(browser, "a", entropy, .None))?
+        let second = shape(client_hello(browser, "a", entropy, again_with(0, "crumbs")))?
+        assert second.list.contains("44 00066372756d6273")
+        let same: Vec<str> = Vec.new()
+        for text in second.list {
+            if !text.starts_with("44 ") { same.push(text.clone()) }
+        }
+        assert same == first.list
+        assert holds(client_hello(browser, "a", entropy, again_with(0, "crumbs")), blood_tls.x25519.public_key(entropy.secret))
+    }
+}
+
 test "hello of safari never repeats grease" {
     let entropy = fixed()
     entropy.grease = blood_tls.testing.repeated(0x55, 32)
@@ -214,6 +241,8 @@ test "hello takes only extensions that belong in the answer" {
     assert is_retry_with([])
     assert is_retry_with([0xfe, 0x0d, 0, 0])
     assert is_retry_with([0, 44, 0, 3, 0, 1, 7])
+    assert !is_retry_with([0, 44, 0, 2, 0, 0])
+    assert !is_retry_with([0, 44, 0, 4, 0, 1, 7, 7])
     assert !is_retry_with([0, 41, 0, 2, 0, 0])
     assert !is_retry_with([0x55, 0x55, 0, 0])
     assert !is_retry_with([0, 51, 0, 2, 0, 23])
