@@ -50,7 +50,7 @@ Read that table with care. I wrote the cases and then fixed Blood until it passe
 
     reliability/breaks.py 1000
 
-breaks the client on purpose in 84 ways and checks that the fuzz tests, the hostile server or the two programs below notice. They catch all 84. It takes a few minutes, and a second argument picks some of them, such as `'^fuzz'`.
+breaks the client on purpose in 83 ways and checks that the fuzz tests, the hostile server or the two programs below notice. They catch all 83. It takes a few minutes, and a second argument picks some of them, such as `'^fuzz'`.
 
     reliability/soak.py 60
 
