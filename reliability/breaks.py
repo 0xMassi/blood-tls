@@ -50,6 +50,16 @@ COUNTED = [
     ("rounding in ML-KEM", "mlkem.blood", "<< bits) + 1664, 2642262849)", "<< bits) + 1663, 2642262849)"),
 ]
 
+SOAKED = [
+    ("files", [], "embed.blood", "                defer if !is_kept { Host.close(calls.close, calls.context, connection) }\n", ""),
+    ("wrong answers", [], "http.blood", "            is_whole = n.body.len() >= count", "            is_whole = is_closed || n.body.len() >= count"),
+    ("wrong answers", [], "trip.blood", "                if is_reused && steps.len() == 5 && trip.can_repeat() { return .None }\n", ""),
+    ("wrong answers", [], "embed.blood", "    out.push_str(origin)\n", ""),
+    ("wrong answers", [], "trip.blood", "exchange: packed.exchange, until", "exchange: blood_tls.http2.Exchange.new(t.browser), until"),
+    ("memory", [], "reliability/soak.c", "    fetch->pages++;", "    fetch->pages++;\n    static char *volatile kept;\n    kept = malloc(65536);\n    if (kept) memset(kept, 1, 65536);"),
+    ("data race", ["--tsan"], "reliability/soak.c", "    if (count > 0) atomic", "    static volatile long plain;\n    plain = plain + count;\n    if (count > 0) atomic"),
+]
+
 
 def broken(work, name, file, before, after):
     here = pathlib.Path(__file__).resolve().parent.parent
@@ -91,7 +101,7 @@ def main():
             if built.returncode:
                 return f"server {case}", f"DID NOT RUN: {built.stderr[-400:]}"
             done = subprocess.run(
-                [judge, "-port", str(28500 + 10 * number), "-only", case, f"broken={package / 'client'}"], capture_output=True, text=True)
+                [judge, "-port", str(12700 + 10 * number), "-only", case, f"broken={package / 'client'}"], capture_output=True, text=True)
             row = done.stdout.splitlines()[2]
             return f"server {case}", f"caught: {verdict}" if row.split("|")[4].strip().startswith(verdict) else f"NOT CAUGHT: {row}"
 
@@ -106,11 +116,22 @@ def main():
                 return f"arithmetic {name}", "caught: " + lines[1][:60]
             return f"arithmetic {name}", "NOT CAUGHT" if done.returncode == 0 else f"DID NOT RUN: {done.stderr[-400:]}"
 
+        def soak(numbered):
+            number, (problem_wanted, flags, *edit) = numbered
+            package, problem = broken(work, f"soaked{number}", *edit)
+            if problem:
+                return f"soak {problem_wanted} {edit[0]}", problem
+            done = subprocess.run([package / "reliability" / "soak.py", "12", "300", *flags], capture_output=True, text=True)
+            said = [line for line in (done.stdout + done.stderr).splitlines() if "PROBLEM: " in line or "WARNING: " in line]
+            found = [line for line in said if problem_wanted in line]
+            return f"soak {problem_wanted} {edit[0]}", "caught: " + found[0] if done.returncode and found else f"NOT CAUGHT: {(done.stdout + done.stderr)[-300:]}"
+
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
             fuzzed = pool.map(fuzz, [one for one in BREAKS if wanted.search("fuzz " + one[0])])
             served = pool.map(serve, [one for one in enumerate(SERVED) if wanted.search("server " + one[1][1])])
             counted = pool.map(count_on, [one for one in enumerate(COUNTED) if wanted.search("arithmetic " + one[1][0])])
-            results = [*fuzzed, *served, *counted]
+            soaked = pool.map(soak, [one for one in enumerate(SOAKED) if wanted.search("soak " + one[1][0])])
+            results = [*fuzzed, *served, *counted, *soaked]
     for name, result in results:
         print(f"{name}: {result}")
     sys.exit(0 if all(result.startswith("caught") for _, result in results) else 1)

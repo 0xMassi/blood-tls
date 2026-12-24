@@ -233,7 +233,7 @@ func main() {
 	}
 	only := flag.String("only", "", "run the cases whose name matches this expression")
 	isLoud := flag.Bool("v", false, "print what each client said")
-	first := flag.Int("port", 28000, "first port to try")
+	first := flag.Int("port", 12000, "first port to try")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: hostile [flags] NAME=PROGRAM ... NAME:tls=PROGRAM ... curl go\nPROGRAM takes a URL and a file, and trusts SSL_CERT_FILE")
 		flag.PrintDefaults()
