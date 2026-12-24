@@ -21,8 +21,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
     let args = std.os.args()
     let browser: blood_tls.hello.Browser = if args.len() > 2 { .Safari } else { .Chrome }
     try {
+        let trust = blood_tls.roots.load()?
         for _ in 0..std.num.parse_u64(args[0])? {
-            let trip = blood_tls.trip.Trip.new(browser, blood_tls.roots.load()?, args[1], 1, [])?
+            let trip = blood_tls.trip.Trip.new(browser, trust.clone(), args[1], 1, [])?
             let target = blood_tls.http.split_url(trip.url)?
             let steps: Vec<u64> = [std.sys.Clock.now()]
             let addresses = blood_tls.http.resolve(target)?
