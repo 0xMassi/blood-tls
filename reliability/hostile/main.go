@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -119,39 +121,21 @@ func (d *desk) try(c client, p *play, turn int) outcome {
 	if p.bytes == bomb {
 		target = os.DevNull
 	}
-	limit, stop := context.WithTimeout(context.Background(), patience)
-	defer stop()
-	args := append(slices.Clone(c.args), fmt.Sprintf("https://localhost:%d/", d.port), target)
-	command := exec.CommandContext(limit, args[0], args[1:]...)
+	args := append([]string{"measure"}, append(slices.Clone(c.args), fmt.Sprintf("https://localhost:%d/", d.port), target)...)
+	self, _ := os.Executable()
+	command := exec.Command(self, args...)
 	command.Env = append(os.Environ(), "SSL_CERT_FILE="+filepath.Join(d.dir, "root.pem"))
 	var said bytes.Buffer
 	command.Stderr = &said
-	began := time.Now()
-	if err := command.Start(); err != nil {
-		return outcome{verdict: "CRASHES", detail: err.Error()}
+	out, err := command.Output()
+	var run measured
+	if err == nil {
+		err = json.Unmarshal(out, &run)
 	}
-	isBig, isDone := false, make(chan struct{})
-	var watch sync.WaitGroup
-	watch.Go(func() {
-		for {
-			select {
-			case <-isDone:
-				return
-			case <-time.After(300 * time.Millisecond):
-			}
-			out, _ := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(command.Process.Pid)).Output()
-			if size, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); size<<10 > allMemory {
-				isBig = true
-				command.Process.Kill()
-				return
-			}
-		}
-	})
-	err := command.Wait()
-	close(isDone)
-	watch.Wait()
-	usage := command.ProcessState.SysUsage().(*syscall.Rusage)
-	result := outcome{memory: usage.Maxrss, seconds: time.Since(began).Seconds(), turn: turn, detail: strings.TrimSpace(said.String())}
+	if err != nil {
+		return outcome{verdict: "CRASHES", detail: "not measured: " + err.Error()}
+	}
+	result := outcome{memory: run.Memory, seconds: run.Seconds, turn: turn, detail: strings.TrimSpace(said.String())}
 	d.lock.Lock()
 	isSkipped, hasFollowed := false, false
 	for _, s := range d.conns {
@@ -164,25 +148,24 @@ func (d *desk) try(c client, p *play, turn int) outcome {
 	d.lock.Unlock()
 	body, _ := os.ReadFile(file)
 	isPage := string(body) == p.body
-	var exit *exec.ExitError
 	switch {
 	case isSkipped:
 		result.verdict = "n/a"
-	case isBig:
+	case run.IsBig:
 		result.verdict = "MEMORY"
-	case limit.Err() != nil:
+	case run.IsLate:
 		result.verdict = "HANGS"
-	case trouble.MatchString(result.detail) || errors.As(err, &exit) && (!exit.Exited() || exit.ExitCode() == 101):
+	case trouble.MatchString(result.detail) || run.Code == -1 || run.Code == 101:
 		result.verdict = "CRASHES"
 	case p.wish == bounded && result.memory > muchMemory:
 		result.verdict = "MEMORY"
 	case p.wish == bounded:
 		result.verdict = "ok"
-	case hasFollowed || p.wish == refuse && err == nil:
+	case hasFollowed || p.wish == refuse && run.Code == 0:
 		result.verdict = "ACCEPTS"
 	case p.wish == refuse:
 		result.verdict = "ok"
-	case err != nil:
+	case run.Code != 0:
 		result.verdict = "refuses"
 	case !isPage:
 		result.verdict = "WRONG PAGE"
@@ -190,6 +173,52 @@ func (d *desk) try(c client, p *play, turn int) outcome {
 		result.verdict = "ok"
 	}
 	return result
+}
+
+type measured struct {
+	Code    int
+	Memory  int64
+	Seconds float64
+	IsBig   bool
+	IsLate  bool
+}
+
+func measure(args []string) error {
+	limit, stop := context.WithTimeout(context.Background(), patience)
+	defer stop()
+	command := exec.CommandContext(limit, args[0], args[1:]...)
+	command.Stderr = os.Stderr
+	began := time.Now()
+	if err := command.Start(); err != nil {
+		return err
+	}
+	var run measured
+	isDone := make(chan struct{})
+	var watch sync.WaitGroup
+	watch.Go(func() {
+		for {
+			select {
+			case <-isDone:
+				return
+			case <-time.After(300 * time.Millisecond):
+			}
+			out, _ := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(command.Process.Pid)).Output()
+			if size, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); size<<10 > allMemory {
+				run.IsBig = true
+				command.Process.Kill()
+				return
+			}
+		}
+	})
+	command.Wait()
+	close(isDone)
+	watch.Wait()
+	run.Code, run.Seconds, run.IsLate = command.ProcessState.ExitCode(), time.Since(began).Seconds(), limit.Err() != nil
+	run.Memory = int64(command.ProcessState.SysUsage().(*syscall.Rusage).Maxrss)
+	if runtime.GOOS == "linux" {
+		run.Memory <<= 10
+	}
+	return json.NewEncoder(os.Stdout).Encode(run)
 }
 
 func get(url, file string) error {
@@ -226,6 +255,13 @@ func main() {
 	}
 	if len(os.Args) == 3 && os.Args[1] == "serve" {
 		if err := pages(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 2 && os.Args[1] == "measure" {
+		if err := measure(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
