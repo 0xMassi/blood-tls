@@ -64,7 +64,7 @@ priv layer Printer: blood_tls.trip.Guide needs { std.sys.Stdio, std.sys.Fs, std.
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.os.Libc, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.os.Libc, std.sys.Clock, std.os.RandomSys } fails { std.sys.IoError } {
     let args = std.os.args()
     let browser: blood_tls.hello.Browser = .Chrome
     let total = TOTAL
@@ -119,7 +119,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
     1
 }
 
-priv fn travel(mut trip: blood_tls.trip.Trip) -> Option<blood_tls.http.Response> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, blood_tls.tls.Readiness, std.sys.Clock, std.sys.Random } fails { Failed } {
+priv fn travel(mut trip: blood_tls.trip.Trip) -> Option<blood_tls.http.Response> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, blood_tls.tls.Readiness, std.sys.Clock, std.os.RandomSys } fails { Failed } {
     let target = blood_tls.http.split_url(trip.url)?
     let steps: Vec<u64> = [std.sys.Clock.now()]
     let addresses = blood_tls.http.resolve(target)?

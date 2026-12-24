@@ -19,3 +19,15 @@ test "embed packed authorities come back whole" {
     }
     assert pack_roots(BROKEN).len() == 32
 }
+
+test "embed random fills every part of a long draw" {
+    provide { std.Unsafe } { provide { std.os.RandomSys } {
+        let (first, second) = (blood_tls.trip.random(600)?, blood_tls.trip.random(600)?)
+        assert first.len() == 600
+        for at in 0..75 {
+            assert first[8 * at..8 * at + 8] != [0u8, 0, 0, 0, 0, 0, 0, 0]
+            assert first[8 * at..8 * at + 8] != second[8 * at..8 * at + 8]
+        }
+        assert blood_tls.trip.random(0)?.len() == 0
+    } }
+}

@@ -90,7 +90,7 @@ fn check_roots(packed: [u8]) fails { Failed } {
 
 @export("blood_tls_fetch")
 pub fn blood_tls_fetch(calls: Calls, browser: u32, wants_proofs: u32, limit: u32, method: [u8], url: [u8], headers: [u8], body: [u8], roots: [u8]) -> i32 {
-    provide { std.Unsafe } { provide { Host, std.sys.Clock.Live, std.sys.Random.Live } {
+    provide { std.Unsafe } { provide { Host, std.sys.Clock.Live, std.os.RandomSys } {
         try {
             let trip = prepare(browser, wants_proofs != 0, limit.to_u64(), method, url, headers, body)?
             let is_pooled = calls.keep != 0 && calls.take != 0 && !trip.signs_connection()

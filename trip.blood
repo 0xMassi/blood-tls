@@ -83,7 +83,7 @@ priv fn is_text(value: str) -> bool {
     true
 }
 
-pub fn Trip.ride(mut trip: Trip, move target: blood_tls.http.Url, move steps: Vec<u64>, mut line: Option<Line>, packed: [u8] = blood_tls.x509.NONE) -> Option<blood_tls.http.Response> needs { Guide, blood_tls.tls.Wire, std.sys.Clock, std.sys.Random } fails { blood_tls.Failed } {
+pub fn Trip.ride(mut trip: Trip, move target: blood_tls.http.Url, move steps: Vec<u64>, mut line: Option<Line>, packed: [u8] = blood_tls.x509.NONE) -> Option<blood_tls.http.Response> needs { Guide, blood_tls.tls.Wire, std.sys.Clock, std.os.RandomSys } fails { blood_tls.Failed } {
     let is_reused = line is .Some(_)
     let open = if std.mem.take(mut line) is .Some(kept) {
         steps = Vec.filled(5, std.sys.Clock.now())
@@ -127,7 +127,7 @@ pub fn Trip.ride(mut trip: Trip, move target: blood_tls.http.Url, move steps: Ve
     }
 }
 
-priv fn Trip.connect(mut trip: Trip, target: blood_tls.http.Url, packed: [u8], mut steps: Vec<u64>) -> Line needs { Guide, blood_tls.tls.Wire, std.sys.Clock, std.sys.Random } fails { blood_tls.Failed } {
+priv fn Trip.connect(mut trip: Trip, target: blood_tls.http.Url, packed: [u8], mut steps: Vec<u64>) -> Line needs { Guide, blood_tls.tls.Wire, std.sys.Clock, std.os.RandomSys } fails { blood_tls.Failed } {
     let until = trip.trust.now + TRUSTED
     let offer: Option<blood_tls.hello.Ticket> = .None
     if trip.take_ticket(target, std.sys.Clock.now()) is .Some(kept) {
@@ -376,6 +376,10 @@ priv fn is_alive(mut tls: blood_tls.tls.Tls, mut exchange: blood_tls.http2.Excha
     } catch { blood_tls.Failed { .. } => false }
 }
 
-pub fn random(count: u64) -> Vec<u8> needs { std.sys.Random } fails { blood_tls.Failed } {
-    try { std.sys.Random.bytes(count)? } catch { _ => fail blood_tls.Failed { why: "random: unavailable" } }
+pub fn random(count: u64) -> Vec<u8> needs { std.os.RandomSys } fails { blood_tls.Failed } {
+    let out: Vec<u8> = Vec.filled(count, 0)
+    try {
+        for part in 0..(count + 255) / 256 { std.os.RandomSys.getentropy(mut out[256 * part..std.num.min(256 * part + 256, count)])? }
+    } catch { _ => fail blood_tls.Failed { why: "random: unavailable" } }
+    out
 }

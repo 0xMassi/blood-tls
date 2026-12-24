@@ -2,7 +2,7 @@ namespace blood_tls.repeat
 
 priv const PATIENCE: u64 = 20000000000
 
-priv fn entropy() -> blood_tls.hello.Entropy needs { std.sys.Random } fails { blood_tls.Failed } {
+priv fn entropy() -> blood_tls.hello.Entropy needs { std.os.RandomSys } fails { blood_tls.Failed } {
     let noise = blood_tls.trip.random(272)?
     let dice = blood_tls.reader.Reader.new(noise, 0)
     blood_tls.hello.Entropy {
@@ -16,7 +16,7 @@ priv fn entropy() -> blood_tls.hello.Entropy needs { std.sys.Random } fails { bl
     }
 }
 
-priv fn shake(addresses: Vec<std.sys.SocketAddr>, host: str, trust: blood_tls.x509.Trust, delay: u64) -> u64 needs { std.sys.Net, std.os.Libc, std.sys.Clock, std.sys.Random } fails { blood_tls.Failed } {
+priv fn shake(addresses: Vec<std.sys.SocketAddr>, host: str, trust: blood_tls.x509.Trust, delay: u64) -> u64 needs { std.sys.Net, std.os.Libc, std.sys.Clock, std.os.RandomSys } fails { blood_tls.Failed } {
     let fd = blood_tls.http.dial(addresses)?
     defer std.sys.Net.close_quiet(move fd)
     let start = std.sys.Clock.now()
@@ -40,7 +40,7 @@ priv layer Paused: blood_tls.trip.Guide needs { std.sys.Stdio } {
     }
 }
 
-priv fn step(mut trip: blood_tls.trip.Trip, addresses: Vec<std.sys.SocketAddr>) needs { std.sys.Stdio, std.sys.Net, std.os.Libc, std.sys.Clock, std.sys.Random } fails { blood_tls.Failed } {
+priv fn step(mut trip: blood_tls.trip.Trip, addresses: Vec<std.sys.SocketAddr>) needs { std.sys.Stdio, std.sys.Net, std.os.Libc, std.sys.Clock, std.os.RandomSys } fails { blood_tls.Failed } {
     let steps = Vec.filled(2, std.sys.Clock.now())
     let fd = blood_tls.http.dial(addresses)?
     defer std.sys.Net.close_quiet(move fd)
@@ -49,7 +49,7 @@ priv fn step(mut trip: blood_tls.trip.Trip, addresses: Vec<std.sys.SocketAddr>) 
     let _ = provide { blood_tls.tls.Polled, blood_tls.tls.Socket(fd, PATIENCE), Paused } { trip.ride(blood_tls.http.split_url(trip.url)?, move steps, mut line)? }
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.os.Libc, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.os.Libc, std.sys.Clock, std.os.RandomSys } fails { std.sys.IoError, std.Malformed, std.Overflow } {
     let args = std.os.args()
     let is_stepped = args[0] == "--steps"
     let delay = if is_stepped { 0 } else { std.num.parse_u64(args[0])? }
