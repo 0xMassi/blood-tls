@@ -51,7 +51,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net,
             }
         }
         if arrived is .Some(response) {
-            if args.len() == 2 { std.sys.Fs.write(args[1], response.body)? }
+            if args.len() == 2 { std.sys.Fs.write_atomic(args[1], response.body)? }
             return 0
         }
     }
