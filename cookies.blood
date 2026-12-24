@@ -26,9 +26,10 @@ pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64, is_secure
                 let dots: u64 = 0
                 while dots < value.len() && value.byte(dots) == 46 { dots += 1 }
                 let domain = std.text.ascii_lower_str(std.text.from_utf8_lossy(value[dots..value.len()]))
-                if !is_within(host, domain) || domain != host && !domain.contains(".") { return }
+                let is_suffix = is_shared_suffix(domain)
+                if !is_within(host, domain) || domain != host && is_suffix { return }
                 cookie.domain = domain
-                cookie.is_shared = true
+                cookie.is_shared = !is_suffix
             }
             "secure" => cookie.is_secure = true
             "path" => { if value.starts_with("/") { cookie.path = value } }
@@ -102,6 +103,26 @@ priv fn is_printable(text: str) -> bool {
         if text.byte(i) < 32 || text.byte(i) > 126 { return false }
     }
     true
+}
+
+pub fn is_same_site(left: str, right: str) -> bool { site(left) == site(right) }
+
+priv fn site(host: str) -> str {
+    let host = std.text.ascii_lower_str(host)
+    let labels = std.text.split(host, ".")
+    if labels.len() < 2 || is_shared_suffix(host) || is_address(labels) { return host }
+    loop {
+        let at = labels[0].len() + 1
+        let rest = std.text.from_utf8_lossy(host[at..host.len()])
+        if is_shared_suffix(rest) || is_listed("!${host}") { return host }
+        host = rest
+        let _ = labels.try_remove(0)
+    }
+}
+
+priv fn is_address(labels: Vec<str>) -> bool {
+    let last = labels[labels.len() - 1]
+    last != "" && last.byte(last.len() - 1) < 58 || last.ends_with("]")
 }
 
 priv fn is_within(host: str, domain: str) -> bool { host == domain || host.ends_with(".${domain}") }

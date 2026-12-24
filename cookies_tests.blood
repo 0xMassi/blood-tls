@@ -72,3 +72,39 @@ test "cookies that are foreign or broken are dropped" {
     for i in 0..300 { jar.keep("c${i}=1", "shop.com", "/", NOW) }
     assert std.text.split(jar.header("shop.com", "/"), "; ").len() == 200
 }
+
+test "cookies cannot be shared by strangers" {
+    for (host, domain, goes_to, stays_from) in [
+        ("evil.co.uk", "co.uk", "", "bank.co.uk"),
+        ("evil.github.io", "github.io", "", "other.github.io"),
+        ("evil.foo.ck", "foo.ck", "", "other.foo.ck"),
+        ("a.www.ck", "www.ck", "b.www.ck", "www2.ck"),
+        ("evil.xn--55qx5d.cn", "xn--55qx5d.cn", "", "bank.xn--55qx5d.cn"),
+        ("login.shop.co.uk", "shop.co.uk", "www.shop.co.uk", "co.uk"),
+        ("github.io", "github.io", "github.io", "evil.github.io"),
+        ("localhost", "localhost", "localhost", "evil.localhost"),
+    ] {
+        let jar = Jar.new()
+        jar.keep("a=1; Domain=${domain}", host, "/", NOW)
+        if goes_to != "" { assert jar.header(goes_to, "/") == "a=1" }
+        assert jar.header(stays_from, "/") == ""
+    }
+}
+
+test "cookies list of shared suffixes follows its published cases" {
+    for shared in [
+        "com", "biz", "uk.com", "ac.jp", "kyoto.jp", "ide.kyoto.jp", "c.kobe.jp", "test.ck", "k12.ak.us", "CO.uk", "xn--55qx5d.cn", "xn--fiqs8s",
+    ] {
+        assert is_shared_suffix(shared)
+    }
+    for (host, own) in [
+        ("example.com", "example.com"), ("b.example.com", "example.com"), ("a.b.example.uk.com", "example.uk.com"), ("test.ac", "test.ac"),
+        ("xn--85x722f.com.cn", "xn--85x722f.com.cn"), ("www.test.ac.jp", "test.ac.jp"), ("a.b.ide.kyoto.jp", "b.ide.kyoto.jp"), ("b.c.kobe.jp", "b.c.kobe.jp"), ("www.city.kobe.jp", "city.kobe.jp"),
+        ("www.b.test.ck", "b.test.ck"), ("www.www.ck", "www.ck"), ("www.test.k12.ak.us", "test.k12.ak.us"), ("192.168.1.26", "192.168.1.26"),
+    ] {
+        assert site(host) == own
+    }
+    assert is_same_site("login.shop.co.uk", "www.shop.co.uk")
+    assert !is_same_site("shop.co.uk", "bank.co.uk")
+    assert !is_same_site("10.0.0.1", "11.0.0.1")
+}
