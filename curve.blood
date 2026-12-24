@@ -9,6 +9,7 @@ priv struct Point<F> { x: F, y: F, z: F }
 pub trait Curve {
     fn b() -> Self
     fn base() -> Flat<Self>
+    fn base_width() -> u64
     fn odd_multiple(i: u64) -> Flat<Self>
 }
 
@@ -85,7 +86,7 @@ pub fn combination_is<F: blood_tls.field.Field + Curve + Copy, S: blood_tls.fiel
     let table: [Point<F>; 8] = [key.lift(); 8]
     let twice = double(table[0])
     for i in 1..8 { table[i] = add(table[i - 1], twice) }
-    let base_digits = signed_digits<S>(with_base, 7)
+    let base_digits = signed_digits<S>(with_base, Curve.base_width<F>())
     let key_digits = signed_digits<S>(with_key, 5)
     let out = infinity<F>()
     let at: u64 = 385
@@ -110,15 +111,15 @@ pub fn combination_is<F: blood_tls.field.Field + Curve + Copy, S: blood_tls.fiel
     !fits && blood_tls.field.is_zero(blood_tls.field.subtract(found, expected))
 }
 
-priv fn row(digit: i8) -> u64 { digit.abs().to_u64() / 2 }
+priv fn row(digit: i16) -> u64 { digit.abs().to_u64() / 2 }
 
-priv fn signed_digits<S: blood_tls.field.Field + Copy>(scalar: S, width: u64) -> [i8; 385] {
+priv fn signed_digits<S: blood_tls.field.Field + Copy>(scalar: S, width: u64) -> [i16; 385] {
     let limbs: [u64; 7] = [0; 7]
     let bytes: [u8; 48] = [0; 48]
     blood_tls.field.write(scalar, mut bytes)
     let size = blood_tls.field.Field.size<S>()
     for i in 0..size { limbs[i] = std.bytes.load_u64_be(bytes, 8 * (size - 1 - i)) }
-    let out: [i8; 385] = [0; 385]
+    let out: [i16; 385] = [0; 385]
     let carry: u64 = 0
     let at: u64 = 0
     while at <= 64 * size {
@@ -130,28 +131,28 @@ priv fn signed_digits<S: blood_tls.field.Field + Copy>(scalar: S, width: u64) ->
         if at % 64 > 64 - width { window |= limbs[at / 64 + 1] << (64 - at % 64) }
         let digit = (window & ((1u64 << width) - 1)) + carry
         carry = digit >> (width - 1)
-        out[at] = (digit.to_i64() - (carry << width).to_i64()).to_i8()
+        out[at] = (digit.to_i64() - (carry << width).to_i64()).to_i16()
         at += width
     }
     out
 }
 
-pub fn odd_multiples<F: blood_tls.field.Field + Copy>(base: Flat<F>) -> [Flat<F>; 32] {
-    let twice = double(base.lift())
-    let points: [Point<F>; 32] = [base.lift(); 32]
-    let products: [F; 32] = [points[0].z; 32]
-    for i in 1..32 {
-        points[i] = add(points[i - 1], twice)
-        products[i] = blood_tls.field.multiply(products[i - 1], points[i].z)
+pub fn odd_multiples<F: blood_tls.field.Field + Copy>(base: Flat<F>, mut out: [Flat<F>], mut depths: [F], mut products: [F]) {
+    let point = base.lift()
+    let twice = double(point)
+    for i in 0..out.len() {
+        if i > 0 { point = add(point, twice) }
+        out[i] = Flat { x: point.x, y: point.y }
+        depths[i] = point.z
+        products[i] = if i == 0 { point.z } else { blood_tls.field.multiply(products[i - 1], point.z) }
     }
-    let back = blood_tls.field.invert(products[31])
-    let out: [Flat<F>; 32] = [base; 32]
-    for step in 0..31 {
-        let i = 31 - step
-        out[i] = points[i].flatten(blood_tls.field.multiply(back, products[i - 1]))
-        back = blood_tls.field.multiply(back, points[i].z)
+    let back = blood_tls.field.invert(products[out.len() - 1])
+    for step in 1..out.len() {
+        let i = out.len() - step
+        let point = Point { x: out[i].x, y: out[i].y, z: depths[i] }
+        out[i] = point.flatten(blood_tls.field.multiply(back, products[i - 1]))
+        back = blood_tls.field.multiply(back, depths[i])
     }
-    out
 }
 
 priv fn Flat.lift<F: blood_tls.field.Field + Copy>(p: Flat<F>) -> Point<F> {

@@ -60,11 +60,20 @@ priv fn fold(value: [u64; 6]) -> [u64; 6] {
 impl blood_tls.curve.Curve for Prime {
     fn b() -> Prime { Prime { limbs: B } }
     fn base() -> blood_tls.curve.Flat<Prime> { BASE }
+    fn base_width() -> u64 { 10 }
     fn odd_multiple(i: u64) -> blood_tls.curve.Flat<Prime> { ODD_MULTIPLES[i] }
 }
 
 priv const BASE: blood_tls.curve.Flat<Prime> = blood_tls.curve.Flat { x: Prime { limbs: BASE_X }, y: Prime { limbs: BASE_Y } }
-priv const ODD_MULTIPLES: [blood_tls.curve.Flat<Prime>; 32] = blood_tls.curve.odd_multiples(BASE)
+priv const ODD_MULTIPLES: [blood_tls.curve.Flat<Prime>; 256] = odd_multiples()
+
+priv fn odd_multiples() -> [blood_tls.curve.Flat<Prime>; 256] {
+    let out: [blood_tls.curve.Flat<Prime>; 256] = [BASE; 256]
+    let depths: [Prime; 256] = [BASE.x; 256]
+    let products = depths
+    blood_tls.curve.odd_multiples(BASE, mut out, mut depths, mut products)
+    out
+}
 
 pub fn public_key(secret: [u8]) -> [u8; 65] {
     let out: [u8; 65] = [0; 65]
