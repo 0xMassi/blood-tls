@@ -277,7 +277,7 @@ with tempfile.TemporaryDirectory() as folder:
         lines = result.stdout.strip().splitlines()
         last = lines[-1].split(" ", 2)[2] if lines else result.stderr
         is_right = expected(last) if callable(expected) else last.startswith(expected)
-        verdict(name, is_right, "" if is_right else (last, seen))
+        verdict(name, is_right, "" if is_right else (last, opened, seen))
 
     ok = b"\x88"
     (folder / "upload").write_bytes(bytes(20_000_000))
