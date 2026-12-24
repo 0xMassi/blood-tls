@@ -2,6 +2,7 @@
 import errno, itertools, os, pathlib, re, socket, ssl, subprocess, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
+PEAK = "import os, subprocess, sys; print(os.wait4(subprocess.Popen(sys.argv[1:]).pid, 0)[2].ru_maxrss)"
 seen = []
 opened = []
 held = []
@@ -381,9 +382,9 @@ with tempfile.TemporaryDirectory() as folder:
     peaks = []
     for count in (100, 1000):
         flags = ["--allow-private", "--cancel", "20"]
-        many = subprocess.Popen([folder / "host", *flags, *[f"https://localhost:{good}/slow"] * count], stdout=subprocess.PIPE, text=True, env={**os.environ, "SSL_CERT_FILE": trusted[0]})
-        cancelled = many.stdout.read().count(": cancelled after ")
-        peaks.append(os.wait4(many.pid, 0)[2].ru_maxrss / (1 if sys.platform == "darwin" else 1 / 1024))
+        many = subprocess.run([sys.executable, "-c", PEAK, folder / "host", *flags, *[f"https://localhost:{good}/slow"] * count], stdout=subprocess.PIPE, text=True, env={**os.environ, "SSL_CERT_FILE": trusted[0]}).stdout
+        cancelled = many.count(": cancelled after ")
+        peaks.append(int(many.split()[-1]) * (1 if sys.platform == "darwin" else 1024))
         verdict(f"{cancelled} of {count} cancelled from 24 threads", cancelled == count)
     verdict(f"memory grew by {(peaks[1] - peaks[0]) / 1e6:.1f} MB over 900 more", peaks[1] - peaks[0] < 4e6)
     page, page_two = f"https://localhost:{good}/", f"https://localhost:{two}/"
