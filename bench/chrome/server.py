@@ -86,7 +86,7 @@ def receive(connection, data, wait):
 
 
 def large(connection, data):
-    connection.sendall(frame(1, 4, 1, b"\x88\x0f\x10" + text("text/html")))
+    connection.sendall(frame(4, 1, 0, b"") + frame(1, 4, 1, b"\x88\x0f\x10" + text("text/html")))
     sent = 0
     start = b'<link rel="icon" href="data:,">'
     while sent < arguments.large:
@@ -100,6 +100,7 @@ def large(connection, data):
             continue
         body = start.ljust(size, b"a") if sent == 0 else b"a" * size
         sent += size
+        connection.settimeout(5)
         connection.sendall(frame(0, sent == arguments.large, 1, body))
         data, _ = receive(connection, data, 0.0001)
         time.sleep(arguments.pause)

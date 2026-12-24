@@ -4,6 +4,7 @@ import sys
 from show import hellos, show
 
 reference, candidate = sys.argv[1], sys.argv[2]
+shuffles = "chrome" in os.path.basename(os.path.normpath(reference))
 failed = False
 HUFFMAN = dict(zip("0123456789:acehlost", "00000 00001 00010 011001 011010 011011 011100 011101 011110 011111 1011100 00011 00100 00101 100111 101000 00111 01000 01001".split()))
 
@@ -54,8 +55,8 @@ for name in sorted(file[:-5] for file in os.listdir(reference) if file.endswith(
     if not os.path.exists(f"{reference}/{name}.wire"):
         continue
     ours, theirs = flows(f"{candidate}/{name}.wire"), flows(f"{reference}/{name}.wire")
-    described = [[show(hello, True) for stream in side for hello in hellos(stream)] for side in (ours, theirs)]
-    report(name, f"{len(described[1])} hello, extensions sorted", described[0] == described[1])
+    described = [[show(hello, shuffles) for stream in side for hello in hellos(stream)] for side in (ours, theirs)]
+    report(name, f"{len(described[1])} hello, {'extensions sorted' if shuffles else 'as sent'}", described[0] == described[1])
     shapes = []
     for side in (ours, theirs):
         shapes.append([])

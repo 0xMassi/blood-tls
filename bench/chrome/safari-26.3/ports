@@ -1,0 +1,13 @@
+plain 30100
+retry 30103
+redirect 30106
+cookies 30108
+redirect1 30609
+cookies1 30611
+again 30112
+again1 30615
+resume 30118
+resume1 30621
+table 30124
+empty 30127
+large 30130

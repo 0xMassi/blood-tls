@@ -1,0 +1,30 @@
+import AppKit
+import WebKit
+
+final class Visit: NSObject, WKNavigationDelegate {
+    func webView(_: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?)
+    {
+        guard challenge.protectionSpace.host == "localhost", let trust = challenge.protectionSpace.serverTrust else {
+            return (.performDefaultHandling, nil)
+        }
+        return (.useCredential, URLCredential(trust: trust))
+    }
+
+    func webView(_: WKWebView, didFinish _: WKNavigation!) { exit(0) }
+    func webView(_: WKWebView, didFail _: WKNavigation!, withError _: Error) { exit(1) }
+    func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError _: Error) { exit(1) }
+}
+
+UserDefaults.standard.setVolatileDomain(
+    ["AppleLanguages": ["en-US"], "WebKitExperimentalCFNetworkNetworkLoaderEnabled": true], forName: UserDefaults.argumentDomain)
+let version = Bundle(path: "/Applications/Safari.app")!.infoDictionary!["CFBundleShortVersionString"]!
+let settings = WKWebViewConfiguration()
+settings.websiteDataStore = .nonPersistent()
+settings.applicationNameForUserAgent = "Version/\(version) Safari/605.1.15"
+let visit = Visit()
+let view = WKWebView(frame: .init(x: 0, y: 0, width: 800, height: 600), configuration: settings)
+view.navigationDelegate = visit
+view.load(URLRequest(url: URL(string: CommandLine.arguments[1])!))
+NSApplication.shared.setActivationPolicy(.prohibited)
+NSApplication.shared.run()

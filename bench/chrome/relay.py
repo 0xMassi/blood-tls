@@ -2,6 +2,7 @@ import os
 import socket
 import sys
 import threading
+import time
 
 port, host, target, count = int(sys.argv[1]), sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 lock = threading.Lock()
@@ -32,6 +33,7 @@ deadline.start()
 threads = []
 for number in range(count):
     client, _ = server.accept()
+    time.sleep(float(os.environ.get("DELAY", 0)))
     try:
         upstream = socket.create_connection((host, target))
     except OSError:
