@@ -63,7 +63,7 @@ COUNTED = [
     ("odd RSA size", "rsa.blood", "    let allowed = 0xffu8 >> spare", "    let allowed = 0xffu8"),
     ("PSS salt length", "rsa.blood", "    if block[padding - 1] != 1 { return false }", ""),
     ("forged ciphertext", "mlkem.blood", "(derived[i] & mask) | (fallback[i] & ~mask)", "derived[i]"),
-    ("rounding in ML-KEM", "mlkem.blood", "<< bits) + 1664, 2642262849)", "<< bits) + 1663, 2642262849)"),
+    ("rounding in ML-KEM", "mlkem.blood", "((1664 - rest) >> 15)", "((1665 - rest) >> 15)"),
 ]
 
 SOAKED = [
