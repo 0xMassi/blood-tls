@@ -17,15 +17,15 @@ A second experiment for **webclaw**, after [rattle-tls](https://github.com/0xMas
 
 `--safari` as the first argument sends Safari 26.3's handshake and headers in place of Chrome's. `--total SECONDS` ends the whole run after that time, 600 seconds unless you say otherwise. A name lookup cannot be interrupted, so it may overrun.
 
-It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseconds. It follows up to 20 redirects and prints one line for each address. On failure the status is `000`, the reason goes to stderr and the exit code is 1. Revocation evidence is kept in `~/.cache/blood-tls` and used for an hour before the client asks again. `SSL_CERT_FILE` replaces the system's trusted authorities.
+It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseconds. It follows up to 20 redirects and prints one line for each address. On failure the status is `000`, the reason goes to stderr and the exit code is 1. Revocation evidence is kept in `~/.cache/blood-tls` and used for an hour before the client asks again. Evidence older than 7 days, or 366 for an authority, is not trusted, whatever end date it gives itself. `SSL_CERT_FILE` replaces the system's trusted authorities.
 
     blood test
 
-runs the 184 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 188 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
-runs 104 more cases against real OpenSSL servers: TLS 1.2 and 1.3, bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 104.
+runs 114 more cases against real OpenSSL servers: TLS 1.2 and 1.3, bad chains, revoked certificates, and forged, stale or missing revocation evidence. It needs OpenSSL 3, because its setup fails with OpenSSL 4. Both profiles pass all 114.
 
     git clone https://github.com/C2SP/wycheproof WYCHEPROOF_FOLDER
     reliability/wycheproof.py WYCHEPROOF_FOLDER
@@ -261,10 +261,10 @@ Treat the gaps as network noise. The widest, GitHub's first byte, went away when
 
 ## Against a real Chrome (2026-12-24)
 
-    FIRST_PORT=18400 bench/chrome/capture.sh SEEN ./blood-tls
+    FIRST_PORT=14400 bench/chrome/capture.sh SEEN ./blood-tls
     python3 bench/chrome/compare.py bench/chrome/chrome-158 SEEN
 
-plays visits recorded from Chrome 158 in about 4 seconds: a plain page, a key retry, redirects to the same site and to another, resumed sessions, changed header tables and a 20 MB download. All 33 checks come out the same. They cover the hello with its extensions sorted (Chrome shuffles them), the number, size and order of the records, the requests after decryption, and the reports of what the client has read. Changing one thing in the client, such as the header order or a window size by one byte, makes checks fail.
+plays visits recorded from Chrome 158 in about 4 seconds: a plain page, a key retry, redirects to the same site and to another, resumed sessions, changed header tables and a 20 MB download. All 36 checks come out the same. They cover the hello with its extensions sorted (Chrome shuffles them), the number, size and order of the records, the requests after decryption, and the reports of what the client has read. Changing one thing in the client, such as the header order or a window size by one byte, makes checks fail.
 
 The recordings come from rattle-tls, except the download. The old one depended on how the bytes happened to arrive, so I recorded it again from Chrome 158.0.8127.108 with a server that pauses between frames. Chrome's own reports still varied: I made three recordings and kept the one where every read was even, which is what this client does every time.
 
