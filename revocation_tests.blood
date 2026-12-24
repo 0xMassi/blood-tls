@@ -43,6 +43,14 @@ test "revocation lists count only for their authority" {
     assert verdict(list, false, mute, NOW) == .None
 }
 
+test "revocation evidence has a limited age" {
+    for (days, is_ca) in [(7i64, false), (366, true)] {
+        let oldest = NOW - days * 86400
+        assert (try check_dates(oldest, .Some(NOW + 1), is_ca, NOW)).is_ok()
+        assert (try check_dates(oldest - 1, .Some(NOW + 1), is_ca, NOW)).is_err()
+    }
+}
+
 test "revocation evidence that is damaged is refused" {
     for (text, is_answer) in [(ANSWER, true), (LIST, false)] {
         let good = blood_tls.testing.unhex(text)

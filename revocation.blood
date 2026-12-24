@@ -6,6 +6,8 @@ priv const BASIC_ANSWER: [u8; 9] = [0x2b, 6, 1, 5, 5, 7, 0x30, 1, 1]
 priv const LIST_SCOPE: [u8; 3] = [0x55, 0x1d, 28]
 priv const SHORT_LIFE: i64 = 604800
 priv const REFRESH: u64 = 3600
+priv const MAX_AGE: i64 = 604800
+priv const MAX_AUTHORITY_AGE: i64 = 31622400
 
 @derive(Copy, Eq, Show)
 pub enum Status { Good, Revoked }
@@ -144,7 +146,7 @@ priv fn read_list(src: [u8], link: blood_tls.x509.Link, now: i64) -> Status fail
     body.finish()?
 
     if issuer.of(src) != link.issuer { fail blood_tls.Failed { why: "list is from another authority" } }
-    check_dates(from, until, now)?
+    check_dates(from, until, link.is_ca, now)?
     if !has_usable_scope(extensions, src, link)? { fail blood_tls.Failed { why: "list does not cover this certificate" } }
     if !link.signs_lists || !signed.is_by(src, link.key) {
         fail blood_tls.Failed { why: "list is not signed by the authority" }
@@ -210,8 +212,9 @@ priv fn refuse_critical(extensions: blood_tls.der.Der, src: [u8]) fails { blood_
     }
 }
 
-priv fn check_dates(from: i64, until: Option<i64>, now: i64) fails { blood_tls.Failed } {
-    if until is .Some(last) && from <= now && now <= last { return }
+fn check_dates(from: i64, until: Option<i64>, is_ca: bool, now: i64) fails { blood_tls.Failed } {
+    let age = if is_ca { MAX_AUTHORITY_AGE } else { MAX_AGE }
+    if until is .Some(last) && from <= now && now <= last && now - from <= age { return }
     fail blood_tls.Failed { why: "revocation data is out of date" }
 }
 
@@ -261,7 +264,7 @@ priv fn read_answer(src: [u8], link: blood_tls.x509.Link, now: i64) -> Status fa
             answer.finish()?
         }
         if !is_ours { continue }
-        check_dates(from, until, now)?
+        check_dates(from, until, link.is_ca, now)?
         return match verdict.tag {
             0x80 => .Good
             0xa1 => .Revoked

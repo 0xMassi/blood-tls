@@ -229,7 +229,7 @@ answer() {
 }
 
 listed() { printf '%scrlDistributionPoints=URI:http://localhost:%s/%s.crl\n' "$site" "$web" "$1"; }
-for name in clean gone stale forged shard authorities missing garbage plain; do
+for name in clean gone stale ageless forged shard authorities missing garbage plain; do
   make "on_$name" middle P-256 "$(listed "$name")" -days 30
 done
 make on_stalling middle P-256 "${site}crlDistributionPoints=URI:http://localhost:$((web + 2))/clean.crl\n" -days 30
@@ -247,6 +247,7 @@ make pretender middle P-256 'keyUsage=digitalSignature\nextendedKeyUsage=serverA
 list clean middle middle "" silent
 list gone middle middle "" "silent on_gone"
 list stale middle middle "" "" -crl_lastupdate 20200101000000Z -crl_nextupdate 20200201000000Z
+list ageless middle middle "" "" -crl_lastupdate 20200101000000Z -crl_nextupdate 20400101000000Z
 list forged impostor other "" ""
 scope="issuingDistributionPoint=critical,@p\n[p]\nfullname=URI:http://localhost:$web"
 list shard middle middle "$scope/another.crl\n" ""
@@ -263,6 +264,7 @@ try "list without it" ,200 on_clean middle.pem
 try "list without it, limited to sites" ,200 on_plain middle.pem
 try "list with it" "$gone" on_gone middle.pem
 try "outdated list" "$unsure" on_stale middle.pem
+try "list from 2020 that says it is good until 2040" "$unsure" on_ageless middle.pem
 try "list signed by an impostor" "$unsure" on_forged middle.pem
 try "list for other certificates" "$unsure" on_shard middle.pem
 try "list for authorities only" "$unsure" on_authorities middle.pem
