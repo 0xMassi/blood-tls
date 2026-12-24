@@ -449,6 +449,7 @@ priv fn Exchange.headers(mut e: Exchange, move block: Vec<u8>, flags: u8, is_las
     let cookies: Vec<str> = Vec.new()
     let fields: Vec<(str, str)> = Vec.new()
     for header in headers {
+        if breaks_line(header.name) || breaks_line(header.value) { fail blood_tls.Failed { why: "malformed header" } }
         let name = std.text.from_utf8_lossy(header.name)
         let value = std.text.from_utf8_lossy(header.value)
         if !name.starts_with(":") { fields.push((name.clone(), value.clone())) }
@@ -482,6 +483,13 @@ priv fn Exchange.headers(mut e: Exchange, move block: Vec<u8>, flags: u8, is_las
     e.length = length
     e.encoding = encoding
     is_last
+}
+
+priv fn breaks_line(text: [u8]) -> bool {
+    for byte in text {
+        if byte == 0 || byte == 10 || byte == 13 { return true }
+    }
+    false
 }
 
 priv fn read_status(value: [u8]) -> u64 fails { blood_tls.Failed } {
