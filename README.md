@@ -21,7 +21,7 @@ It prints `url,dns,connect,tls,revocation,ttfb,total,status`, times in milliseco
 
     blood test
 
-runs the 175 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
+runs the 177 tests, which use published vectors for the cryptography, scripted servers for the protocol, and a recorded OpenSSL session for TLS 1.2.
 
     ./test_servers.sh ./blood-tls
 
@@ -74,13 +74,13 @@ A connection can serve the next fetch to the same site. When a fetch ends well, 
 
 A connection signed in with NTLM or Negotiate is never shared. On a local server the second fetch takes 0.2 ms instead of 1.8, and with 25 ms of delay each way it takes 55 ms instead of 111.
 
-The caller passes the prepared authorities, the redirect limit, and any extra request headers. `Authorization` and cookies are dropped when a redirect leaves the site, and cookies given for an https address never go out over http. `Referer` shrinks to its origin for another origin and is dropped from https to http. Other extra headers go along everywhere, to other sites and from https to http too, as a browser does with them. If one holds a secret, such as `X-Api-Key`, set the redirect limit to 1 and follow redirects yourself.
+The caller passes the prepared authorities, the redirect limit, and any extra request headers. `Authorization` and cookies are dropped when a redirect leaves the site, and cookies given for an https address never go out over http. `Referer` shrinks to its origin for another origin and is dropped from https to http. An `Origin` you give becomes `null` when a redirect leaves the site. Other extra headers go along everywhere, to other sites and from https to http too, as a browser does with them. If one holds a secret, such as `X-Api-Key`, set the redirect limit to 1 and follow redirects yourself.
 
 If Blood code fails one of its own checks, the call returns 0 with a reason and the Rust process carries on. A Rust thread must call `blood_thread_leave` before it ends, or it leaves 1 MB behind.
 
     ./test_library.py
 
-builds both halves and runs 93 cases against local servers in a few seconds.
+builds both halves and runs 112 cases against local servers in a few seconds.
 
 As a library it checks revocation only when the server staples the answer. The command line also asks the authority.
 
