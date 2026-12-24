@@ -2,6 +2,7 @@ namespace blood_tls
 
 priv const BUFFER: u64 = 17408
 priv const MAX_STATE: u64 = 131072
+priv const DIGEST: u64 = 32
 
 pub shareable extern service Host {
     @indirect fn open(fp: u64, context: u64, host: [u8], port: u32) -> i64
@@ -60,13 +61,44 @@ layer Reporter(calls: Calls): blood_tls.trip.Guide needs { Host, std.sys.Clock }
     }
 }
 
+@export("blood_tls_roots")
+pub fn blood_tls_roots(pem: [u8], mut out: [u8]) -> i64 {
+    let packed = try { pack_roots(text(pem)?) } catch { Failed { .. } => return -1 }
+    if packed.len() == DIGEST || packed.len() > out.len() { return -1 }
+    for i in 0..packed.len() { out[i] = packed[i] }
+    packed.len().to_i64()
+}
+
+fn pack_roots(pem: str) -> Vec<u8> {
+    let all: Vec<u8> = Vec.new()
+    for root in blood_tls.roots.read_pem(pem) {
+        let der = blood_tls.der.Der.new(blood_tls.der.Span.all(root))
+        let is_whole = try { der.next(root)?.whole.to == root.len() } catch { blood_tls.der.Malformed {} => false }
+        if is_whole { all.push_bytes(root) }
+    }
+    let out = std.crypto.sha256(all).to_vec()
+    out.push_bytes(all)
+    out
+}
+
+fn cut_roots(packed: [u8]) -> Vec<Vec<u8>> fails { Failed } {
+    let out: Vec<Vec<u8>> = Vec.new()
+    let der = blood_tls.der.Der.new(blood_tls.der.Span { from: std.num.min(DIGEST, packed.len()), to: packed.len() })
+    while !der.is_empty() {
+        let root = try { der.next(packed)? } catch { blood_tls.der.Malformed {} => fail Failed { why: "authorities are not from blood_tls_roots" } }
+        out.push(root.whole.of(packed).to_vec())
+    }
+    out
+}
+
 @export("blood_tls_fetch")
 pub fn blood_tls_fetch(calls: Calls, browser: u32, wants_proofs: u32, limit: u32, method: [u8], url: [u8], headers: [u8], body: [u8], roots: [u8]) -> i32 {
     provide { std.Unsafe } { provide { Host, std.sys.Clock.Live, std.sys.Random.Live } {
         try {
             let trip = prepare(browser, wants_proofs != 0, limit.to_u64(), method, url, headers, body)?
             let is_pooled = calls.keep != 0 && calls.take != 0 && !trip.signs_connection()
-            let trust = std.crypto.sha256(roots).to_vec()
+            if roots.len() > 0 && roots.len() < DIGEST { fail Failed { why: "authorities are not from blood_tls_roots" } }
+            let trust = roots[0..std.num.min(DIGEST, roots.len())].to_vec()
             trust.push_bytes([browser.to_u8(), if wants_proofs != 0 { 1 } else { 0 }])
             let state: Vec<u8> = Vec.filled(if is_pooled { MAX_STATE } else { 0 }, 0u8)
             let may_reuse = is_pooled
@@ -85,7 +117,7 @@ pub fn blood_tls_fetch(calls: Calls, browser: u32, wants_proofs: u32, limit: u32
                     if line is .None { Host.close(calls.close, calls.context, connection) }
                 }
                 if line is .None {
-                    if target.is_secure && trip.trust.roots.is_empty() { trip.trust.roots = blood_tls.roots.read_pem(text(roots)?) }
+                    if target.is_secure && trip.trust.roots.is_empty() { trip.trust.roots = cut_roots(roots)? }
                     if is_pooled && target.is_secure && Host.take(calls.take, calls.context, ticket_key(host, port, trust), mut state) >= 0 { trip.add_ticket(state) }
                     connection = Host.open(calls.open, calls.context, host, port.to_u32())
                     if connection < 0 { fail Failed { why: "connect: refused by the host" } }

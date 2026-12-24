@@ -30,6 +30,7 @@ struct Calls {
 
 #[link(name = "blood_tls")]
 unsafe extern "C" {
+    fn blood_tls_roots(pem: *const u8, pem_length: usize, out: *mut u8, out_length: usize) -> i64;
     fn blood_tls_fetch(
         calls: *const Calls,
         browser: u32,
@@ -389,7 +390,11 @@ fn fetch_or_cancel(url: &str, options: &Options, pool: &Pool) -> (Vec<Hop>, Opti
 }
 
 fn read_roots(path: &str) -> Arc<Vec<u8>> {
-    Arc::new(std::fs::read(path).expect("a file of trusted authorities"))
+    let pem = std::fs::read(path).expect("a file of trusted authorities");
+    let mut roots = vec![0; pem.len()];
+    let length = unsafe { blood_tls_roots(pem.as_ptr(), pem.len(), roots.as_mut_ptr(), roots.len()) };
+    roots.truncate(usize::try_from(length).expect("trusted authorities in PEM"));
+    Arc::new(roots)
 }
 
 fn main() {
