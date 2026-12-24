@@ -66,7 +66,7 @@ test "cookies that are foreign or broken are dropped" {
     let long = std.bytes.to_str(blood_tls.testing.repeated(97, 5000))?
     for line in [
         "a=1; Domain=other.com", "a=1; Domain=com", "a=1; Domain=hop.com", "a=1; Domain=deep.shop.com",
-        "a=1; Domain=.", "no value", "=1", "a=\r\nInjected: yes", "a=\u{e9}", "a=${long}", "",
+        "a=1; Domain=.", "no value", "=1", "a=\r\nInjected: yes", "a=\u{fffd}", "a=${long}", "a=${std.text.from_utf8_lossy(long[0..4096])}", "",
     ] {
         jar.keep(line, "shop.com", "/", NOW)
     }
@@ -146,4 +146,13 @@ test "cookies from plain http do not cover a secure one" {
         jar.keep(line, host, path, NOW, false)
         assert (jar.cookies.len() == 2) == is_kept
     }
+}
+
+test "cookies are measured without their attributes" {
+    let long = std.bytes.to_str(blood_tls.testing.repeated(97, 4095))?
+    let jar = Jar.new()
+    jar.keep("a=${long}; Path=/x; Path=/${long}; HttpOnly; SameSite=Lax", "a.b", "/", NOW)
+    jar.keep("city=M\u{fc}nchen", "a.b", "/", NOW)
+    assert jar.header("a.b", "/x") == "a=${long}; city=M\u{fc}nchen"
+    assert jar.header("a.b", "/") == "city=M\u{fc}nchen"
 }

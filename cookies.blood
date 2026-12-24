@@ -3,6 +3,7 @@ namespace blood_tls.cookies
 priv const MONTHS: [str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 priv const MAX_COOKIES: u64 = 200
 priv const MAX_COOKIE: u64 = 4096
+priv const MAX_ATTRIBUTE: u64 = 1024
 
 struct Cookie { name: str, value: str, domain: str, path: str, is_shared: bool, is_secure: bool }
 
@@ -13,7 +14,7 @@ pub fn Jar.new() -> Jar { Jar { cookies: [] } }
 pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64, is_secure: bool = true) {
     let parts = std.text.split(line, ";")
     let (name, value) = halves(parts[0])
-    if name == "" || !parts[0].contains("=") || line.len() > MAX_COOKIE || !is_printable(line) { return }
+    if name == "" || !parts[0].contains("=") || name.len() + value.len() > MAX_COOKIE || !is_sound(line) { return }
     let host = std.text.ascii_lower_str(host)
     let cookie = Cookie { name, value, domain: host.clone(), path: folder(path), is_shared: false, is_secure: false }
     let is_expired = false
@@ -22,6 +23,7 @@ pub fn Jar.keep(mut j: Jar, line: str, host: str, path: str, now: i64, is_secure
     let has_domain = false
     for i in 1..parts.len() {
         let (key, value) = halves(parts[i])
+        if value.len() > MAX_ATTRIBUTE { continue }
         match std.text.ascii_lower_str(key) {
             "domain" => {
                 if value == "" { continue }
@@ -112,11 +114,11 @@ priv fn read_date(text: str) -> Option<i64> {
     blood_tls.x509.seconds(year, month, numbers[0], time[0], time[1], time[2])
 }
 
-priv fn is_printable(text: str) -> bool {
+priv fn is_sound(text: str) -> bool {
     for i in 0..text.len() {
-        if text.byte(i) < 32 || text.byte(i) > 126 { return false }
+        if text.byte(i) < 32 || text.byte(i) == 127 { return false }
     }
-    true
+    !text.contains("\u{fffd}")
 }
 
 pub fn is_same_site(left: str, right: str) -> bool { site(left) == site(right) }

@@ -294,7 +294,7 @@ priv fn jar(mut t: std.Tape) {
         kept.keep(line, "a.b", "/c/d", 0)
     }
     let header = kept.header("a.b", "/c/d")
-    for i in 0..header.len() { assert header.byte(i) >= 32 && header.byte(i) < 127 }
+    for i in 0..header.len() { assert header.byte(i) >= 32 && header.byte(i) != 127 }
     assert kept.header("x.y", "/c/d") == ""
 }
 
