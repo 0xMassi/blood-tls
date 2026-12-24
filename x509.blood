@@ -9,6 +9,8 @@ priv const SERVER_AUTH: [u8; 8] = [0x2b, 6, 1, 5, 5, 7, 3, 1]
 priv const ANSWER_SIGNING: [u8; 8] = [0x2b, 6, 1, 5, 5, 7, 3, 9]
 priv const RESPONDER: [u8; 8] = [0x2b, 6, 1, 5, 5, 7, 0x30, 1]
 priv const AUTHORITY_ACCESS: [u8; 8] = [0x2b, 6, 1, 5, 5, 7, 1, 1]
+priv const EMAIL_ATTRIBUTE: [u8; 11] = [6, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 9, 1]
+priv const EMAIL: u8 = 0x81
 priv const DNS_NAME: u8 = 0x82
 priv const URI: u8 = 0x86
 priv const DIRECTORY_NAME: u8 = 0xa4
@@ -108,21 +110,23 @@ pub fn verify_chain(chain: Vec<Vec<u8>>, trust: Trust, host: str) -> (PublicKey,
         } catch { blood_tls.der.Malformed {} => continue }
     }
     let signatures: u64 = 0
-    let .Some(links) = reach_root(roots, intermediates, trust.now, leaf, leaf, 0, false, mut signatures) else {
+    let .Some(links) = reach_root(roots, intermediates, trust.now, leaf, leaf, [], mut signatures) else {
         fail blood_tls.Failed { why: "certificate is not from a trusted authority" }
     }
     (key, links)
 }
 
-priv fn reach_root(roots: Vec<Certificate>, intermediates: Vec<Certificate>, now: i64, leaf: Certificate, child: Certificate, below: u64, is_named: bool, mut signatures: u64) -> Option<Vec<Link>> {
-    let is_named = is_named || below > 0 && child.extensions.names.is_some()
+priv fn reach_root(roots: Vec<Certificate>, intermediates: Vec<Certificate>, now: i64, leaf: Certificate, child: Certificate, path: Vec<u64>, mut signatures: u64) -> Option<Vec<Link>> {
     for root in roots {
-        if root.has_signed(child, now, below, mut signatures) && root.permits(leaf, is_named) { return .Some([child.link(root)]) }
+        if root.has_signed(child, now, path.len(), mut signatures) && root.permits(leaf, intermediates, path) { return .Some([child.link(root)]) }
     }
-    if below == MAX_INTERMEDIATES { return .None }
-    for issuer in intermediates {
-        if !issuer.has_signed(child, now, below, mut signatures) || !issuer.permits(leaf, is_named) { continue }
-        let .Some(links) = reach_root(roots, intermediates, now, leaf, issuer, below + 1, is_named, mut signatures) else { continue }
+    if path.len() == MAX_INTERMEDIATES { return .None }
+    for i in 0..intermediates.len() {
+        let issuer = intermediates[i]
+        if !issuer.has_signed(child, now, path.len(), mut signatures) || !issuer.permits(leaf, intermediates, path) { continue }
+        let longer = path.clone()
+        longer.push(i)
+        let .Some(links) = reach_root(roots, intermediates, now, leaf, issuer, longer, mut signatures) else { continue }
         links.push(child.link(issuer))
         return .Some(links)
     }
@@ -136,14 +140,22 @@ priv fn Certificate.has_signed(c: Certificate, child: Certificate, now: i64, bel
     child.signed.is_by(child.bytes, c.key.of(c.bytes))
 }
 
-priv fn Certificate.permits(c: Certificate, leaf: Certificate, is_named: bool) -> bool {
+priv fn Certificate.permits(c: Certificate, leaf: Certificate, intermediates: Vec<Certificate>, path: Vec<u64>) -> bool {
     let .Some(limits) = c.extensions.limits else { return true }
-    let .Some(names) = leaf.extensions.names else { return false }
-    if is_named { return false }
-    try { keeps_within(limits, c.bytes, names, leaf.bytes, leaf.subject.len() > 2)? } catch { blood_tls.der.Malformed {} => false }
+    if !leaf.is_within(limits, c.bytes) { return false }
+    for i in path {
+        let below = intermediates[i]
+        let is_self_issued = below.subject.of(below.bytes) == below.issuer.of(below.bytes)
+        if !is_self_issued && !below.is_within(limits, c.bytes) { return false }
+    }
+    true
 }
 
-fn keeps_within(limits: blood_tls.der.Span, src: [u8], names: blood_tls.der.Span, holder: [u8], has_subject: bool) -> bool fails { blood_tls.der.Malformed } {
+priv fn Certificate.is_within(c: Certificate, limits: blood_tls.der.Span, src: [u8]) -> bool {
+    try { keeps_within(limits, src, c.extensions.names, c.bytes, c.subject.of(c.bytes))? } catch { blood_tls.der.Malformed {} => false }
+}
+
+fn keeps_within(limits: blood_tls.der.Span, src: [u8], names: Option<blood_tls.der.Span>, holder: [u8], subject: [u8]) -> bool fails { blood_tls.der.Malformed } {
     let der = blood_tls.der.Der.new(limits)
     if der.is_empty() { fail blood_tls.der.Malformed {} }
     for tag in [PERMITTED, EXCLUDED] {
@@ -154,10 +166,12 @@ fn keeps_within(limits: blood_tls.der.Span, src: [u8], names: blood_tls.der.Span
             let subtree = list.inside(src, blood_tls.der.SEQUENCE)?
             let base = subtree.next(src)?
             subtree.finish()?
-            if base.tag == DIRECTORY_NAME && has_subject { return false }
+            if base.tag == DIRECTORY_NAME && subject.len() > 2 { return false }
+            if base.tag == EMAIL && holds_email(subject) { return false }
             bases.push(base)
         }
-        let rest = blood_tls.der.Der.new(names)
+        let .Some(own) = names else { continue }
+        let rest = blood_tls.der.Der.new(own)
         while !rest.is_empty() {
             let name = rest.next(holder)?
             let is_limited = false
@@ -173,6 +187,13 @@ fn keeps_within(limits: blood_tls.der.Span, src: [u8], names: blood_tls.der.Span
     }
     der.finish()?
     true
+}
+
+priv fn holds_email(subject: [u8]) -> bool {
+    for i in 0..subject.len() {
+        if subject.len() - i >= EMAIL_ATTRIBUTE.len() && subject[i..i + EMAIL_ATTRIBUTE.len()] == EMAIL_ATTRIBUTE { return true }
+    }
+    false
 }
 
 priv fn without_dot(name: [u8]) -> [u8] {

@@ -49,9 +49,10 @@ priv fn general(tag: u8, name: str) -> Vec<u8> {
     blood_tls.der.wrap(blood_tls.der.SEQUENCE, blood_tls.der.wrap(tag, name))
 }
 
-priv fn allows(limits: [u8], names: [u8], has_subject: bool = true) -> bool {
+priv fn allows(limits: [u8], names: [u8], subject: Vec<u8> = blood_tls.der.wrap(blood_tls.der.SEQUENCE, "x")) -> bool {
     let inside = blood_tls.der.Span { from: 0, to: limits.len() }
-    try { keeps_within(inside, limits, blood_tls.der.Span.all(names), names, has_subject)? } catch { blood_tls.der.Malformed {} => false }
+    let own: Option<blood_tls.der.Span> = if names.len() == 0 { .None } else { .Some(blood_tls.der.Span.all(names)) }
+    try { keeps_within(inside, limits, own, names, subject)? } catch { blood_tls.der.Malformed {} => false }
 }
 
 priv fn is_allowed(permitted: Vec<str>, excluded: Vec<str>, name: str) -> bool {
@@ -109,7 +110,14 @@ test "x509 name limits we cannot check are refused" {
     assert !allows(excluded_address, address)
     let directory = blood_tls.der.wrap(PERMITTED, general(DIRECTORY_NAME, "x"))
     assert !allows(directory, site)
-    assert allows(directory, site, false)
+    assert !allows(directory, [])
+    assert allows(directory, site, [0x30, 0])
+    assert !allows(directory, blood_tls.der.wrap(DIRECTORY_NAME, "x"), [0x30, 0])
+    assert allows(good, [])
+    let email = blood_tls.der.wrap(PERMITTED, general(EMAIL, "a.b"))
+    assert allows(email, site)
+    assert !allows(email, blood_tls.der.wrap(EMAIL, "x@a.b"))
+    assert !allows(email, site, blood_tls.der.wrap(blood_tls.der.SEQUENCE, EMAIL_ATTRIBUTE))
     let minimum = blood_tls.der.wrap(DNS_NAME, "a.b")
     minimum.push_bytes(blood_tls.der.wrap(0x80, "1"))
     assert !allows(blood_tls.der.wrap(PERMITTED, blood_tls.der.wrap(blood_tls.der.SEQUENCE, minimum)), site)

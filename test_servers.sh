@@ -25,7 +25,7 @@ make() {
   shift 4
   key "$name" "$kind"
   printf '%b' "$extensions" > "$name.ext"
-  openssl req -new -key "$name.key" -subj "/CN=$name" -out "$name.csr"
+  openssl req -new -key "$name.key" -subj "${subject-/CN=$name}" -out "$name.csr"
   if [ "$issuer" = self ]; then
     openssl x509 -req -in "$name.csr" -key "$name.key" -extfile "$name.ext" -out "$name.pem" "$@" 2>/dev/null
   else
@@ -102,6 +102,13 @@ make alone self P-256 "$site" -days 5
 make from_site p256 P-256 "$site" -days 5
 make too_deep below_short P-256 "$site" -days 5
 make from_old old_middle P-256 "$site" -days 5
+subject=/O=somebody make somebody organised P-256 "$ca" -days 5
+make misnamed fitting P-256 "${ca}subjectAltName=DNS:example.com\n" -days 5
+make named fitting P-256 "${ca}subjectAltName=DNS:localhost\n" -days 5
+subject=/CN=fitting make renewed fitting P-256 "${ca}subjectAltName=DNS:example.com\n" -days 5
+for name in misnamed named renewed; do make "from_$name" $name P-256 "$site" -days 5; done
+subject=/ make from_somebody somebody P-256 "$site" -days 5
+subject=/ make unnamed organised P-256 "$site" -days 5
 for name in constrained below_fitting below_excluding organised; do make "from_$name" $name P-256 "$site" -days 5; done
 
 try "P-256 site" ,200 p256 middle.pem
@@ -179,6 +186,11 @@ try "authority limited to another name" "$untrusted" from_constrained constraine
 try "authority limited to this name, two steps up" ,200 from_below_fitting "below_fitting.pem fitting.pem"
 try "authority kept from this name, two steps up" "$untrusted" from_below_excluding "below_excluding.pem excluding.pem"
 try "authority limited by organisation" "$untrusted" from_organised organised.pem
+try "authority limited by organisation, nameless site" ,200 unnamed organised.pem
+try "authority limited by organisation, two steps up" "$untrusted" from_somebody "somebody.pem organised.pem"
+try "authority with a name outside its limits" "$untrusted" from_misnamed "misnamed.pem fitting.pem"
+try "authority with a name inside its limits" ,200 from_named "named.pem fitting.pem"
+try "renewed authority with a name outside its limits" ,200 from_renewed "renewed.pem fitting.pem"
 
 web=$((port + 100))
 python3 -m http.server --bind 127.0.0.1 "$web" > web.log 2>&1 &
