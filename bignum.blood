@@ -1,6 +1,9 @@
 namespace blood_tls.bignum
 
-pub struct Modulus { limbs: Vec<u64>, inverse: u64 }
+pub struct Modulus { limbs: Vec<u64>, nearly: u64, lifted: Vec<u32> }
+
+const DIGIT: u64 = 27
+const LOW: u64 = 0x7ffffff
 
 pub fn Modulus.new(bytes: [u8]) -> Option<Modulus> {
     let size = (bytes.len() + 7) / 8
@@ -8,13 +11,11 @@ pub fn Modulus.new(bytes: [u8]) -> Option<Modulus> {
     let limbs = limbs(bytes, size)
     if limbs[0] & 1 == 0 || limbs[size - 1] == 0 { return .None }
     if size == 1 && limbs[0] == 1 { return .None }
-    let inverse: u64 = 1
-    let two: u64 = 2
-    for _ in 0..6 {
-        let error = two.wrapping_sub(limbs[0].wrapping_mul(inverse))
-        inverse = inverse.wrapping_mul(error)
-    }
-    .Some(Modulus { limbs, inverse: 0u64.wrapping_sub(inverse) })
+    let divisor = leading(limbs, size, limbs[size - 1].leading_zeros()).wrapping_add(1)
+    let (nearly, _) = try { std.u64.div_rem_wide(std.u64.Wide { hi: ~divisor, lo: ~0u64 }, divisor)? } catch { _ => (0u64, 0u64) }
+    let modulus = Modulus { limbs, nearly, lifted: Vec.new() }
+    modulus.lifted = modulus.lift()
+    .Some(modulus)
 }
 
 pub fn Modulus.size(m: Modulus) -> u64 { m.limbs.len() }
@@ -29,140 +30,214 @@ pub fn Modulus.read(m: Modulus, bytes: [u8]) -> Option<Vec<u64>> {
     if is_less(value, m.limbs) { .Some(value) } else { .None }
 }
 
-pub fn Modulus.enter(m: Modulus, value: [u64]) -> Vec<u64> {
-    let size = m.size()
-    let rest = zeros(2 * size)
-    for i in 0..size { rest[size + i] = value[i] }
-    let shift = m.limbs[size - 1].leading_zeros()
-    let divisor = (m.limbs[size - 1] << shift).wrapping_add(1u64 << shift)
-    let (nearly, _) = try { std.u64.div_rem_wide(std.u64.Wide { hi: ~divisor, lo: ~0u64 }, divisor)? } catch { _ => (0u64, 0u64) }
-    let at = size
-    while at > 0 {
-        at -= 1
-        while rest[size + at] > 0 || !is_less(rest[at..size + at], m.limbs) {
-            let low = rest[size + at - 1]
-            let high = rest[size + at] << shift | low >> 1 >> (63 - shift)
-            let part = std.u64.mul_wide(high, nearly)
-            let (_, carry) = std.u64.add_carry(part.lo, low << shift, 0)
-            rest[size + at] -= take_row(mut rest[at..size + at], std.num.max(high + part.hi + carry, 1), m.limbs)
-        }
-    }
-    rest.truncate(size)
-    rest
-}
-
-priv fn take_row(mut from: [u64], by: u64, row: [u64]) -> u64 {
-    let over: u64 = 0
-    let at: u64 = 0
-    while at + 4 <= row.len() {
-        let (block, old) = (row[at..at + 4], from[at..at + 4])
-        let (lows, highs): ([u64; 4], [u64; 5]) = ([0; 4], [over; 5])
-        for i in 0..4 {
-            let part = std.u64.mul_wide(by, block[i])
-            lows[i] = part.lo
-            highs[i + 1] = part.hi
-        }
-        let left: [u64; 4] = [old[0], old[1], old[2], old[3]]
-        let (first, second) = (0u64, 0u64)
-        for i in 0..4 {
-            let (low, next) = std.u64.sub_borrow(left[i], lows[i], first)
-            left[i] = low
-            first = next
-        }
-        for i in 0..4 {
-            let (low, next) = std.u64.sub_borrow(left[i], highs[i], second)
-            left[i] = low
-            second = next
-        }
-        for i in 0..4 { from[at + i] = left[i] }
-        over = highs[4] + first + second
-        at += 4
-    }
-    while at < row.len() {
-        let part = std.u64.mul_wide(by, row[at])
-        let (low, first) = std.u64.sub_borrow(from[at], part.lo, 0)
-        let (left, second) = std.u64.sub_borrow(low, over, 0)
-        from[at] = left
-        over = part.hi + first + second
-        at += 1
-    }
-    over
-}
-
-pub fn Modulus.multiply(m: Modulus, left: [u64], right: [u64]) -> Vec<u64> {
-    let size = m.size()
+pub fn Modulus.power(m: Modulus, base: [u64], exponent: u64, times: [u64]) -> Vec<u64> {
+    let size = m.digits()
     let wide = zeros(2 * size)
-    for i in 0..size { 
-        let over = add_row(mut wide[i..i + size], left[i], right)
-        wide[size + i] = over
+    let first = m.enter(to_digits(base, size), mut wide)
+    let out = first.clone()
+    let bit = 63 - exponent.leading_zeros()
+    while bit > 0 {
+        bit -= 1
+        m.square(mut out, mut wide)
+        if (exponent >> bit) & 1 == 1 { m.multiply(mut out, first, mut wide) }
     }
-    let top: u64 = 0
+    m.multiply(mut out, to_digits(times, size), mut wide)
+    let last = zeros(DIGIT * size / 64 + 2)
     for i in 0..size {
-        let factor = wide[i].wrapping_mul(m.inverse)
-        let over = add_row(mut wide[i..i + size], factor, m.limbs)
-        let (sum, carry) = std.u64.add_carry(wide[size + i], over, top)
-        wide[size + i] = sum
-        top = carry
+        let (at, shift) = (DIGIT * i / 64, DIGIT * i % 64)
+        last[at] |= out[3 + i].to_u64() << shift
+        last[at + 1] |= out[3 + i].to_u64() >> 1 >> (63 - shift)
     }
-    let out = wide[size..2 * size].to_vec()
-    if top > 0 || !is_less(out, m.limbs) { let _ = take_row(mut out, 1, m.limbs) }
+    m.remainder(mut last)
+    last
+}
+
+@overflow(wrap)
+priv fn Modulus.enter(m: Modulus, value: [u32], mut wide: [u64]) -> Vec<u32> {
+    let size = wide.len() / 2
+    let below = m.shifted([1], DIGIT * (size - 1))
+    let (unit, near) = (to_digits(m.shifted(below, DIGIT), size), to_digits(below, size))
+    for i in 0..size { wide[size + i] = value[3 + i].to_u64() }
+    let at = 2 * size
+    while at > size {
+        at -= 4
+        let factors = crown(mut wide[at - 2..at + 4])
+        add_rows(mut wide[at - 8..at], factors, unit[size - 8..size + 3])
+        add_rows(mut wide[at - size..at - 8], factors, unit)
+    }
+    let last = crown(mut wide[size - 6..size])
+    for i in 0..3 { wide[size - 4 + i] = last[i].to_u64() }
+    add_rows(mut wide[0..size], [last[3], 0, 0, 0], near)
+    let out: Vec<u32> = Vec.filled(size + 7, 0)
+    settle(wide[0..size], mut out)
     out
 }
 
 @overflow(wrap)
-priv fn add_row(mut sum: [u64], by: u64, row: [u64]) -> u64 {
-    let over: u64 = 0
-    let at: u64 = 0
-    while at + 8 <= row.len() {
-        let block = row[at..at + 8]
-        let previous = sum[at..at + 8]
-        let old: [u64; 8] = [0; 8]
-        let lows: [u64; 8] = [0; 8]
-        let highs: [u64; 9] = [over; 9]
-        for i in 0..8 {
-            let part = std.u64.mul_wide(by, block[i])
-            lows[i] = part.lo
-            highs[i + 1] = part.hi
-            old[i] = previous[i]
-        }
-        let (first, second) = (0u64, 0u64)
-        for i in 0..8 {
-            let (low, next) = std.u64.add_carry(lows[i], highs[i], first)
-            lows[i] = low
-            first = next
-        }
-        for i in 0..8 {
-            let (low, next) = std.u64.add_carry(lows[i], old[i], second)
-            lows[i] = low
-            second = next
-        }
-        store(lows, mut sum[at..at + 8])
-        over = highs[8] + first + second
-        at += 8
+priv fn crown(mut wide: [u64]) -> [u32; 4] {
+    let (out, sum): ([u32; 4], u64) = ([0; 4], 0)
+    for i in 0..6 {
+        sum += wide[i]
+        wide[i] = if i < 2 { sum & LOW } else { 0 }
+        if i >= 2 { out[i - 2] = (if i < 5 { sum & LOW } else { sum }).to_u32() }
+        sum >>= DIGIT
     }
-    while at < row.len() {
-        let part = std.u64.mul_wide(by, row[at])
-        let (low, first) = std.u64.add_carry(part.lo, over, 0)
-        let (total, second) = std.u64.add_carry(low, sum[at], 0)
-        sum[at] = total
+    out
+}
+
+priv fn Modulus.shifted(m: Modulus, value: [u64], by: u64) -> Vec<u64> {
+    let (words, shift) = (by / 64, by % 64)
+    let out = zeros(words + m.size() + 2)
+    for i in 0..value.len() {
+        out[words + i] |= value[i] << shift
+        out[words + i + 1] = value[i] >> 1 >> (63 - shift)
+    }
+    m.remainder(mut out)
+    out
+}
+
+priv fn Modulus.digits(m: Modulus) -> u64 { (m.bits() + 110 + 4 * DIGIT - 1) / (4 * DIGIT) * 4 }
+
+@overflow(wrap)
+priv fn Modulus.lift(m: Modulus) -> Vec<u32> {
+    let size = m.digits()
+    let row = to_digits(m.limbs, size)
+    let inverse: u64 = 1
+    for _ in 0..5 { inverse *= 2 + inverse * row[3].to_u64() }
+    let (factors, sum): ([u32; 4], u64) = ([0; 4], 1)
+    for i in 0..4 {
+        for j in 0..i { sum += factors[j].to_u64() * row[3 + i - j].to_u64() }
+        factors[i] = (sum * inverse & LOW).to_u32()
+        sum = (sum + factors[i].to_u64() * row[3].to_u64()) >> DIGIT
+    }
+    let wide = zeros(size + 4)
+    wide[0] = 1
+    add_rows(mut wide, factors, row)
+    let _ = carry(mut wide[0..5])
+    settle(wide[4..size + 4], mut row)
+    row
+}
+
+priv fn Modulus.remainder(m: Modulus, mut rest: Vec<u64>) {
+    let size = m.size()
+    let shift = m.limbs[size - 1].leading_zeros()
+    let at = rest.len() - size
+    while at > 0 {
+        at -= 1
+        while rest[size + at] > 0 || !is_less(rest[at..size + at], m.limbs) {
+            let high = leading(rest, size + at + 1, shift)
+            let part = std.u64.mul_wide(high, m.nearly)
+            let (_, carry) = std.u64.add_carry(part.lo, leading(rest, size + at, shift), 0)
+            rest[size + at] -= take_row(mut rest[at..size + at], std.num.max(high + part.hi + carry, 1), m.limbs)
+        }
+    }
+    rest.truncate(size)
+}
+
+priv fn leading(limbs: [u64], size: u64, shift: u64) -> u64 {
+    limbs[size - 1] << shift | (if size > 1 { limbs[size - 2] } else { 0 }) >> 1 >> (63 - shift)
+}
+
+priv fn take_row(mut from: [u64], by: u64, row: [u64]) -> u64 {
+    let over: u64 = 0
+    for i in 0..row.len() {
+        let part = std.u64.mul_wide(by, row[i])
+        let (low, first) = std.u64.sub_borrow(from[i], part.lo, 0)
+        let (left, second) = std.u64.sub_borrow(low, over, 0)
+        from[i] = left
         over = part.hi + first + second
-        at += 1
     }
     over
 }
 
-@inline(always)
-priv fn store(from: [u64; 8], mut to: [u64]) {
-    for i in 0..8 { to[i] = from[i] }
+@inline(never)
+@overflow(wrap)
+priv fn Modulus.square(m: Modulus, mut value: [u32], mut wide: [u64]) {
+    let size = wide.len() / 2
+    wide.fill(0)
+    let at: u64 = 0
+    while at < size {
+        let (a, b, c, d) = (value[at + 3], value[at + 4], value[at + 5], value[at + 6])
+        let own: [u64; 7] = [0; 7]
+        let block: [u64; 4] = [a.to_u64(), b.to_u64(), c.to_u64(), d.to_u64()]
+        for i in 0..4 {
+            for j in 0..4 { own[i + j] += block[i] * block[j] }
+        }
+        for i in 0..4 { wide[2 * at + i] += own[i] }
+        for i in 4..7 { wide[2 * at + i] -= own[i] }
+        let factors = carry(mut wide[at..at + 5])
+        add_rows(mut wide[at + 4..2 * at + 4], factors, m.lifted)
+        add_both(mut wide[2 * at + 4..size + at + 4], [2 * a, 2 * b, 2 * c, 2 * d], value[at + 4..size + 7], factors, m.lifted[at..size + 3])
+        at += 4
+    }
+    settle(wide[size..2 * size], mut value)
 }
 
-pub fn Modulus.power(m: Modulus, base: [u64], exponent: u64) -> Vec<u64> {
-    let out = base.to_vec()
-    let bit = 63 - exponent.leading_zeros()
-    while bit > 0 {
-        bit -= 1
-        out = m.multiply(out, out)
-        if (exponent >> bit) & 1 == 1 { out = m.multiply(out, base) }
+priv fn Modulus.multiply(m: Modulus, mut left: [u32], right: [u32], mut wide: [u64]) {
+    let size = wide.len() / 2
+    wide.fill(0)
+    let at: u64 = 0
+    while at < size {
+        add_rows(mut wide[at..at + size + 4], [left[at + 3], left[at + 4], left[at + 5], left[at + 6]], right)
+        let factors = carry(mut wide[at..at + 5])
+        add_rows(mut wide[at + 4..at + size + 4], factors, m.lifted)
+        at += 4
+    }
+    settle(wide[size..2 * size], mut left)
+}
+
+@overflow(wrap)
+priv fn carry(mut wide: [u64]) -> [u32; 4] {
+    let (out, sum): ([u32; 4], u64) = ([0; 4], 0)
+    for i in 0..4 {
+        sum += wide[i]
+        out[i] = (sum & LOW).to_u32()
+        sum >>= DIGIT
+    }
+    wide[4] += sum
+    out
+}
+
+@overflow(wrap)
+priv fn settle(wide: [u64], mut out: [u32]) {
+    let sum: u64 = 0
+    for i in 0..wide.len() {
+        sum += wide[i]
+        out[3 + i] = (sum & LOW).to_u32()
+        sum >>= DIGIT
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn add_rows(mut sum: [u64], by: [u32; 4], row: [u32]) {
+    let size = sum.len()
+    let (a, b, c, d) = (row[3..3 + size], row[2..2 + size], row[1..1 + size], row[0..size])
+    let (e, f, g, h) = (by[0], by[1], by[2], by[3])
+    for i in 0..size {
+        sum[i] += e.to_u64() * a[i].to_u64() + f.to_u64() * b[i].to_u64() + g.to_u64() * c[i].to_u64() + h.to_u64() * d[i].to_u64()
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn add_both(mut sum: [u64], by: [u32; 4], row: [u32], and: [u32; 4], other: [u32]) {
+    let size = sum.len()
+    let (a, b, c, d) = (row[3..3 + size], row[2..2 + size], row[1..1 + size], row[0..size])
+    let (p, q, r, s) = (other[3..3 + size], other[2..2 + size], other[1..1 + size], other[0..size])
+    let (e, f, g, h) = (by[0], by[1], by[2], by[3])
+    let (t, u, v, w) = (and[0], and[1], and[2], and[3])
+    for i in 0..size {
+        sum[i] += e.to_u64() * a[i].to_u64() + f.to_u64() * b[i].to_u64() + g.to_u64() * c[i].to_u64() + h.to_u64() * d[i].to_u64() + t.to_u64() * p[i].to_u64() + u.to_u64() * q[i].to_u64() + v.to_u64() * r[i].to_u64() + w.to_u64() * s[i].to_u64()
+    }
+}
+
+priv fn to_digits(limbs: [u64], size: u64) -> Vec<u32> {
+    let out: Vec<u32> = Vec.filled(size + 7, 0)
+    for i in 0..(64 * limbs.len() + DIGIT - 1) / DIGIT {
+        let (at, shift) = (DIGIT * i / 64, DIGIT * i % 64)
+        let next = if at + 1 < limbs.len() { limbs[at + 1] } else { 0 }
+        out[3 + i] = ((limbs[at] >> shift | next << 1 << (63 - shift)) & LOW).to_u32()
     }
     out
 }
@@ -170,8 +245,9 @@ pub fn Modulus.power(m: Modulus, base: [u64], exponent: u64) -> Vec<u64> {
 pub fn zeros(size: u64) -> Vec<u64> { Vec.filled(size, 0) }
 
 pub fn limbs(bytes: [u8], size: u64) -> Vec<u64> {
-    let out = zeros(size)
-    for i in 0..bytes.len() { out[i / 8] |= bytes[bytes.len() - 1 - i].to_u64() << (i % 8 * 8) }
+    let (out, whole) = (zeros(size), bytes.len() / 8)
+    for i in 0..whole { out[i] = std.bytes.load_u64_be(bytes, bytes.len() - 8 * i - 8) }
+    for i in 8 * whole..bytes.len() { out[whole] |= bytes[bytes.len() - 1 - i].to_u64() << (i % 8 * 8) }
     out
 }
 

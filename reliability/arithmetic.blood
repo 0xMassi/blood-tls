@@ -119,8 +119,8 @@ priv fn modulus(words: Vec<str>) -> str {
     let .Some(by) = blood_tls.bignum.Modulus.new(bytes(words[1])) else { return "none" }
     let .Some(left) = by.read(bytes(words[2])) else { return "none" }
     let .Some(right) = by.read(bytes(words[3])) else { return "none" }
-    let power = by.power(by.enter(left), blood_tls.bignum.limbs(bytes(words[4]), 1)[0])
-    blood_tls.hex(blood_tls.bignum.to_bytes(by.multiply(power, right), bytes(words[1]).len()))
+    let out = by.power(left, blood_tls.bignum.limbs(bytes(words[4]), 1)[0], right)
+    blood_tls.hex(blood_tls.bignum.to_bytes(out, bytes(words[1]).len()))
 }
 
 priv fn sum<F: blood_tls.field.Field + blood_tls.curve.Curve + Copy, S: blood_tls.field.Field + Copy>(words: Vec<str>) -> str {

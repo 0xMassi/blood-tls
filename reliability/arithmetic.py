@@ -143,7 +143,7 @@ def field(r):
 
 
 def modulus(r):
-    bits = r.choice([64 * r.randint(1, 40), r.randint(3, 2600), 64 * r.randint(1, 40) + 1, r.choice([2047, 2048, 2049, 3072, 4096])])
+    bits = r.choice([64 * r.randint(1, 40), r.randint(3, 2600), 64 * r.randint(1, 40) + 1, r.choice([2047, 2048, 2049, 3072, 4096, 8192])])
     words = (bits + 63) // 64
     n = pattern(r, words) >> (64 * words - bits) | 1 << (bits - 1) | 1
     if bits > 64 and r.random() < 0.4:
