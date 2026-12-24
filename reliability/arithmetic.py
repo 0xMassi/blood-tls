@@ -245,11 +245,11 @@ def ecdsa(r):
     return ["ecdsa", curve.name, curve.encoded(key), name, text.hex() or "-", signature.hex(), "yes" if isright else "no"]
 
 
-def x25519(r):
-    p = 2**255 - 19
-    secret = r.randbytes(32)
-    low = [0, 1, p - 1, p, p + 1, 325606250916557431795983626356110631294008115727848805560023387167927233504, 39382357235489614581723060781553021112529911719440698176882885853963445705823]
-    u = r.choice([r.getrandbits(256), pattern(r, 4), r.choice(low), r.choice(low) + 2**255 if r.random() < 0.5 else 9, 2**255 - r.randint(1, 30)]) % 2**256
+PRIME = 2**255 - 19
+
+
+def ladder(secret, u):
+    p = PRIME
     k = int.from_bytes(secret, "little") & ~7 & (2**254 - 1) | 2**254
     x1 = u % 2**255 % p
     x2, z2, x3, z3, swap = 1, 0, x1, 1, 0
@@ -265,8 +265,32 @@ def x25519(r):
         x2, z2 = aa * bb % p, e * (aa + 121665 * e) % p
     if swap:
         x2, z2 = x3, z3
-    out = x2 * pow(z2, p - 2, p) % p
+    return x2 * pow(z2, p - 2, p) % p
+
+
+def secret25519(r):
+    return pattern(r, 4).to_bytes(32, "little") if r.random() < 0.5 else r.randbytes(32)
+
+
+def x25519(r):
+    p = PRIME
+    secret = secret25519(r)
+    low = [0, 1, p - 1, p, p + 1, 325606250916557431795983626356110631294008115727848805560023387167927233504, 39382357235489614581723060781553021112529911719440698176882885853963445705823]
+    u = r.choice([r.getrandbits(256), pattern(r, 4), r.choice(low), r.choice(low) + 2**255 if r.random() < 0.5 else 9, 2**255 - r.randint(1, 30)]) % 2**256
+    out = ladder(secret, u)
     return ["x25519", secret.hex(), u.to_bytes(32, "little").hex(), out.to_bytes(32, "little").hex() if out else "none"]
+
+
+def keys25519(r):
+    secrets = [secret25519(r), secret25519(r)]
+    return ["keys25519", *(one.hex() for one in secrets), "".join(ladder(one, 9).to_bytes(32, "little").hex() for one in secrets)]
+
+
+def field25519(r):
+    a, b = (min(max(r.randrange(3) * PRIME + r.randint(-40, 40), 0), 2**256 - 1) if r.random() < 0.4 else pattern(r, 4) for _ in range(2))
+    name, found = r.choice([
+        ("multiply", a * b), ("square", a * a), ("add", a + b), ("subtract", a - b), ("scaled", 121665 * a + b), ("canonical", a), ("invert", pow(a, PRIME - 2, PRIME))])
+    return ["field25519", name, *(one.to_bytes(32, "little").hex() for one in (a, b, found % PRIME))]
 
 
 Q = 3329
@@ -473,7 +497,7 @@ def rsa(r):
     yield ["rsa", "pss", hexed(odd[0], (odd[0].bit_length() + 7) // 8), hexed(odd[1], 4), "sha256", "-", hexed(5, size), "none"]
 
 
-KINDS = [(field, 3000), (modulus, 600), (public, 20), (shared, 30), (total, 60), (ecdsa, 15), (x25519, 15), (mlkem, 2), (rsa, 1)]
+KINDS = [(field, 3000), (modulus, 600), (public, 20), (shared, 30), (total, 60), (ecdsa, 15), (x25519, 15), (keys25519, 10), (field25519, 1500), (mlkem, 2), (rsa, 1)]
 
 
 def judge(runner, path, lines):

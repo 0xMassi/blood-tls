@@ -55,6 +55,13 @@ priv fn run(words: Vec<str>) -> str {
             let .Some(key) = blood_tls.x25519.shared_secret(bytes(words[1]), bytes(words[2])) else { return "none" }
             blood_tls.hex(key)
         }
+        "keys25519" => {
+            let (first, second) = (bytes(words[1]), bytes(words[2]))
+            let both = blood_tls.x25519.public_keys(first, second)
+            if blood_tls.x25519.public_key(first) != both[0] || blood_tls.x25519.public_key(second) != both[1] { return "one key differs from two" }
+            "${blood_tls.hex(both[0])}${blood_tls.hex(both[1])}"
+        }
+        "field25519" => field25519(words[1], limbs(words[2]), limbs(words[3]))
         "mlkem" => {
             let secret = blood_tls.mlkem.Secret.new(bytes(words[1]), bytes(words[2]))
             if words[3] == "public" { return blood_tls.hex(secret.public) }
@@ -83,6 +90,28 @@ priv fn field<F: blood_tls.field.Field + Copy>(words: Vec<str>) -> str {
     }
     let out: Vec<u8> = Vec.filled(8 * blood_tls.field.Field.size<F>(), 0)
     blood_tls.field.write(found, mut out)
+    blood_tls.hex(out)
+}
+
+priv fn limbs(word: str) -> [u64; 4] {
+    let (from, out): (Vec<u8>, [u64; 4]) = (bytes(word), [0; 4])
+    for i in 0..4 { out[i] = std.bytes.load_u64_le(from, 8 * i) }
+    out
+}
+
+priv fn field25519(name: str, left: [u64; 4], right: [u64; 4]) -> str {
+    let settled = blood_tls.field25519.multiply(right, [1, 0, 0, 0])
+    let found = blood_tls.field25519.canonical(match name {
+        "multiply" => blood_tls.field25519.multiply(left, right)
+        "square" => blood_tls.field25519.square(left)
+        "add" => blood_tls.field25519.add(left, settled)
+        "subtract" => blood_tls.field25519.subtract(left, settled)
+        "scaled" => blood_tls.field25519.add_small(left, settled)
+        "canonical" => left
+        _ => blood_tls.field25519.invert(left)
+    })
+    let out: [u8; 32] = [0; 32]
+    for i in 0..4 { std.bytes.store_u64_le_slice(mut out, 8 * i, found[i]) }
     blood_tls.hex(out)
 }
 
