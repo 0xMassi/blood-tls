@@ -1,0 +1,14 @@
+[package]
+name = "rivals"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+aws = ["dep:aws-lc-rs", "rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
+ring = ["dep:ring", "rustls/ring"]
+
+[dependencies]
+aws-lc-rs = { version = "=1.20.0", optional = true }
+ring = { version = "=0.17.14", optional = true }
+rustls = { version = "=0.23.49", default-features = false, features = ["std", "tls12", "logging"] }
