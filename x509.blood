@@ -95,15 +95,17 @@ pub fn verify_chain(chain: Vec<Vec<u8>>, trust: Trust, host: str) -> (PublicKey,
         fail blood_tls.Failed { why: "certificate has an unsupported key" }
     }
 
-    let roots: Vec<Certificate> = Vec.new()
-    for root in trust.roots {
-        let parsed = try { parse(root)? } catch { blood_tls.der.Malformed {} => continue }
-        roots.push(parsed)
-    }
     let intermediates: Vec<Certificate> = Vec.new()
     for i in 1..chain.len() {
         let parsed = try { parse(chain[i])? } catch { blood_tls.der.Malformed {} => continue }
         intermediates.push(parsed)
+    }
+    let roots: Vec<Certificate> = Vec.new()
+    for root in trust.roots {
+        try {
+            let name = read_subject(root)?.of(root)
+            if leaf.issuer.of(leaf.bytes) == name || intermediates.any(|c| c.issuer.of(c.bytes) == name) { roots.push(parse(root)?) }
+        } catch { blood_tls.der.Malformed {} => continue }
     }
     let signatures: u64 = 0
     let .Some(links) = reach_root(roots, intermediates, trust.now, leaf, leaf, 0, false, mut signatures) else {
@@ -231,6 +233,14 @@ priv fn Certificate.can_issue(c: Certificate, now: i64, below: u64) -> bool {
     }
     c.extensions.is_ca && c.extensions.can_sign_certificates && c.extensions.can_serve
         && !c.extensions.has_unsupported && is_deep_enough && c.is_current(now)
+}
+
+priv fn read_subject(src: [u8]) -> blood_tls.der.Span fails { blood_tls.der.Malformed } {
+    let outer = blood_tls.der.Der.new(blood_tls.der.Span.all(src))
+    let certificate = outer.inside(src, blood_tls.der.SEQUENCE)?
+    let body = certificate.inside(src, blood_tls.der.SEQUENCE)?
+    for _ in 0..5 { let _ = body.next(src)? }
+    body.whole(src, blood_tls.der.SEQUENCE)?
 }
 
 pub fn parse(src: [u8]) -> Certificate fails { blood_tls.der.Malformed } {

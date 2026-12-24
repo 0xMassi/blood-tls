@@ -164,6 +164,15 @@ test "tls server proves it owns its certificate" {
         assert !is_accepted(certificates[0..length], good, 7, "example.com", trust)
     }
     assert !is_accepted(certificates, good, 7, "example.com", blood_tls.x509.Trust { roots: [], now: trust.now })
+    let root = trust.roots[0].clone()
+    let key = try { blood_tls.x509.parse(root)?.key } catch { blood_tls.der.Malformed {} => blood_tls.der.Span.all([]) }
+    let namesake = root.clone()
+    namesake[key.to - 1] ^= 1
+    let broken = root[0..root.len() - 1].to_vec()
+    let others: Vec<Vec<u8>> = [[], broken, blood_tls.testing.unhex(LEAF), namesake]
+    assert !is_accepted(certificates, good, 7, "example.com", blood_tls.x509.Trust { roots: others.clone(), now: trust.now })
+    others.push(root)
+    assert is_accepted(certificates, good, 7, "example.com", blood_tls.x509.Trust { roots: others, now: trust.now })
     assert !is_accepted(certificates, good, 7, "example.com", blood_tls.x509.Trust { roots: trust.roots.clone(), now: 0 })
 }
 
