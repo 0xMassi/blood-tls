@@ -1,0 +1,45 @@
+namespace blood_tls.x509
+
+priv const LABELS: [str; 3] = ["a", "b", "ab"]
+
+priv fn some_name(mut t: std.Tape, most: u64) -> str {
+    let out = LABELS[t.pick(3)]
+    for _ in 0..t.pick(most) { out = "${LABELS[t.pick(3)]}.${out}" }
+    out
+}
+
+priv fn reaches(base: str, name: str) -> bool { base == "" || ".${name}".ends_with(if base.starts_with(".") { base } else { ".${base}" }) && ".${name}" != base }
+
+priv fn some_bases(mut t: std.Tape) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for _ in 0..t.pick(3) { out.push(if t.pick(20) == 0 { "" } else { "${["", "."][t.pick(2)]}${some_name(mut t, 3)}" }) }
+    out
+}
+
+test "limits agree with a second reading of the rule natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let permitted = some_bases(mut t)
+    let excluded = some_bases(mut t)
+    if permitted.is_empty() && excluded.is_empty() { return }
+    let limits: Vec<u8> = Vec.new()
+    for (tag, bases) in [(PERMITTED, permitted.clone()), (EXCLUDED, excluded.clone())] {
+        let list: Vec<u8> = Vec.new()
+        for base in bases { list.push_bytes(general(DNS_NAME, if t.pick(4) == 0 && base != "" { "${base}." } else { base })) }
+        if list.len() > 0 { limits.push_bytes(blood_tls.der.wrap(tag, list)) }
+    }
+    let names: Vec<u8> = Vec.new()
+    let is_right = true
+    for _ in 0..1 + t.pick(3) {
+        let is_wild = t.pick(3) == 0
+        let rest = some_name(mut t, 3)
+        let name = if is_wild { "*.${rest}" } else { rest }
+        names.push_bytes(blood_tls.der.wrap(DNS_NAME, if t.pick(4) == 0 { "${name}." } else { name }))
+        if permitted.len() > 0 && !permitted.any({ base => reaches(base, name) }) { is_right = false }
+        for label in LABELS {
+            let one = if is_wild { "${label}.${rest}" } else { rest }
+            if excluded.any({ base => reaches(base, one) }) { is_right = false }
+        }
+    }
+    assert allows(limits, names) == is_right
+    let _ = allows(blood_tls.fuzz.damage(mut t, limits), blood_tls.fuzz.damage(mut t, names))
+}

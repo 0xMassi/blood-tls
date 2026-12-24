@@ -21,6 +21,13 @@ BREAKS = [
     ("packed", "brotli.blood", "        if length > limit - out.len() { fail blood_tls.Failed { why: \"unpacked data too long\" } }\n", ""),
     ("addresses", "http.blood", "        if byte > 32 && byte < 127 {", "        if byte > 32 {"),
     ("jar", "cookies.blood", " || !is_printable(line)", ""),
+    ("limits below", "x509.blood", " && (start == 0 || name[start - 1] == 46 || base.len() > 0 && base[0] == 46)", ""),
+    ("limits wildcard", "x509.blood", "    if is_any_match && name.len() > 2", "    if false && name.len() > 2"),
+    ("limits first name", "x509.blood", "            if is_limited && is_inside == (tag == EXCLUDED) { return false }", "            if is_limited { return is_inside != (tag == EXCLUDED) }"),
+    ("logs", "transparency.blood", "    key.verify(.Sha256, p.message, p.signature)", "    p.signature.len() > 60"),
+    ("logs twice", "transparency.blood", "|| proof.is_embedded && logs.contains(proof.log) { continue }", "{ continue }"),
+    ("state", "trip.blood", "    if std.crypto.sha256(inside).to_vec() != digest {", "    if false {"),
+    ("nothing", "reader.blood", "pub struct Reader", "pub struct Reader"),
 ]
 
 SERVED = [
@@ -88,6 +95,8 @@ def main():
                 ["blood", "test", "-k", "natively", "--seeds", f"0:{count}", "--release"], cwd=package, capture_output=True, text=True)
             report = done.stdout + done.stderr
             found = re.search(r"\n  fail (.*)", report)
+            if name == "nothing":
+                return "fuzz nothing", "NOT CLEAN: " + report[-300:] if found or done.returncode else "caught: nothing, as it should"
             if not found:
                 return f"fuzz {name}", "NOT CAUGHT" if done.returncode == 0 else f"DID NOT RUN: {report[-400:]}"
             return f"fuzz {name}", "caught: " + found[1][:180]

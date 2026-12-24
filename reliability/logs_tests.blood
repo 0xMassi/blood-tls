@@ -1,0 +1,49 @@
+namespace blood_tls.transparency
+
+priv fn holds(bytes: [u8], proofs: Vec<Vec<u8>>) -> bool {
+    let text = blood_tls.hex(bytes)
+    proofs.all({ proof => text.contains(blood_tls.hex(proof[0..9])) && text.contains(blood_tls.hex(proof[33..proof.len()])) })
+}
+
+priv fn body_of(leaf: [u8]) -> Vec<u8> {
+    try {
+        let (_, body) = split(leaf)?
+        body
+    } catch { _ => [] }
+}
+
+test "logs accept only what they signed natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let leaf = blood_tls.testing.unhex(SHORT)
+    let bad = blood_tls.fuzz.damage(mut t, leaf)
+    if t.pick(2) == 0 {
+        let proofs = try { proofs_of(leaf)? } catch { _ => [] }
+        assert proofs.len() == 2
+        let is_accepted = accepts(bad, SHORT_ISSUER, 90, blood_tls.fuzz.damage(mut t, t.bytes(60)), NOW, sample())
+        if bad == leaf { assert is_accepted }
+        if is_accepted { assert body_of(bad) == body_of(leaf) && holds(bad, proofs) }
+        return
+    }
+    let known = sample()
+    for i in 0..2 { known.ids[8 * i] ^= 1 }
+    let sent = blood_tls.testing.unhex(SENT)
+    let worse = blood_tls.fuzz.damage(mut t, sent)
+    let is_leaf_whole = t.pick(2) == 0
+    let given = if is_leaf_whole { leaf.clone() } else { bad }
+    let is_accepted = accepts(given, SHORT_ISSUER, 397, worse, NOW, known)
+    if given == leaf && worse == sent { assert is_accepted }
+    if is_accepted { assert given == leaf && holds(worse, [sent[4..121].to_vec(), sent[123..240].to_vec()]) }
+}
+
+test "logs count each one once natively" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let leaf = blood_tls.testing.unhex(SHORT)
+    let proofs = try { proofs_of(leaf)? } catch { _ => [] }
+    let picks = Vec.filled(1 + t.pick(5), 0u64)
+    for i in 0..picks.len() { picks[i] = t.pick(2) }
+    let list: Vec<Vec<u8>> = Vec.new()
+    for which in picks { list.push(proofs[which].clone()) }
+    let listed = try { with_proofs(leaf, list)? } catch { _ => [] }
+    assert accepts(listed, SHORT_ISSUER, 90, [], NOW, sample()) == (picks.contains(0) && picks.contains(1))
+    assert !accepts(listed, SHORT_ISSUER, 181, [], NOW, sample())
+}
