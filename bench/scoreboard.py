@@ -8,11 +8,12 @@ CACHE = pathlib.Path.home() / ".cache/blood-tls/rivals"
 RESULTS = HERE / "scoreboard"
 OPENSSL = pathlib.Path(os.environ.get("OPENSSL3", "/opt/homebrew/opt/openssl@3"))
 BORING_TAG, BORING_COMMIT = "0.20261208.0", "c7106ddc0d6b65b3bfbc82513f521ab7f53dbe94"
-PORT = int(os.environ.get("FIRST_PORT", 24000))
+PORT = int(os.environ.get("FIRST_PORT", 14200))
 LARGE = 32 << 20
 SUITES = ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"]
 SECTIONS = ["handshake", "first", "bulk", "primitives", "weight"]
 EXTRA = ["proof", "show", "save"]
+BLOOD_BUILD = ["blood", "build", "--lto", "thin"]
 RIVAL_NAMES = ["rust-aws", "rust-ring", "go", "openssl", "boringssl"]
 KINDS = ["p256", "rsa", "p384"]
 PLAIN, ONLY_X25519 = 3, 4
@@ -22,17 +23,22 @@ FIELDS = ["section", "row", "unit", "client", "runs", "median", "low", "high", "
 RISING = ("MB/s", "1/s")
 TICK = 125 / 3
 ABOUT = {
-    "rust-aws": "rustls 0.23.49 with aws-lc-rs 1.20.0, cargo release",
-    "rust-ring": "rustls 0.23.49 with ring 0.17.14, cargo release",
-    "openssl": "clang -O2, linked to Homebrew's shared libraries",
-    "boringssl": f"BoringSSL {BORING_TAG}, cmake Release, static, client by clang++ -O2 with -dead_strip",
+    "rust-aws": "rustls 0.23.49 with aws-lc-rs 1.20.0, cargo release, lto fat, codegen-units 1",
+    "rust-ring": "rustls 0.23.49 with ring 0.17.14, cargo release, lto fat, codegen-units 1",
+    "openssl": "clang -O2, linked to Homebrew's shared libraries, so no lto across them",
+    "boringssl": f"BoringSSL {BORING_TAG}, cmake Release with -flto=thin, static, client by clang++ -O2 -flto=thin -dead_strip",
 }
+HYBRID = "key exchange X25519MLKEM768 for every client, as the server reports it"
+WORK = """  The same work for all: three signatures (the site's certificate, the middle one, the handshake), the name, the dates, and authorities read once before the clock starts.
+  The server reports the key exchange of every handshake, and the run stops if one client differs. ring has no ML-KEM, so it is only in the last row.
+  Not the same: Blood sends Chrome's hello, 1908 bytes against 1449 to 1494. openssl sends only the ML-KEM key, the others a plain X25519 key as well.
+  Not in these rows: on a public site Blood's command also checks at least two signatures of public logs, which no rival does. The authority here is private."""
 NOTES = {
-    "P-256 chain, ms": "every client stays running and is asked for one handshake at a time, in a new random order each round. Connecting is outside the clock.",
+    "P-256 chain, ms": f"{HYBRID}. Every client stays running and is asked for one handshake at a time, in a new random order each round. Connecting is outside the clock. The interval is taken over the calmest quarter of the run: a busy machine slows every client and hides part of the difference between them.",
     "P-256 chain, instructions": "processor time, cycles and instructions are the system's count for the process, over connect, handshake and close",
-    "RSA-2048 chain, ms": "every key and signature in the chain is RSA-2048",
-    "P-384 authority, ms": "root and middle authority on P-384, the site on P-256",
-    "server without ML-KEM, ms": "Blood still makes the ML-KEM key it cannot use here, as the browser does. The rivals run without one.",
+    "RSA-2048 chain, ms": f"{HYBRID}. Every key and signature in the chain is RSA-2048",
+    "P-384 authority, ms": f"{HYBRID}. Root and middle authority on P-384, the site on P-256",
+    "server without ML-KEM, ms": "key exchange x25519 for every client, as the server reports it. Blood still makes the ML-KEM key it cannot use here, as the browser does. The rivals run without one.",
     "first handshake": "a new process each time. aws-lc spends about 20 ms seeding its random generator once per process. ring has no ML-KEM.",
     "first handshake, server without ML-KEM": "Blood and the twin still make the ML-KEM key they cannot use here, the rivals do not",
     "whole command": "outside clock, from start to exit, writing the file and Blood's revocation step included (it needs no network: the certificates live 5 days and name no source)",
@@ -98,17 +104,17 @@ def build_rivals():
             run("git", "clone", "-q", "--depth", 1, "--branch", BORING_TAG, "https://boringssl.googlesource.com/boringssl", boring)
         if run("git", "rev-parse", "HEAD", cwd=boring).strip() != BORING_COMMIT:
             sys.exit("BoringSSL is not at the pinned commit")
-        run("cmake", "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release", cwd=boring)
-        run("cmake", "--build", "build", "--target", "ssl", "crypto", "-j", 6, cwd=boring)
+        run("cmake", "-S", ".", "-B", "build-lto", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS=-flto=thin", "-DCMAKE_CXX_FLAGS=-flto=thin", cwd=boring)
+        run("cmake", "--build", "build-lto", "--target", "ssl", "crypto", "-j", 6, cwd=boring)
         flags = ["-O2", "-Wall", "-Wextra"]
         shared = [f"-I{OPENSSL}/include", f"-L{OPENSSL}/lib", "-lssl", "-lcrypto"]
-        static = [f"-I{boring}/include", boring / "build/libssl.a", boring / "build/libcrypto.a"]
+        static = [f"-I{boring}/include", boring / "build-lto/libssl.a", boring / "build-lto/libcrypto.a"]
         jobs = [(RIVALS / "rust", "cargo", "build", "--release", "--locked", "-j", 3, "--features", feature, "--target-dir", CACHE / f"target-{feature}") for feature in ("aws", "ring")]
         jobs.append((RIVALS, "clang", *flags, "server.c", *shared, "-o", ready / "server"))
         jobs.append((RIVALS, "clang", *flags, "-dynamiclib", "allocations.c", "-o", ready / "allocations.dylib"))
         for program, suffix in (("client", ""), ("primitives", "-primitives")):
             jobs.append((RIVALS, "clang", *flags, f"{program}.c", *shared, "-o", ready / f"openssl{suffix}"))
-            jobs.append((RIVALS, "clang++", "-std=c++17", *flags, "-x", "c++", f"{program}.c", "-x", "none", *static, "-Wl,-dead_strip", "-o", ready / f"boringssl{suffix}"))
+            jobs.append((RIVALS, "clang++", "-std=c++17", "-flto=thin", *flags, "-x", "c++", f"{program}.c", "-x", "none", *static, "-Wl,-dead_strip", "-o", ready / f"boringssl{suffix}"))
             jobs.append((RIVALS / "go", "go", "build", "-o", ready / f"go{suffix}", f"./{program}"))
         together(*jobs)
         for feature in ("aws", "ring"):
@@ -146,17 +152,17 @@ def build_blood(checkout, name, sections):
         repeat = checkout / "bench/repeat.blood"
         if not repeat.exists() or "delay" not in repeat.read_text():
             shutil.copy(HERE / "repeat.blood", repeat)
-    run("blood", "build", "-o", work / name, cwd=checkout)
+    run(*BLOOD_BUILD, "-o", work / name, cwd=checkout)
     if {"handshake", "proof"} & {*sections}:
-        run("blood", "build", "blood_tls.repeat.main", "-o", work / f"{name}-repeat", cwd=checkout)
+        run(*BLOOD_BUILD, "blood_tls.repeat.main", "-o", work / f"{name}-repeat", cwd=checkout)
     if "primitives" in sections:
-        run("blood", "build", "blood_tls.bench.main", "-o", work / f"{name}-primitives", cwd=checkout)
+        run(*BLOOD_BUILD, "blood_tls.bench.main", "-o", work / f"{name}-primitives", cwd=checkout)
         if (checkout / "bench/extra.blood").exists():
-            run("blood", "build", "blood_tls.extra.main", "-o", work / f"{name}-extra", cwd=checkout)
+            run(*BLOOD_BUILD, "blood_tls.extra.main", "-o", work / f"{name}-extra", cwd=checkout)
     if "weight" in sections:
         folder = work / f"{name}-library"
         folder.mkdir()
-        run("blood", "build", ".", "--emit", "cdylib", "-o", folder / "libblood_tls.dylib", cwd=checkout)
+        run(*BLOOD_BUILD, ".", "--emit", "cdylib", "-o", folder / "libblood_tls.dylib", cwd=checkout)
         run("rustc", "--edition", "2024", "-O", checkout / "examples/host.rs", "-L", folder, "-C", f"link-arg=-Wl,-rpath,{folder}", "-o", work / f"{name}-host")
     print(f"build {name}: {time.monotonic() - start:.0f} s", file=sys.stderr)
 
@@ -276,14 +282,15 @@ def medians(values):
 
 def batches(ours, theirs):
     for at in range(0, len(ours), ROUNDS):
-        alike = [math.log(a / b) for (a, x), (b, y) in zip(ours[at : at + ROUNDS], theirs[at : at + ROUNDS]) if x == y]
-        if alike:
-            yield statistics.median(alike)
+        alike = [(a, b) for (a, x), (b, y) in zip(ours[at : at + ROUNDS], theirs[at : at + ROUNDS]) if x == y]
+        if len(alike) >= 5:
+            yield tuple(statistics.median(find(a, b) for a, b in alike) for find in (lambda a, b: a * b, lambda a, b: math.log(a / b)))
 
 
 def compare(ours, theirs, unit):
     if len(ours) >= 8 * ROUNDS:
-        middles = list(batches(ours, theirs))
+        by_calm = sorted(batches(ours, theirs))
+        middles = [ratio for _, ratio in by_calm[: max(8, len(by_calm) // 4)]]
         if len(middles) < 8:
             return 1, 0, math.inf, "no difference"
         freedom, middle = len(middles) - 1, statistics.mean(middles)
@@ -480,7 +487,7 @@ def versions():
     facts = {
         "server": run(OPENSSL / "bin/openssl", "version").split("(")[0].strip() + ", encrypts each answer whole before sending it",
         "openssl": run(OPENSSL / "bin/openssl", "version").split("(")[0].strip() + ", " + ABOUT["openssl"],
-        "blood": run("blood", "--version").strip() + ", blood build",
+        "blood": run("blood", "--version").strip() + ", " + " ".join(BLOOD_BUILD),
         "go": run("go", "version").strip() + ", go build",
         "rust-twin": run("rustc", "--version").strip() + ", rustc -O",
         "machine": run("sysctl", "-n", "machdep.cpu.brand_string").strip() + ", load " + " ".join(f"{x:.1f}" for x in os.getloadavg()),
@@ -510,23 +517,24 @@ def show(chosen):
                 print(f"  {line['client']:12}{line['note']}")
             continue
         columns = sorted(dict.fromkeys(line["client"] for line in lines), key=lambda c: {"blood": 0, "against": 1}.get(c, 2))
-        print(f"\n{section.upper()}: median, the middle half of the runs, and Blood's cost as a share of that client's with its 99% interval")
-        print(f"{'':50}{'unit':>6}" + "".join(f"{c:>13}" for c in columns) + "   Blood against the strongest rival")
+        print(f"\n{section.upper()}: median, the middle half of the runs, the 99% interval of Blood's cost as a share of that client's, and whether Blood wins")
+        print(f"{'':50}{'unit':>6}" + "".join(f"{c:>15}" for c in columns) + "   Blood against all rivals")
         for row, unit in dict.fromkeys((line["row"], line["unit"]) for line in lines):
             cells = {line["client"]: line for line in lines if (line["row"], line["unit"]) == (row, unit)}
-            fill = lambda write: "".join(f"{write(cells[c]) if c in cells else '':>13}" for c in columns)
+            fill = lambda write: "".join(f"{write(cells[c]) if c in cells else '':>15}" for c in columns)
             mine, verdict = cells.get("blood", {}), ""
             if mine.get("ratio"):
                 tally[mine["verdict"]] += 1
                 verdict = f"   {mine['verdict']}, {float(mine['ratio']):.2f}"
-            if cells.get("against", {}).get("ratio"):
-                verdict += f"   against the other Blood: {cells['against']['verdict']}, {float(cells['against']['ratio']):.2f}"
             print(f"{row:50}{unit:>6}{fill(lambda c: short(c['median']) + ('^' if c['note'] else ''))}{verdict}")
             if any(line["low"] != line["high"] for line in cells.values()):
                 print(" " * 56 + fill(lambda c: short(c["low"]) + "-" + short(c["high"])))
                 print(" " * 56 + fill(lambda c: f"{float(c['from']):.3f}-{float(c['to']):.3f}" if c["ratio"] and c["client"] != "blood" else ""))
+                print(" " * 56 + fill(lambda c: c["verdict"] if c["client"] != "blood" else ""))
             if row in NOTES:
                 print(f"    {NOTES[row]}")
+        if section == "handshake":
+            print(WORK)
         if section == "bulk":
             print("  ^ above 70% of the unencrypted speed: the machine limits this number, compare processor time instead")
     print(f"\nBlood wins {tally['wins']} rows, loses {tally['loses']}, and {tally['no difference']} show no difference. It wins a row when the interval is below 1 against every rival, and loses it when it is above 1 against any.")
