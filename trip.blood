@@ -134,14 +134,16 @@ priv fn Trip.connect(mut trip: Trip, target: blood_tls.http.Url, mut steps: Vec<
         offer = .Some(kept.ticket)
     }
     let tls = if target.is_secure {
+        let noise = random(272)?
+        let dice = blood_tls.reader.Reader.new(noise, 0)
         let entropy = blood_tls.hello.Entropy {
-            random: random(32)?,
-            session: random(32)?,
-            secret: random(32)?,
-            late_secret: random(48)?,
-            grease: random(32)?,
-            kem: blood_tls.mlkem.Secret.new(random(32)?, random(32)?),
-            kem_point: random(32)?,
+            random: dice.take(32)?,
+            session: dice.take(32)?,
+            secret: dice.take(32)?,
+            late_secret: dice.take(48)?,
+            grease: dice.take(32)?,
+            kem: blood_tls.mlkem.Secret.new(dice.take(32)?, dice.take(32)?),
+            kem_point: dice.take(32)?,
         }
         blood_tls.tls.Tls.connect(trip.browser, target.host, entropy, trip.trust, offer)?
     } else {
