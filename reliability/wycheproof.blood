@@ -1,0 +1,179 @@
+namespace blood_tls.wycheproof
+
+struct Tally {
+    accepted: u64 = 0,
+    refused: u64 = 0,
+    lenient_accepted: u64 = 0,
+    lenient_refused: u64 = 0,
+    skipped: u64 = 0,
+    wrong_accepts: Vec<str> = [],
+    wrong_refusals: Vec<str> = [],
+}
+
+enum Answer { Accepted, Refused, Skipped }
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.json.Bad, NotFound } {
+    let path = std.os.args()[0]
+    let text = std.sys.Fs.read(path)?
+    let file = std.json.Cursor.new(text)
+    let algorithm = file.field("algorithm")?.as_str()?
+    let tally = Tally {}
+    let groups = file.field("testGroups")?
+    while groups.next_elem()? is .Some(group) {
+        let tests = group.field("tests")?
+        while tests.next_elem()? is .Some(case) {
+            tally.count(expect(group, case)?, case.field("tcId")?.as_u64()?, run(algorithm, group, case)?)
+        }
+    }
+    let wrong = tally.wrong_accepts.len() + tally.wrong_refusals.len()
+    std.sys.Stdio.write_out("${tally.accepted},${tally.refused},${tally.lenient_accepted},${tally.lenient_refused},${tally.skipped},${std.text.join(tally.wrong_accepts, " ")},${std.text.join(tally.wrong_refusals, " ")}\n")?
+    if wrong == 0 { 0 } else { 1 }
+}
+
+priv fn Tally.count(mut t: Tally, expected: str, id: u64, answer: Answer) {
+    match answer {
+        .Skipped => t.skipped += 1
+        .Accepted => match expected {
+            "valid" => t.accepted += 1
+            "invalid" => t.wrong_accepts.push("${id}")
+            _ => t.lenient_accepted += 1
+        }
+        .Refused => match expected {
+            "valid" => t.wrong_refusals.push("${id}")
+            "invalid" => t.refused += 1
+            _ => t.lenient_refused += 1
+        }
+    }
+}
+
+priv fn expect(group: std.json.Cursor, case: std.json.Cursor) -> str fails { std.json.Bad } {
+    let result = case.field("result")?.as_str()?
+    match group.field("type")?.as_str()? {
+        "RsassaPssVerify" => {
+            let size: u64 = match group.field("sha")?.as_str()? {
+                "SHA-256" => 32
+                "SHA-384" => 48
+                _ => 64
+            }
+            if group.field("sha")?.as_str()? != group.field("mgfSha")?.as_str()? { return "invalid" }
+            if group.field("sLen")?.as_u64()? == size { return result }
+            if case.field("comment")?.as_str()? == "s_len changed to ${size}" { "valid" } else { "invalid" }
+        }
+        "XdhComp" => {
+            for byte in bytes(case, "shared")? {
+                if byte != 0 { return result }
+            }
+            "invalid"
+        }
+        _ => result
+    }
+}
+
+priv fn answer(is_accepted: bool) -> Answer { if is_accepted { .Accepted } else { .Refused } }
+
+priv fn bytes(from: std.json.Cursor, name: str) -> Vec<u8> fails { std.json.Bad } {
+    blood_tls.testing.unhex(from.field(name)?.as_str()?)
+}
+
+priv fn natural(from: std.json.Cursor, name: str) -> Vec<u8> fails { std.json.Bad } {
+    let out = bytes(from, name)?
+    while out.len() > 1 && out[0] == 0 { let _ = out.try_remove(0) }
+    out
+}
+
+priv fn hash(name: str) -> Option<blood_tls.hash.Hash> {
+    match name {
+        "SHA-256" | "HMACSHA256" | "HKDF-SHA-256" => .Some(.Sha256)
+        "SHA-384" | "HMACSHA384" | "HKDF-SHA-384" => .Some(.Sha384)
+        "SHA-512" | "HMACSHA512" | "HKDF-SHA-512" => .Some(.Sha512)
+        _ => .None
+    }
+}
+
+priv fn run(algorithm: str, group: std.json.Cursor, case: std.json.Cursor) -> Answer fails { std.json.Bad, NotFound } {
+    match group.field("type")?.as_str()? {
+        "AeadTest" => run_aead(algorithm, case)?
+        "MacTest" => run_mac(algorithm, group, case)?
+        "HkdfTest" => run_hkdf(algorithm, case)?
+        "XdhComp" => agree(blood_tls.hello.X25519, 32, case)?
+        "EcdhEcpointTest" => {
+            if group.field("curve")?.as_str()? == "secp384r1" { return agree(blood_tls.hello.P384, 48, case)? }
+            agree(blood_tls.hello.P256, 32, case)?
+        }
+        "EcdsaVerify" => {
+            let key = group.field("publicKey")?
+            let curve: blood_tls.ecdsa.Curve = if key.field("curve")?.as_str()? == "secp384r1" { .P384 } else { .P256 }
+            let ec = blood_tls.ecdsa.EcKey.new(curve, bytes(key, "uncompressed")?).get()?
+            answer(ec.verify(hash(group.field("sha")?.as_str()?).get()?, bytes(case, "msg")?, bytes(case, "sig")?))
+        }
+        "RsassaPkcs1Verify" | "RsassaPssVerify" => {
+            let .Some(kind) = hash(group.field("sha")?.as_str()?) else { return .Skipped }
+            let key = group.field("publicKey")?
+            let .Some(rsa) = blood_tls.rsa.RsaKey.new(natural(key, "modulus")?, natural(key, "publicExponent")?) else { return .Refused }
+            let message = bytes(case, "msg")?
+            let signature = bytes(case, "sig")?
+            if group.field("type")?.as_str()? == "RsassaPssVerify" { return answer(rsa.verify_pss(kind, message, signature)) }
+            answer(rsa.verify_pkcs1(kind, message, signature))
+        }
+        "MLKEMTest" => {
+            let seed = bytes(case, "seed")?
+            if seed.len() != 64 { return .Skipped }
+            let secret = blood_tls.mlkem.Secret.new(seed[0..32], seed[32..64])
+            if case.get_field("ek")? is .Some(_) && secret.public != bytes(case, "ek")? { return .Refused }
+            let .Some(key) = secret.open(bytes(case, "c")?) else { return .Refused }
+            answer(key.to_vec() == bytes(case, "K")?)
+        }
+        "MLKEMKeyGen" => {
+            let seed = bytes(case, "seed")?
+            answer(blood_tls.mlkem.Secret.new(seed[0..32], seed[32..64]).public == bytes(case, "ek")?)
+        }
+        _ => .Skipped
+    }
+}
+
+priv fn run_aead(algorithm: str, case: std.json.Cursor) -> Answer fails { std.json.Bad } {
+    let key = bytes(case, "key")?
+    let nonce = bytes(case, "iv")?
+    if nonce.len() != 12 || key.len() == 24 { return .Skipped }
+    let is_chacha = algorithm == "CHACHA20-POLY1305"
+    let extra = bytes(case, "aad")?
+    let plain = bytes(case, "msg")?
+    let tag = bytes(case, "tag")?
+    let data = bytes(case, "ct")?
+    let is_open = if is_chacha {
+        blood_tls.chacha20poly1305.open(key, nonce, extra, mut data, tag)
+    } else {
+        blood_tls.aesgcm.open(key, nonce, extra, mut data, tag)
+    }
+    if !is_open { return .Refused }
+    if data != plain { return .Refused }
+    let made = if is_chacha {
+        blood_tls.chacha20poly1305.seal(key, nonce, extra, mut data)
+    } else {
+        blood_tls.aesgcm.seal(key, nonce, extra, mut data)
+    }
+    answer(data == bytes(case, "ct")? && made.to_vec() == tag)
+}
+
+priv fn run_mac(algorithm: str, group: std.json.Cursor, case: std.json.Cursor) -> Answer fails { std.json.Bad, NotFound } {
+    let made = blood_tls.hmac.hmac(hash(algorithm).get()?, bytes(case, "key")?, bytes(case, "msg")?)
+    let size = group.field("tagSize")?.as_u64()? / 8
+    answer(made[0..size].to_vec() == bytes(case, "tag")?)
+}
+
+priv fn run_hkdf(algorithm: str, case: std.json.Cursor) -> Answer fails { std.json.Bad, NotFound } {
+    let kind = hash(algorithm).get()?
+    let size = case.field("size")?.as_u64()?
+    if size > 255 * kind.size() { return .Skipped }
+    let key = blood_tls.hkdf.extract(kind, bytes(case, "salt")?, bytes(case, "ikm")?)
+    answer(blood_tls.hkdf.expand(kind, key, bytes(case, "info")?, size) == bytes(case, "okm")?)
+}
+
+priv fn agree(group: u64, size: u64, case: std.json.Cursor) -> Answer fails { std.json.Bad } {
+    let secret: Vec<u8> = natural(case, "private")?
+    if group == blood_tls.hello.X25519 { secret = bytes(case, "private")? }
+    let padded: Vec<u8> = Vec.filled(size - secret.len(), 0)
+    padded.push_bytes(secret)
+    let .Some(shared) = blood_tls.hello.shared_secret(group, padded, bytes(case, "public")?) else { return .Refused }
+    answer(shared == bytes(case, "shared")?)
+}
