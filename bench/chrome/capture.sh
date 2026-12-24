@@ -25,7 +25,7 @@ listening() {
 
 browse() {
   if [ ${#client[@]} -gt 0 ]; then
-    SSL_CERT_FILE="$work/authority" "${client[@]}" "$1" > /dev/null 2>&1 || true
+    SSL_CERT_FILE="$work/authority" "${client[@]}" "$@" > /dev/null 2>&1 || true
   else
     exec "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --user-data-dir="$work/profile-$2" \
       --use-mock-keychain --no-first-run --no-default-browser-check --disable-quic --ignore-certificate-errors-spki-list="$pin" \
@@ -63,6 +63,47 @@ visit() {
   next=$((next + 3))
 }
 
+ask_again() {
+  local name=$1 port=$2 quiet=$3 server relay browser i
+  shift 3
+  python3 "$here/server.py" $((port + 1)) 3 --pages 3 "$@" "$work/certificate" "$work/key" > "$out/$name.http" 2> "$work/$name.shown" &
+  server=$!
+  listening $((port + 1)) $server
+  python3 "$here/relay.py" "$port" 127.0.0.1 $((port + 1)) 8 > "$out/$name.wire" &
+  relay=$!
+  listening "$port" $relay
+  if [ ${#client[@]} -gt 0 ]; then
+    browse "https://localhost:$port/1" --wait "$quiet" "https://localhost:$port/2" "https://localhost:$port/3"
+    wait $server || true
+    kill $relay 2>/dev/null || true
+    wait $relay 2>/dev/null || true
+    return
+  fi
+  browse about:blank "$name" &
+  browser=$!
+  sleep 12
+  browse "https://localhost:$port/1" "$name" &
+  for i in 2 3; do
+    until grep -q $((i - 1)) "$work/$name.shown"; do kill -0 $server; sleep 0.1; done
+    sleep "$(bc <<< "scale=1; $quiet / 1000")"
+    browse "https://localhost:$port/$i" "$name" &
+  done
+  wait $server || true
+  kill $relay $browser 2>/dev/null || true
+  wait $relay $browser 2>/dev/null || true
+}
+
+if [ -n "${KEPT:-}" ]; then
+  for scene in "kept 700" "kept1 700 --http1" "quiet 12000" "back 700 --close" "back1 700 --close --http1" "old 700 --close --old" "session 700 --close --old --no-tickets"; do
+    set -- $scene
+    until [[ $next == *[3-9]* ]]; do next=$((next + 1)); done
+    echo "$1 $next" >> "$out/ports"
+    ask_again "$1" "$next" "${@:2}" &
+    next=$((next + 2))
+  done
+  wait
+  exit
+fi
 if [ -n "${POSTS:-}" ]; then
   icon='<link rel="icon" href="data:,">'
   cookie="document.cookie = 'first=1'"

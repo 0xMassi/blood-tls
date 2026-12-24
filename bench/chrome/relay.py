@@ -27,7 +27,7 @@ def pump(source, sink, label, number):
 
 
 server = socket.create_server(("127.0.0.1", port))
-deadline = threading.Timer(35, os._exit, (1,))
+deadline = threading.Timer(65, os._exit, (1,))
 deadline.daemon = True
 deadline.start()
 threads = []

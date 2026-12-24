@@ -68,6 +68,7 @@ struct Options {
     allow_private: bool,
     is_fresh: bool,
     idle: Duration,
+    wait: Duration,
     roots: Arc<Vec<u8>>,
 }
 
@@ -437,6 +438,7 @@ fn main() {
             "--logs" => options.wants_proofs = true,
             "--fresh" => options.is_fresh = true,
             "--idle" => options.idle = Duration::from_millis(value().parse().expect("a number")),
+            "--wait" => options.wait = Duration::from_millis(value().parse().expect("a number")),
             "--roots" => options.roots = read_roots(&value()),
             "--threads" => threads = value().parse().expect("a number"),
             "--allow-private" => options.allow_private = true,
@@ -459,6 +461,7 @@ fn main() {
             scope.spawn(|| {
                 unsafe { blood_thread_enter() };
                 while let Some((url, options)) = urls.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    std::thread::sleep(options.wait);
                     let (hops, why) = fetch_or_cancel(url, options, &pool);
                     let mut out = String::new();
                     for hop in &hops {

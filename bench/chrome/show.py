@@ -45,6 +45,8 @@ def extension(kind, body):
         return names.block(2).rest().decode()
     if kind in (10, 13, 0x7550):
         return " ".join(name(v) for v in reader.block(2).numbers())
+    if kind == 35:
+        return f"{len(body)} bytes"
     if kind == 43:
         return " ".join(name(v) for v in reader.block(1).numbers())
     if kind == 51:
@@ -96,7 +98,7 @@ def hellos(stream):
     out = []
     while len(stream) >= 5 and stream[0] in (20, 22):
         length = 5 + int.from_bytes(stream[3:5], "big")
-        if stream[0] == 22:
+        if stream[0] == 22 and stream[5] == 1 and length > 105:
             out.append(stream[:length])
         stream = stream[length:]
     return out

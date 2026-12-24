@@ -63,6 +63,6 @@ for name in sorted(file[:-5] for file in os.listdir(reference) if file.endswith(
         shapes.append([])
         for stream in side:
             first = records(stream)[0][2]
-            shapes[-1] += [(kind, version, length - first if kind == 22 else length) for kind, version, length in records(stream)]
+            shapes[-1] += [(kind, version, length - first if kind == 22 and length > 100 else length) for kind, version, length in records(stream)]
     report(name, f"{len(shapes[1])} records, sizes and order", shapes[0] == shapes[1])
 sys.exit(failed)
